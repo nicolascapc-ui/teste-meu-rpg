@@ -12,7 +12,7 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { DEFAULT_THEME, sanitizeTheme } from './themes';
 import { createBlankSheetBlocks, DEFAULT_WIKI_FOLDERS, STARTER_ASSETS } from './templates';
 import { sanitizePublicInvestigation } from './investigationEngine';
@@ -20,6 +20,7 @@ import {
   FIELD_LIMITS,
   type ActiveDuelState,
   type ActiveHandoutProjection,
+  type ActiveTacticalCombatState,
   type AudioDspSettings,
   type AudioLayer,
   type AudioTrack,
@@ -52,6 +53,7 @@ import {
   type Scene,
   type SceneCategory,
   type SceneDuelConfig,
+  type SceneEffects,
   type SceneMediaKind,
   type SceneToken,
   type SceneWall,
@@ -74,7 +76,7 @@ export function generateRoomCode(): string {
 }
 
 function clampStr(val: string | undefined, max: number): string {
-  return (val || '').trim().slice(0, max);
+  return (val || '').slice(0, max);
 }
 
 /**
@@ -114,7 +116,7 @@ function sanitizeGridConfig(grid: GridConfig): GridConfig {
   return {
     enabled: Boolean(grid?.enabled),
     cellSizePx: Math.round(num(grid?.cellSizePx, 58, 16, 240)),
-    unitLabel: clampStr(grid?.unitLabel, 16) || 'm',
+    unitLabel: (grid?.unitLabel || '').trim().slice(0, 16) || 'm',
     unitValue: num(grid?.unitValue, 1.5, 0.1, 1000),
     opacity: num(grid?.opacity, 0.4, 0, 1),
     offsetX: Math.round(num(grid?.offsetX, 0, -500, 500)),
@@ -157,13 +159,18 @@ export function toLiveSceneSnapshot(
   activeDuel?: ActiveDuelState | null,
   duelConfig?: SceneDuelConfig,
   playerViewMode?: 'scene' | 'clues' | 'dice' | 'standby',
-  activeInvestigation?: InvestigationSceneData | null
+  activeInvestigation?: InvestigationSceneData | null,
+  activeTacticalCombat?: ActiveTacticalCombatState | null
 ): LiveSceneSnapshot {
   const scopedDuel =
     activeDuel && activeDuel.sceneId === scene.id ? activeDuel : null;
   const scopedInvestigation =
     activeInvestigation && activeInvestigation.sceneId === scene.id
       ? sanitizePublicInvestigation(activeInvestigation)
+      : null;
+  const scopedTactical =
+    activeTacticalCombat && activeTacticalCombat.sceneId === scene.id
+      ? stripUndefinedDeep(activeTacticalCombat)
       : null;
   return stripUndefinedDeep({
     id: scene.id,
@@ -178,8 +185,10 @@ export function toLiveSceneSnapshot(
     walls: scene.walls || [],
     dynamicVision: Boolean(scene.dynamicVision),
     tokens: (scene.tokens || []).filter((t) => !t.hiddenFromPlayers),
+    sceneEffects: scene.sceneEffects ? stripUndefinedDeep(scene.sceneEffects) : null,
     activeDuel: sanitizePublicDuelState(scopedDuel),
     duelConfig,
+    activeTacticalCombat: scopedTactical,
     activeInvestigation: scopedInvestigation,
     playerViewMode: playerViewMode || 'scene',
   });
@@ -198,7 +207,39 @@ export async function syncLiveDuelState(
     activeDuel,
     duelConfig || currentLiveState?.activeScene?.duelConfig,
     currentLiveState?.activeScene?.playerViewMode || 'scene',
-    activeDuel ? null : sameLiveScene ? currentLiveState?.activeScene?.activeInvestigation : null
+    activeDuel ? null : sameLiveScene ? currentLiveState?.activeScene?.activeInvestigation : null,
+    sameLiveScene ? currentLiveState?.activeScene?.activeTacticalCombat : null
+  );
+  if (currentLiveState) {
+    broadcastLiveState(campaignId, {
+      ...currentLiveState,
+      activeScene: snapshot,
+    });
+  }
+  try {
+    await updateDoc(doc(db, 'campaigns', campaignId, 'live', 'state'), {
+      activeScene: snapshot,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `campaigns/${campaignId}/live/state`);
+  }
+}
+
+export async function syncLiveTacticalCombatState(
+  campaignId: string,
+  scene: Scene,
+  activeTacticalCombat: ActiveTacticalCombatState | null,
+  currentLiveState: LiveTableState | null
+) {
+  const sameLiveScene = currentLiveState?.activeScene?.id === scene.id;
+  const snapshot = toLiveSceneSnapshot(
+    scene,
+    sameLiveScene ? currentLiveState?.activeScene?.activeDuel : null,
+    sameLiveScene ? currentLiveState?.activeScene?.duelConfig : undefined,
+    currentLiveState?.activeScene?.playerViewMode || 'scene',
+    sameLiveScene ? currentLiveState?.activeScene?.activeInvestigation : null,
+    activeTacticalCombat
   );
   if (currentLiveState) {
     broadcastLiveState(campaignId, {
@@ -228,7 +269,8 @@ export async function syncLiveInvestigationState(
     activeInvestigation ? null : sameLiveScene ? currentLiveState?.activeScene?.activeDuel : null,
     sameLiveScene ? currentLiveState?.activeScene?.duelConfig : undefined,
     currentLiveState?.activeScene?.playerViewMode || 'scene',
-    activeInvestigation
+    activeInvestigation,
+    sameLiveScene ? currentLiveState?.activeScene?.activeTacticalCombat : null
   );
   if (currentLiveState) {
     broadcastLiveState(campaignId, {
@@ -1021,12 +1063,29 @@ export async function triggerShakePulse(
   }
 }
 
-export async function deleteCampaign(campaignId: string, roomCode: string) {
+export async function deleteCampaign(campaignId: string, roomCode?: string) {
   try {
-    await deleteDoc(doc(db, 'roomCodes', roomCode));
     await deleteDoc(doc(db, 'campaigns', campaignId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `campaigns/${campaignId}`);
+  }
+
+  // Non-blocking cleanup of roomCode lookup and user membership index
+  const cleanCode = (roomCode || '').trim().toUpperCase();
+  if (cleanCode.length === 6) {
+    try {
+      await deleteDoc(doc(db, 'roomCodes', cleanCode));
+    } catch {
+      // Ignore if roomCode doc did not exist or was already removed
+    }
+  }
+  const currentUid = auth.currentUser?.uid;
+  if (currentUid) {
+    try {
+      await deleteDoc(doc(db, 'users', currentUid, 'memberships', campaignId));
+    } catch {
+      // Ignore if membership doc did not exist
+    }
   }
 }
 
@@ -1036,17 +1095,25 @@ export async function activateScene(
   currentLiveState: LiveTableState | null,
   activeDuel?: ActiveDuelState | null,
   duelConfig?: SceneDuelConfig,
-  activeInvestigation?: InvestigationSceneData | null
+  activeInvestigation?: InvestigationSceneData | null,
+  activeTacticalCombat?: ActiveTacticalCombatState | null
 ) {
   const scopedDuel = activeDuel && activeDuel.sceneId === scene.id ? activeDuel : null;
   const scopedInv =
     activeInvestigation && activeInvestigation.sceneId === scene.id ? activeInvestigation : null;
+  const scopedTactical =
+    activeTacticalCombat && activeTacticalCombat.sceneId === scene.id
+      ? activeTacticalCombat
+      : currentLiveState?.activeScene?.activeTacticalCombat?.sceneId === scene.id
+      ? currentLiveState.activeScene.activeTacticalCombat
+      : null;
   const snapshot = toLiveSceneSnapshot(
     scene,
     scopedDuel,
     duelConfig,
     currentLiveState?.activeScene?.playerViewMode || 'scene',
-    scopedInv
+    scopedInv,
+    scopedTactical
   );
   if (currentLiveState) {
     broadcastLiveState(campaignId, { ...currentLiveState, activeScene: snapshot });
@@ -1133,7 +1200,8 @@ export async function updateSceneGrid(
     sameLiveScene ? liveState?.activeScene?.activeDuel : null,
     sameLiveScene ? liveState?.activeScene?.duelConfig : undefined,
     liveState?.activeScene?.playerViewMode || 'scene',
-    sameLiveScene ? liveState?.activeScene?.activeInvestigation : null
+    sameLiveScene ? liveState?.activeScene?.activeInvestigation : null,
+    sameLiveScene ? liveState?.activeScene?.activeTacticalCombat : null
   );
   if (isActive && liveState) {
     broadcastLiveState(campaignId, { ...liveState, activeScene: snapshot });
@@ -1175,7 +1243,8 @@ export async function updateSceneFog(
     sameLiveScene ? liveState?.activeScene?.activeDuel : null,
     sameLiveScene ? liveState?.activeScene?.duelConfig : undefined,
     liveState?.activeScene?.playerViewMode || 'scene',
-    sameLiveScene ? liveState?.activeScene?.activeInvestigation : null
+    sameLiveScene ? liveState?.activeScene?.activeInvestigation : null,
+    sameLiveScene ? liveState?.activeScene?.activeTacticalCombat : null
   );
   if (isActive && liveState) {
     broadcastLiveState(campaignId, { ...liveState, activeScene: snapshot });
@@ -1218,7 +1287,8 @@ export async function updateSceneWalls(
     sameLiveScene ? liveState?.activeScene?.activeDuel : null,
     sameLiveScene ? liveState?.activeScene?.duelConfig : undefined,
     liveState?.activeScene?.playerViewMode || 'scene',
-    sameLiveScene ? liveState?.activeScene?.activeInvestigation : null
+    sameLiveScene ? liveState?.activeScene?.activeInvestigation : null,
+    sameLiveScene ? liveState?.activeScene?.activeTacticalCombat : null
   );
   if (isActive && liveState) {
     broadcastLiveState(campaignId, { ...liveState, activeScene: snapshot });
@@ -1260,7 +1330,8 @@ export async function updateSceneTokens(
     sameLiveScene ? liveState?.activeScene?.activeDuel : null,
     sameLiveScene ? liveState?.activeScene?.duelConfig : undefined,
     liveState?.activeScene?.playerViewMode || 'scene',
-    sameLiveScene ? liveState?.activeScene?.activeInvestigation : null
+    sameLiveScene ? liveState?.activeScene?.activeInvestigation : null,
+    sameLiveScene ? liveState?.activeScene?.activeTacticalCombat : null
   );
   if (isActive && liveState) {
     broadcastLiveState(campaignId, { ...liveState, activeScene: snapshot });
@@ -1269,6 +1340,48 @@ export async function updateSceneTokens(
     const writes = [
       updateDoc(doc(db, 'campaigns', campaignId, 'scenes', scene.id), {
         tokens: bounded,
+        updatedAt: serverTimestamp(),
+      }),
+    ];
+    if (isActive) {
+      writes.push(
+        updateDoc(doc(db, 'campaigns', campaignId, 'live', 'state'), {
+          activeScene: snapshot,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+    await Promise.all(writes);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `campaigns/${campaignId}/scenes/${scene.id}`);
+  }
+}
+
+export async function updateSceneEffects(
+  campaignId: string,
+  scene: Scene,
+  sceneEffects: SceneEffects | null,
+  isActive: boolean,
+  liveState: LiveTableState | null
+) {
+  const cleanFx = sceneEffects ? stripUndefinedDeep(sceneEffects) : null;
+  const updatedScene: Scene = { ...scene, sceneEffects: cleanFx };
+  const sameLiveScene = liveState?.activeScene?.id === scene.id;
+  const snapshot = toLiveSceneSnapshot(
+    updatedScene,
+    sameLiveScene ? liveState?.activeScene?.activeDuel : null,
+    sameLiveScene ? liveState?.activeScene?.duelConfig : undefined,
+    liveState?.activeScene?.playerViewMode || 'scene',
+    sameLiveScene ? liveState?.activeScene?.activeInvestigation : null,
+    sameLiveScene ? liveState?.activeScene?.activeTacticalCombat : null
+  );
+  if (isActive && liveState) {
+    broadcastLiveState(campaignId, { ...liveState, activeScene: snapshot });
+  }
+  try {
+    const writes = [
+      updateDoc(doc(db, 'campaigns', campaignId, 'scenes', scene.id), {
+        sceneEffects: cleanFx,
         updatedAt: serverTimestamp(),
       }),
     ];

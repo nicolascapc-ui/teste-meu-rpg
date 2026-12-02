@@ -208,7 +208,7 @@ service cloud.firestore {
 
     function isValidScene(data, campaignId) {
       return data.keys().hasAll(['campaignId', 'gmUid', 'name', 'category', 'imageUrl', 'mediaId', 'order', 'grid', 'fogEnabled', 'fogStrokes', 'tokens', 'linkedMusicId', 'linkedAmbienceId', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['campaignId', 'gmUid', 'name', 'folder', 'category', 'imageUrl', 'mediaId', 'mediaKind', 'order', 'grid', 'fogEnabled', 'fogStrokes', 'walls', 'dynamicVision', 'tokens', 'linkedMusicId', 'linkedAmbienceId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['campaignId', 'gmUid', 'name', 'folder', 'category', 'imageUrl', 'mediaId', 'mediaKind', 'order', 'grid', 'fogEnabled', 'fogStrokes', 'walls', 'dynamicVision', 'tokens', 'linkedMusicId', 'linkedAmbienceId', 'sceneEffects', 'createdAt', 'updatedAt']) &&
         isValidId(data.campaignId) && data.campaignId == campaignId &&
         isValidId(data.gmUid) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
@@ -228,6 +228,7 @@ service cloud.firestore {
         (data.tokens.size() == 0 || data.tokens[0] is map) &&
         data.linkedMusicId is string && data.linkedMusicId.size() <= 128 &&
         data.linkedAmbienceId is string && data.linkedAmbienceId.size() <= 128 &&
+        (!('sceneEffects' in data) || data.sceneEffects == null || data.sceneEffects is map) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -371,7 +372,7 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if isVerified() &&
         isValidRoomCode(roomCode) &&
-        existing().gmUid == request.auth.uid;
+        (resource == null || existing().gmUid == request.auth.uid);
     }
 
     // -------------------------------------------------------------------------
@@ -646,7 +647,8 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['grid', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['fogEnabled', 'fogStrokes', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['walls', 'dynamicVision', 'updatedAt']) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['tokens', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['tokens', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['sceneEffects', 'updatedAt'])
           );
         allow delete: if isVerified() && isValidId(campaignId) && isValidId(sceneId) && isCampaignGM(campaignId);
       }

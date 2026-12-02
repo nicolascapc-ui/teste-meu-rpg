@@ -141,6 +141,7 @@
         "tokens": { "type": "array" },
         "linkedMusicId": { "type": "string", "maxLength": 128 },
         "linkedAmbienceId": { "type": "string", "maxLength": 128 },
+        "sceneEffects": { "type": "object", "description": "Optional scene-specific post-production visual effects override." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

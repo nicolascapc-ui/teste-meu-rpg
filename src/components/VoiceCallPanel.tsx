@@ -250,7 +250,7 @@ export function VoiceCallPanel({
         p.uid === participantUid
           ? {
               ...p,
-              linkedTokenId: tokenId || undefined,
+              linkedTokenId: tokenId || '',
               showWebcamOnToken: Boolean(tokenId),
             }
           : p

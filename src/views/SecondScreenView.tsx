@@ -27,6 +27,7 @@ import { HandoutOverlay } from '../components/HandoutOverlay';
 import { DiceRollOverlay, type ActiveDiceAnimation } from '../components/DiceRollOverlay';
 import { DuelArena3DOverlay } from '../components/DuelArena3DOverlay';
 import { InvestigationSceneOverlay } from '../components/InvestigationSceneOverlay';
+import { TacticalCombatPlayerOverlay } from '../components/TacticalCombatHud';
 
 function renderInterludeIcon(icon: InterludeIconId | undefined) {
   switch (icon) {
@@ -165,6 +166,7 @@ export function SecondScreenView({ campaignId }: SecondScreenViewProps) {
       {/* 100% clean player stage — synced Visual FX applied over BOTH Tabletop and 3D Duel Arena */}
       <SceneEffectsStage
         effects={effects}
+        sceneEffects={liveState.activeScene?.sceneEffects || null}
         shakePulseMs={liveState.shakePulseMs}
         className="w-full h-full"
       >
@@ -173,9 +175,15 @@ export function SecondScreenView({ campaignId }: SecondScreenViewProps) {
           scene={liveState.activeScene}
           mode="screen"
           activeDuel={activeDuel}
+          tacticalCombat={liveState.activeScene?.activeTacticalCombat || null}
           playerMarkers={liveState.playerMarkers || []}
           liveCallState={liveCallState}
           gmUid={liveState.gmUid}
+        />
+
+        <TacticalCombatPlayerOverlay
+          combatState={liveState.activeScene?.activeTacticalCombat}
+          isGM={false}
         />
 
         {/* GM-Controlled Forced Section Overlay on Visualization Screen (when no duel or investigation is active) */}

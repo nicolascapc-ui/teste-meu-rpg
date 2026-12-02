@@ -59,6 +59,7 @@ import { HandoutOverlay } from '../components/HandoutOverlay';
 import { DiceRollOverlay, type ActiveDiceAnimation } from '../components/DiceRollOverlay';
 import { DuelArena3DOverlay } from '../components/DuelArena3DOverlay';
 import { InvestigationSceneOverlay } from '../components/InvestigationSceneOverlay';
+import { TacticalCombatPlayerOverlay } from '../components/TacticalCombatHud';
 import { VoiceCallPanel } from '../components/VoiceCallPanel';
 import { subscribeLiveCallState } from '../lib/voiceCallEngine';
 
@@ -604,6 +605,7 @@ export function PlayerMobileView({
           <div className="h-full w-full relative">
             <SceneEffectsStage
               effects={sceneEffects}
+              sceneEffects={liveState?.activeScene?.sceneEffects || null}
               shakePulseMs={liveState?.shakePulseMs}
               className="w-full h-full"
             >
@@ -612,6 +614,7 @@ export function PlayerMobileView({
                 scene={liveState?.activeScene || null}
                 mode="player"
                 activeDuel={activeDuel}
+                tacticalCombat={liveState?.activeScene?.activeTacticalCombat || null}
                 playerMarkers={liveState?.playerMarkers || []}
                 currentUserUid={user.uid}
                 currentUserName={sheets[0]?.name || user.displayName || 'Jogador'}
@@ -633,6 +636,11 @@ export function PlayerMobileView({
                 onNotify={setToast}
                 liveCallState={liveCallState}
                 gmUid={liveState?.gmUid || ''}
+              />
+              <TacticalCombatPlayerOverlay
+                combatState={liveState?.activeScene?.activeTacticalCombat}
+                currentUid={user.uid}
+                isGM={false}
               />
               {!activeDuel && !activeInvestigation && playerViewMode === 'standby' && (
                 <div className="absolute inset-0 z-30 vtt-canvas flex flex-col items-center justify-center p-6 text-center overflow-hidden">

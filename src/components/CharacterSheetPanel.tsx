@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -226,8 +226,20 @@ export function CharacterSheetPanel({
 
   const [pdfResolvedUrl, setPdfResolvedUrl] = useState('');
   const [avatarResolvedUrl, setAvatarResolvedUrl] = useState('');
+  const [optimisticById, setOptimisticById] = useState<Record<string, CharacterSheet>>({});
+  const lastLocalEditAtRef = useRef<number>(0);
 
-  const activeSheet = sheets.find((s) => s.id === selectedId) || sheets[0] || null;
+  const baseSheet = sheets.find((s) => s.id === selectedId) || sheets[0] || null;
+  const activeSheet = baseSheet ? optimisticById[baseSheet.id] || baseSheet : null;
+
+  useEffect(() => {
+    // Sync incoming remote updates for sheets not edited locally in the last 900ms
+    if (Date.now() - lastLocalEditAtRef.current < 900) return;
+    setOptimisticById((prev) => {
+      if (Object.keys(prev).length === 0) return prev;
+      return {};
+    });
+  }, [sheets]);
 
   // All rollable attributes on the active sheet (available to link to items!)
   const sheetAttributes = useMemo(() => {
@@ -392,6 +404,8 @@ export function CharacterSheetPanel({
   }
 
   function patchSheet(next: CharacterSheet) {
+    lastLocalEditAtRef.current = Date.now();
+    setOptimisticById((prev) => ({ ...prev, [next.id]: next }));
     void onUpdateSheet(next);
   }
 

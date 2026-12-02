@@ -19,19 +19,44 @@ export type ColorFilterPreset =
   | 'noir'
   | 'cold'
   | 'warm'
-  | 'high_contrast';
+  | 'high_contrast'
+  | 'night_vision'
+  | 'thermal';
 
 export interface SceneEffects {
   preset: string;
-  crt: number; // 0..100
-  noise: number; // 0..100
-  glitch: number; // 0..100
-  bloodDanger: number; // 0..100
-  shake: number; // 0..100
-  vignette: number; // 0..100
+  // Camada 1: Lente e Câmera (Estética e Textura)
+  crt: number; // 0..100 (Scanlines e Curvatura CRT)
+  noise: number; // 0..100 (Grão de Filme / Ruído)
+  glitch: number; // 0..100 (Interferência Glitch)
+  chromaticAberration?: number; // 0..100 (Aberração Cromática / RGB Split)
+  vignette: number; // 0..100 (Vinheta Escura)
+  bloodDanger: number; // 0..100 (Vinheta Dinâmica Vermelha / Perigo)
+  bloom?: number; // 0..100 (Brilho Difuso / Halation)
+  letterbox?: number; // 0..100 (Letterbox Cinemático 2.39:1)
+  // Camada 2: Clima e Atmosfera (Partículas em Canvas)
+  dustSpores?: number; // 0..100 (Poeira em Suspensão / Esporos)
+  rainDrops?: number; // 0..100 (Chuva com Respingos na Lente)
+  embers?: number; // 0..100 (Brasas e Fumaça)
+  groundFog?: number; // 0..100 (Nevoeiro Rasteiro / Parallax Fog)
+  lightningStorm?: number; // 0..100 (Raios / Relâmpagos + Trovão)
+  // Camada 3: Estados Psicológicos e Ação (Reativos ao Jogo)
+  panicHeartbeat?: number; // 0..100 (Tensão / Pânico: Tunnel Vision + Batimento)
+  heatHaze?: number; // 0..100 (Alucinação / Distorção Líquida SVG Warp)
+  shake: number; // 0..100 (Impacto / Screen Shake)
+  flashbackBlur?: number; // 0..100 (Flashback / Sépia & Desfoque de Borda)
+  nightVision?: number; // 0..100 (Visão Noturna / Térmica dedicada)
+  // Colorimetria base
   colorFilter: ColorFilterPreset;
   saturation: number; // 0..200 (100 default)
   contrast: number; // 50..180 (100 default)
+}
+
+export interface SavedFxPreset {
+  id: string;
+  name: string;
+  createdAtMs: number;
+  effects: SceneEffects;
 }
 
 export interface CampaignTheme {
@@ -181,6 +206,7 @@ export interface Scene {
   tokens: SceneToken[];
   linkedMusicId: string;
   linkedAmbienceId: string;
+  sceneEffects?: SceneEffects | null;
   createdAt?: Timestamp | number;
   updatedAt?: Timestamp | number;
 }
@@ -525,6 +551,52 @@ export interface SceneDuelConfig {
   attackSfxMap?: DuelAttackSfxMap;
 }
 
+export interface ActiveTacticalCombatant {
+  id: string;
+  name: string;
+  tokenId?: string;
+  ownerUid?: string;
+  role: 'player' | 'npc';
+  color: string;
+  imageUrl?: string;
+  mediaId?: string;
+  hpCurrent: number;
+  hpMax: number;
+  initiative?: number;
+}
+
+export interface TacticalCombatSlashEffect {
+  id: string;
+  timestampMs: number;
+  targetTokenId: string;
+  kind: 'blade' | 'blunt' | 'shot' | 'arcane';
+  damageApplied: number;
+  slashPoints?: Array<{ x: number; y: number }>;
+}
+
+export type TacticalCombatPostFxPreset =
+  | 'tactical_pulse'
+  | 'crimson_alert'
+  | 'persona_rebel'
+  | 'cyber_grid'
+  | 'none';
+
+export interface ActiveTacticalCombatState {
+  id: string;
+  sceneId: string;
+  enabled: boolean;
+  round: number;
+  activeCombatantId: string;
+  turnStartedAtMs: number;
+  showTurnListToPlayers: boolean;
+  showHpToPlayers: boolean;
+  tiltAngleDeg: number; // 0 .. 45 (default 22)
+  standupTokens3d: boolean;
+  combatPostFx: TacticalCombatPostFxPreset;
+  combatants: ActiveTacticalCombatant[];
+  lastSlashEffect?: TacticalCombatSlashEffect | null;
+}
+
 export type PlayerViewSectionMode = 'scene' | 'clues' | 'dice' | 'standby';
 
 export type InterludeIconId =
@@ -600,8 +672,10 @@ export interface LiveSceneSnapshot {
   walls?: SceneWall[];
   dynamicVision?: boolean;
   tokens: SceneToken[];
+  sceneEffects?: SceneEffects | null;
   activeDuel?: ActiveDuelState | null;
   duelConfig?: SceneDuelConfig;
+  activeTacticalCombat?: ActiveTacticalCombatState | null;
   activeInvestigation?: InvestigationSceneData | null;
   playerViewMode?: PlayerViewSectionMode;
 }

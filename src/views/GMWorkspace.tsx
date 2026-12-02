@@ -51,6 +51,7 @@ import {
 import type {
   ActiveDuelState,
   ActiveHandoutProjection,
+  ActiveTacticalCombatState,
   AudioTrack,
   BrushStyleId,
   Campaign,
@@ -60,6 +61,7 @@ import type {
   CharacterSheet,
   DiceRoll,
   DuelActionItem,
+  DuelCursorAttackMode,
   FogStroke,
   GridConfig,
   Handout,
@@ -72,6 +74,7 @@ import type {
   PlayerViewSectionMode,
   Scene,
   SceneDuelConfig,
+  SceneEffects,
   SceneToken,
   SceneWall,
   SheetBlock,
@@ -135,6 +138,7 @@ import {
   syncLiveAudioState,
   syncLiveDuelState,
   syncLiveInvestigationState,
+  syncLiveTacticalCombatState,
   syncPlayerViewMode,
   toLiveSceneSnapshot,
   triggerShakePulse,
@@ -144,6 +148,7 @@ import {
   updateCampaignTheme,
   updateCharacterSheet,
   updateNote,
+  updateSceneEffects,
   updateSceneFog,
   updateSceneGrid,
   updateSceneMeta,
@@ -156,6 +161,12 @@ import { DiceRollOverlay, type ActiveDiceAnimation } from '../components/DiceRol
 import { HandoutOverlay } from '../components/HandoutOverlay';
 import { DuelArena3DOverlay, DuelSetupModal } from '../components/DuelArena3DOverlay';
 import { InvestigationSceneOverlay } from '../components/InvestigationSceneOverlay';
+import {
+  TacticalCombatGmPopup,
+  TacticalCombatPlayerOverlay,
+  createInitialTacticalCombatState,
+  playTacticalAttackSfx,
+} from '../components/TacticalCombatHud';
 import { ScenesHandoutsPanel } from '../components/ScenesHandoutsPanel';
 import { CharacterSheetPanel } from '../components/CharacterSheetPanel';
 import { DiceChatPanel } from '../components/DiceChatPanel';
@@ -277,6 +288,15 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
   const investigationsByIdRef = useRef<Record<string, InvestigationSceneData>>(investigationsById);
   const [openInvestigationId, setOpenInvestigationId] = useState<string | null>(null);
 
+  // In-Map Tactical Combat Mode (isometric tilt, turn order popup, active turn token glow & Fruit Ninja mouse slash)
+  const [tacticalCombatByScene, setTacticalCombatByScene] = useState<
+    Record<string, ActiveTacticalCombatState>
+  >({});
+  const [showTacticalCombatPopup, setShowTacticalCombatPopup] = useState(false);
+  const [tacticalCursorAttackMode, setTacticalCursorAttackMode] =
+    useState<DuelCursorAttackMode>('none');
+  const [tacticalAttackDamage, setTacticalAttackDamage] = useState<number>(2);
+
   // Undo / Redo History Stacks (Ctrl+Z / Ctrl+Y)
   const [undoStack, setUndoStack] = useState<SceneHistorySnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<SceneHistorySnapshot[]>([]);
@@ -324,19 +344,33 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
     setOpenInvestigationId(null);
   }, [campaignId]);
 
-  // Hydrate an active duel from liveState if GM reopened on another browser/device without local cache
+  // Hydrate an active duel or tactical combat from liveState if GM reopened on another browser/device without local cache
   useEffect(() => {
     const liveScene = liveState?.activeScene;
-    const liveDuel = liveScene?.activeDuel;
-    if (!liveScene || !liveDuel || liveDuel.sceneId !== liveScene.id) return;
-    setDuelsByScene((prev) => {
-      if (prev[liveScene.id]?.id === liveDuel.id) return prev;
-      const next = { ...prev, [liveScene.id]: liveDuel };
-      duelsBySceneRef.current = next;
-      saveCampaignDuelsByScene(campaignId, next);
-      return next;
-    });
-  }, [campaignId, liveState?.activeScene?.id, liveState?.activeScene?.activeDuel?.id]);
+    if (!liveScene) return;
+
+    const liveDuel = liveScene.activeDuel;
+    if (liveDuel && liveDuel.sceneId === liveScene.id) {
+      setDuelsByScene((prev) => {
+        if (prev[liveScene.id]?.id === liveDuel.id) return prev;
+        const next = { ...prev, [liveScene.id]: liveDuel };
+        duelsBySceneRef.current = next;
+        saveCampaignDuelsByScene(campaignId, next);
+        return next;
+      });
+    }
+
+    const liveTactical = liveScene.activeTacticalCombat;
+    if (liveTactical && liveTactical.sceneId === liveScene.id) {
+      setTacticalCombatByScene((prev) => {
+        const cur = prev[liveScene.id];
+        if (cur && cur.turnStartedAtMs === liveTactical.turnStartedAtMs && cur.enabled === liveTactical.enabled) {
+          return prev;
+        }
+        return { ...prev, [liveScene.id]: liveTactical };
+      });
+    }
+  }, [campaignId, liveState?.activeScene]);
 
   // Hydrate a live investigation from liveState if GM reopened on another browser/device
   useEffect(() => {
@@ -720,6 +754,12 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
     [activeScene?.tokens]
   );
 
+  const visibleGmTacticalCombat = useMemo(() => {
+    if (!activeScene) return null;
+    const found = tacticalCombatByScene[activeScene.id];
+    return found && found.sceneId === activeScene.id ? found : null;
+  }, [activeScene, tacticalCombatByScene]);
+
   const activeSceneForCanvas = useMemo(() => {
     if (!activeScene) return null;
     const currentViewMode = liveState?.activeScene?.playerViewMode || 'scene';
@@ -733,17 +773,129 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
         visibleGmDuel,
         sceneDuelConfig,
         currentViewMode,
-        liveInvForScene
+        liveInvForScene,
+        visibleGmTacticalCombat
       ),
       tokens: activeScene.tokens,
     };
   }, [
     activeScene,
     visibleGmDuel,
+    visibleGmTacticalCombat,
     sceneDuelConfig,
     investigationsById,
     liveState?.activeScene?.playerViewMode,
   ]);
+
+  async function handleUpdateTacticalCombat(next: ActiveTacticalCombatState) {
+    if (!activeScene || !campaign) return;
+    setTacticalCombatByScene((prev) => ({
+      ...prev,
+      [activeScene.id]: next,
+    }));
+    if (shouldSyncCurrentSceneToPlayers) {
+      await syncLiveTacticalCombatState(
+        campaign.id,
+        activeScene,
+        next,
+        liveStateRef.current
+      );
+    }
+  }
+
+  function handleToggleTacticalCombatButton() {
+    if (!activeScene) return;
+    const existing = tacticalCombatByScene[activeScene.id];
+    if (!existing) {
+      const created = createInitialTacticalCombatState(
+        activeScene.id,
+        activeScene.tokens || [],
+        sheets
+      );
+      void handleUpdateTacticalCombat(created);
+      setShowTacticalCombatPopup(true);
+      notify('Combate Tático ativado no mapa (câmera isométrica + ordem de turno).');
+      return;
+    }
+    setShowTacticalCombatPopup((prev) => !prev);
+  }
+
+  function handleSlashMapToken(tokenId: string, slashPoints?: Array<{ x: number; y: number }>) {
+    if (!activeScene || tacticalCursorAttackMode === 'none') return;
+    const targetToken = (activeScene.tokens || []).find((t) => t.id === tokenId);
+    if (!targetToken) return;
+
+    playTacticalAttackSfx(tacticalCursorAttackMode);
+    const dmg = Math.max(1, Math.round(tacticalAttackDamage || 1));
+
+    const currentCombat =
+      visibleGmTacticalCombat ||
+      createInitialTacticalCombatState(activeScene.id, activeScene.tokens || [], sheets);
+
+    let matched = false;
+    const nextCombatants = currentCombat.combatants.map((c) => {
+      if (c.tokenId === tokenId) {
+        matched = true;
+        return {
+          ...c,
+          hpCurrent: Math.max(0, c.hpCurrent - dmg),
+        };
+      }
+      return c;
+    });
+
+    if (!matched) {
+      const linkedSheet = targetToken.sheetId
+        ? sheets.find((s) => s.id === targetToken.sheetId)
+        : undefined;
+      nextCombatants.push({
+        id: `tc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        name: targetToken.name || 'Alvo',
+        tokenId: targetToken.id,
+        ownerUid: linkedSheet?.ownerUid || '',
+        role: targetToken.tokenCategory === 'npc' ? 'npc' : 'player',
+        color: targetToken.color || '#c93b3b',
+        imageUrl: targetToken.imageUrl || linkedSheet?.avatarUrl || '',
+        mediaId: targetToken.mediaId || linkedSheet?.avatarMediaId || '',
+        hpCurrent: Math.max(0, 20 - dmg),
+        hpMax: 20,
+      });
+    }
+
+    const nextState: ActiveTacticalCombatState = {
+      ...currentCombat,
+      combatants: nextCombatants,
+      lastSlashEffect: {
+        id: `sl_${Date.now().toString(36)}`,
+        timestampMs: Date.now(),
+        targetTokenId: tokenId,
+        kind: tacticalCursorAttackMode,
+        damageApplied: dmg,
+        slashPoints,
+      },
+    };
+
+    void handleUpdateTacticalCombat(nextState);
+    notify(`Golpe em ${targetToken.name || 'Token'} (-${dmg} PV)`);
+  }
+
+  async function handleChangeSceneEffects(nextSceneEffects: SceneEffects | null) {
+    if (!activeScene || !campaign) return;
+    setScenes((prev) =>
+      prev.map((s) =>
+        s.id === activeScene.id
+          ? { ...s, sceneEffects: nextSceneEffects }
+          : s
+      )
+    );
+    await updateSceneEffects(
+      campaign.id,
+      activeScene,
+      nextSceneEffects,
+      shouldSyncCurrentSceneToPlayers,
+      liveStateRef.current
+    );
+  }
 
   const uploadContext = useMemo(
     () => ({
@@ -2259,6 +2411,28 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
 
             <button
               type="button"
+              onClick={handleToggleTacticalCombatButton}
+              className={`px-2.5 py-1.5 text-xs border flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                visibleGmTacticalCombat?.enabled
+                  ? 'bg-red-700 text-white border-red-400 font-semibold shadow-sm'
+                  : showTacticalCombatPopup
+                    ? 'bg-amber-700/80 text-white border-amber-400 font-semibold'
+                    : 'vtt-canvas vtt-border hover:border-amber-500/60'
+              }`}
+              title="Combate Tático no Mapa — inclinação 3D isométrica sutil, Ordem de Turno com brilho no token da vez, pop-up 'SUA VEZ' nos jogadores e ataque Fruit Ninja direto nos tokens"
+            >
+              <Swords
+                className={`w-3.5 h-3.5 ${
+                  visibleGmTacticalCombat?.enabled ? 'text-amber-200 animate-pulse' : 'text-red-400'
+                }`}
+              />
+              <span>
+                {visibleGmTacticalCombat?.enabled ? 'Combate Ativo' : 'Combate Mapa'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={(e) => void handleToolbarInvestigationClick(e.shiftKey)}
               className={`px-2.5 py-1.5 text-xs border flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 visibleGmInvestigation
@@ -3012,6 +3186,7 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
           <div className="flex-1 min-h-0 relative">
             <SceneEffectsStage
               effects={sceneEffects}
+              sceneEffects={activeScene?.sceneEffects || null}
               shakePulseMs={effectiveShakePulseMs}
               className="w-full h-full"
             >
@@ -3022,6 +3197,9 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
                 mode="gm"
                 activeTool={activeTool}
                 activeDuel={visibleGmDuel}
+                tacticalCombat={visibleGmTacticalCombat}
+                tacticalCursorAttackMode={tacticalCursorAttackMode}
+                onSlashMapToken={handleSlashMapToken}
                 fogBrushRadius={fogBrushRadius}
                 brushStyle={brushStyle}
                 brushColor={brushColor}
@@ -3050,6 +3228,13 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
                 }}
                 liveCallState={liveCallState}
                 gmUid={campaign.gmUid}
+              />
+
+              {/* In-Map Tactical Combat Post-FX & Player Turn Order / SUA VEZ Overlay */}
+              <TacticalCombatPlayerOverlay
+                combatState={visibleGmTacticalCombat}
+                currentUid={user.uid}
+                isGM={true}
               />
 
               {/* Fullscreen 3D Turn-Based Confrontation / Duel Arena (inside SceneEffectsStage so CRT & FX apply!) */}
@@ -3097,6 +3282,32 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
                 />
               )}
             </SceneEffectsStage>
+
+            {/* GM Tactical Combat Turn Tracker & Camera Tilt Popup */}
+            {showTacticalCombatPopup && activeScene && (
+              <TacticalCombatGmPopup
+                sceneId={activeScene.id}
+                tokens={activeScene.tokens || []}
+                sheets={sheets}
+                selectedTokenId={null}
+                combatState={
+                  visibleGmTacticalCombat ||
+                  createInitialTacticalCombatState(
+                    activeScene.id,
+                    activeScene.tokens || [],
+                    sheets
+                  )
+                }
+                cursorAttackMode={tacticalCursorAttackMode}
+                mouseAttackDamage={tacticalAttackDamage}
+                onChangeCursorAttackMode={setTacticalCursorAttackMode}
+                onChangeMouseAttackDamage={setTacticalAttackDamage}
+                onUpdateCombatState={(next) => {
+                  if (next) void handleUpdateTacticalCombat(next);
+                }}
+                onClosePopup={() => setShowTacticalCombatPopup(false)}
+              />
+            )}
 
             {/* Toast Notification */}
             {toast && (
@@ -3608,7 +3819,10 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
             {activeDrawer === 'theme' && (
               <ThemePanel
                 theme={effectiveTheme}
+                activeSceneName={activeScene?.name}
+                sceneEffects={activeScene?.sceneEffects || null}
                 onChangeTheme={(t) => handleThemeChange(t)}
+                onChangeSceneEffects={(fx) => void handleChangeSceneEffects(fx)}
                 onTriggerShakePulse={() => void handleShakePulse()}
               />
             )}

@@ -35,9 +35,11 @@ import {
 import type {
   ActiveDuelState,
   ActiveHandoutProjection,
+  ActiveTacticalCombatState,
   BrushPoint,
   BrushStyleId,
   CallParticipantState,
+  DuelCursorAttackMode,
   FogStroke,
   LiveCallState,
   LiveSceneSnapshot,
@@ -103,6 +105,12 @@ interface TabletopCanvasProps {
   uploadContext?: CampaignUploadContext;
   scene: LiveSceneSnapshot | null;
   activeDuel?: ActiveDuelState | null;
+  tacticalCombat?: ActiveTacticalCombatState | null;
+  tacticalCursorAttackMode?: DuelCursorAttackMode;
+  onSlashMapToken?: (
+    tokenId: string,
+    slashPoints?: Array<{ x: number; y: number }>
+  ) => void;
   mode: 'gm' | 'screen' | 'player';
   activeTool?: CanvasTool;
   fogBrushRadius?: number; // normalized 0.03 .. 0.18
@@ -262,6 +270,71 @@ function getTokenBorderStyle(token: SceneToken, isSelected: boolean): React.CSSP
   return { borderWidth: 2, borderStyle: 'solid', borderColor: color };
 }
 
+/**
+ * Generates CSS `filter: drop-shadow(...)` that hugs the exact alpha-channel silhouette
+ * of a PNG token/sprite so outlines and shadows never form an artificial rectangular box.
+ */
+function getTokenPngSilhouetteFilter(
+  token: SceneToken,
+  isSelected: boolean,
+  isHit: boolean,
+  vitalStatus: TokenVitalStatus,
+  isTurnActive: boolean,
+  vitalFilterCss?: string
+): string | undefined {
+  const parts: string[] = [];
+  if (vitalFilterCss) {
+    parts.push(vitalFilterCss);
+  }
+
+  const baseColor = token.outlineColor || token.color || '#8f2d2d';
+  const outlineColor = isTurnActive
+    ? '#fbbf24'
+    : isSelected
+      ? '#38bdf8'
+      : baseColor;
+  const outlineStyle =
+    token.outlineStyle || (token.layerKind === 'image' ? 'none' : 'solid');
+  const shouldDrawContourOutline =
+    isTurnActive || isSelected || outlineStyle !== 'none';
+
+  if (shouldDrawContourOutline) {
+    const off = outlineStyle === 'double' ? '2px' : '1.5px';
+    parts.push(
+      `drop-shadow(${off} 0 0 ${outlineColor})`,
+      `drop-shadow(-${off} 0 0 ${outlineColor})`,
+      `drop-shadow(0 ${off} 0 ${outlineColor})`,
+      `drop-shadow(0 -${off} 0 ${outlineColor})`
+    );
+    if (outlineStyle === 'glow' || outlineStyle === 'double' || isTurnActive) {
+      parts.push(`drop-shadow(0 0 9px ${outlineColor})`);
+    }
+  }
+
+  if (isHit || vitalStatus === 'dying') {
+    parts.push('drop-shadow(0 0 14px rgba(220, 38, 38, 0.95))');
+  } else if (vitalStatus === 'unconscious') {
+    parts.push('drop-shadow(0 0 12px rgba(99, 102, 241, 0.85))');
+  } else {
+    switch (token.shadow || 'soft') {
+      case 'none':
+        break;
+      case 'dramatic':
+        parts.push('drop-shadow(0 10px 14px rgba(0, 0, 0, 0.85))');
+        break;
+      case 'colored':
+        parts.push(`drop-shadow(0 6px 14px ${baseColor}cc)`);
+        break;
+      case 'soft':
+      default:
+        parts.push('drop-shadow(0 5px 8px rgba(0, 0, 0, 0.62))');
+        break;
+    }
+  }
+
+  return parts.length > 0 ? parts.join(' ') : undefined;
+}
+
 function pointsToSvgPath(points: BrushPoint[], width: number, height: number): string {
   if (points.length === 0) return '';
   if (points.length === 1) {
@@ -282,6 +355,9 @@ export function TabletopCanvas({
   uploadContext,
   scene,
   activeDuel: activeDuelProp,
+  tacticalCombat: tacticalCombatProp,
+  tacticalCursorAttackMode = 'none',
+  onSlashMapToken,
   mode,
   activeTool = 'move',
   fogBrushRadius = 0.08,
@@ -311,6 +387,11 @@ export function TabletopCanvas({
   const mapBoxRef = useRef<HTMLDivElement | null>(null);
   const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragStartClientRef = useRef<{ tokenId: string; x: number; y: number } | null>(null);
+  const isSlashingTacticalRef = useRef(false);
+  const slashedTokenIdsRef = useRef<Set<string>>(new Set());
+  const [tacticalSlashPoints, setTacticalSlashPoints] = useState<
+    Array<{ x: number; y: number }>
+  >([]);
 
   const [bgUrl, setBgUrl] = useState('');
   const [mediaError, setMediaError] = useState(false);
@@ -496,6 +577,10 @@ export function TabletopCanvas({
 
   // Seamless camera zoom origin for transitioning into/out of 3D Duel Mode
   const effectiveDuel = activeDuelProp !== undefined ? activeDuelProp : scene?.activeDuel || null;
+  const effectiveTacticalCombat =
+    tacticalCombatProp !== undefined
+      ? tacticalCombatProp
+      : scene?.activeTacticalCombat || null;
   const [duelZoomOrigin, setDuelZoomOrigin] = useState<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
 
   useEffect(() => {
@@ -572,17 +657,27 @@ export function TabletopCanvas({
     setLocalWalls(scene?.walls || []);
   }, [scene?.walls]);
 
-  // Refresh hit animations cleanly when any token has a fresh hitAtMs
+  // Refresh hit animations cleanly when any token has a fresh hitAtMs or tactical slash
   useEffect(() => {
-    const latestHit = localTokens.reduce((max, t) => Math.max(max, t.hitAtMs || 0), 0);
-    if (!latestHit) return;
-    const elapsed = Date.now() - latestHit;
-    if (elapsed < 750) {
+    const latestTokenHit = localTokens.reduce((max, t) => Math.max(max, t.hitAtMs || 0), 0);
+    const latestSlashAt = effectiveTacticalCombat?.lastSlashEffect?.timestampMs || 0;
+    const latestPulseAt = effectiveTacticalCombat?.turnStartedAtMs || 0;
+    const latestEvent = Math.max(latestTokenHit, latestSlashAt, latestPulseAt);
+    if (!latestEvent) return;
+    const elapsed = Date.now() - latestEvent;
+    if (elapsed < 1000) {
       setNowMs(Date.now());
-      const timer = window.setTimeout(() => setNowMs(Date.now()), Math.max(120, 750 - elapsed));
+      const timer = window.setTimeout(
+        () => setNowMs(Date.now()),
+        Math.max(120, 950 - elapsed)
+      );
       return () => window.clearTimeout(timer);
     }
-  }, [localTokens]);
+  }, [
+    localTokens,
+    effectiveTacticalCombat?.lastSlashEffect?.timestampMs,
+    effectiveTacticalCombat?.turnStartedAtMs,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -990,6 +1085,27 @@ export function TabletopCanvas({
       .map((t) => t.id);
   }
 
+  function findCombatTokenAtNormalizedCoords(nx: number, ny: number): SceneToken | null {
+    const w = Math.max(1, mapBoxSize.width);
+    const h = Math.max(1, mapBoxSize.height);
+    for (let i = localTokens.length - 1; i >= 0; i--) {
+      const tok = localTokens[i];
+      if (
+        tok.layerKind === 'brush' ||
+        tok.layerKind === 'text' ||
+        tok.isInvestigationTrigger
+      ) {
+        continue;
+      }
+      const halfW = ((tok.widthPx || tok.sizePx || 52) / 2 + 12) / w;
+      const halfH = ((tok.heightPx || tok.sizePx || 52) / 2 + 12) / h;
+      if (Math.abs(nx - tok.x) <= halfW && Math.abs(ny - tok.y) <= halfH) {
+        return tok;
+      }
+    }
+    return null;
+  }
+
   function handleStagePointerDown(e: React.PointerEvent) {
     if (!scene) return;
     setContextMenu(null);
@@ -1012,6 +1128,28 @@ export function TabletopCanvas({
 
     const { px, py, nx, ny } = getRelativeCoords(e.clientX, e.clientY);
     lastHoverCoordsRef.current = { nx, ny };
+
+    // Fruit Ninja Mouse Attack in Tactical Map Combat Mode
+    if (
+      mode === 'gm' &&
+      effectiveTacticalCombat?.enabled &&
+      tacticalCursorAttackMode !== 'none'
+    ) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      isSlashingTacticalRef.current = true;
+      slashedTokenIdsRef.current.clear();
+      const pt = { x: Number(nx.toFixed(4)), y: Number(ny.toFixed(4)) };
+      setTacticalSlashPoints([pt]);
+      const hitTok = findCombatTokenAtNormalizedCoords(nx, ny);
+      if (hitTok) {
+        slashedTokenIdsRef.current.add(hitTok.id);
+        onSlashMapToken?.(hitTok.id, [
+          { x: Math.max(0.02, hitTok.x - 0.045), y: Math.min(0.98, hitTok.y + 0.045) },
+          { x: Math.min(0.98, hitTok.x + 0.045), y: Math.max(0.02, hitTok.y - 0.045) },
+        ]);
+      }
+      return;
+    }
 
     // Quick Ruler
     if (mode === 'gm' && (activeTool === 'ruler' || e.shiftKey)) {
@@ -1172,6 +1310,30 @@ export function TabletopCanvas({
 
     const { px, py, nx, ny } = getRelativeCoords(e.clientX, e.clientY);
     lastHoverCoordsRef.current = { nx, ny };
+
+    // Active Fruit Ninja Slash Drag on Map Tokens
+    if (isSlashingTacticalRef.current && mode === 'gm') {
+      const pt = { x: Number(nx.toFixed(4)), y: Number(ny.toFixed(4)) };
+      let nextPoints: Array<{ x: number; y: number }> = [];
+      setTacticalSlashPoints((prev) => {
+        nextPoints = [...prev.slice(-22), pt];
+        return nextPoints;
+      });
+      const hitTok = findCombatTokenAtNormalizedCoords(nx, ny);
+      if (hitTok && !slashedTokenIdsRef.current.has(hitTok.id)) {
+        slashedTokenIdsRef.current.add(hitTok.id);
+        onSlashMapToken?.(
+          hitTok.id,
+          nextPoints.length >= 2
+            ? nextPoints
+            : [
+                { x: Math.max(0.02, hitTok.x - 0.045), y: Math.min(0.98, hitTok.y + 0.045) },
+                { x: Math.min(0.98, hitTok.x + 0.045), y: Math.max(0.02, hitTok.y - 0.045) },
+              ]
+        );
+      }
+      return;
+    }
 
     // Active Player Point & Click Path Tracing preview
     if (playerPathDraft && mode === 'player') {
@@ -1391,6 +1553,12 @@ export function TabletopCanvas({
       panStartRef.current = null;
       return;
     }
+    if (isSlashingTacticalRef.current) {
+      isSlashingTacticalRef.current = false;
+      slashedTokenIdsRef.current.clear();
+      setTacticalSlashPoints([]);
+      return;
+    }
     if (playerPathDraft && mode === 'player') {
       const draft = playerPathDraft;
       setPlayerPathDraft(null);
@@ -1607,6 +1775,28 @@ export function TabletopCanvas({
     }
 
     if (mode !== 'gm') return;
+
+    // 0. Fruit Ninja Mouse Attack in Tactical Map Combat Mode
+    if (
+      effectiveTacticalCombat?.enabled &&
+      tacticalCursorAttackMode !== 'none' &&
+      token.layerKind !== 'text' &&
+      token.layerKind !== 'brush' &&
+      !token.isInvestigationTrigger
+    ) {
+      e.stopPropagation();
+      mapBoxRef.current?.setPointerCapture(e.pointerId);
+      isSlashingTacticalRef.current = true;
+      slashedTokenIdsRef.current.clear();
+      slashedTokenIdsRef.current.add(token.id);
+      const slashPts = [
+        { x: Math.max(0.02, token.x - 0.045), y: Math.min(0.98, token.y + 0.045) },
+        { x: Math.min(0.98, token.x + 0.045), y: Math.max(0.02, token.y - 0.045) },
+      ];
+      setTacticalSlashPoints(slashPts);
+      onSlashMapToken?.(token.id, slashPts);
+      return;
+    }
 
     // 1. Explicit Duel Tool ('duel' tool in top toolbar or active duelCandidateId)
     const isExplicitDuelTool = activeTool === 'duel' || Boolean(duelCandidateId);
@@ -1975,29 +2165,44 @@ export function TabletopCanvas({
         : 'cursor-pointer'
       : mode !== 'gm'
         ? 'cursor-default'
-        : activeTool === 'ruler' ||
-            activeTool === 'wall' ||
-            activeTool === 'door' ||
-            activeTool === 'brush'
+        : effectiveTacticalCombat?.enabled && tacticalCursorAttackMode !== 'none'
           ? 'cursor-crosshair'
-          : activeTool === 'text'
-            ? 'cursor-text'
-            : activeTool === 'fog_reveal' || activeTool === 'fog_hide' || activeTool === 'wall_erase'
-              ? 'cursor-cell'
-              : 'cursor-default';
+          : activeTool === 'ruler' ||
+              activeTool === 'wall' ||
+              activeTool === 'door' ||
+              activeTool === 'brush'
+            ? 'cursor-crosshair'
+            : activeTool === 'text'
+              ? 'cursor-text'
+              : activeTool === 'fog_reveal' || activeTool === 'fog_hide' || activeTool === 'wall_erase'
+                ? 'cursor-cell'
+                : 'cursor-default';
 
   const scaledCellSize = Math.max(8, (scene.grid.cellSizePx || 56) * mapScale);
   const scaledOffsetX = (scene.grid.offsetX || 0) * mapScale;
   const scaledOffsetY = (scene.grid.offsetY || 0) * mapScale;
 
-  // Seamless Camera Zoom Transition into/out of 3D Duel Mode + Interactive Map Zoom
+  // Seamless Camera Zoom Transition into/out of 3D Duel Mode + Tactical Isometric Tilt + Interactive Map Zoom
   const isDuelActive = Boolean(effectiveDuel);
+  const isTacticalCombatActive = Boolean(effectiveTacticalCombat?.enabled) && !isDuelActive;
+  const tacticalTiltDeg = isTacticalCombatActive
+    ? Math.max(0, Math.min(45, effectiveTacticalCombat?.tiltAngleDeg ?? 22))
+    : 0;
   const effectiveStageScale = isDuelActive
     ? stageDisplayScale * 2.15
-    : stageDisplayScale * mapZoom;
+    : stageDisplayScale * mapZoom * (tacticalTiltDeg > 8 ? 0.95 : 1);
   const effectiveTransformOrigin = isDuelActive
     ? `${(duelZoomOrigin.x * 100).toFixed(1)}% ${(duelZoomOrigin.y * 100).toFixed(1)}%`
-    : '50% 50%';
+    : '50% 52%';
+  const activeTurnCombatant =
+    effectiveTacticalCombat?.enabled &&
+    effectiveTacticalCombat.combatants.length > 0
+      ? effectiveTacticalCombat.combatants.find(
+          (c) => c.id === effectiveTacticalCombat.activeCombatantId
+        ) ||
+        effectiveTacticalCombat.combatants[0] ||
+        null
+      : null;
 
   function renderBrushStrokeSvg(stroke: {
     id: string;
@@ -2157,7 +2362,7 @@ export function TabletopCanvas({
         </div>
       )}
 
-      {/* Pre-Established Fixed Logical Coordinate Stage (1200 x referenceHeight, scaled uniformly + seamless duel zoom) */}
+      {/* Pre-Established Fixed Logical Coordinate Stage (1200 x referenceHeight, scaled uniformly + seamless duel zoom + 3D Isometric Tactical Combat Tilt) */}
       <div
         ref={mapBoxRef}
         onPointerDown={handleStagePointerDown}
@@ -2193,14 +2398,15 @@ export function TabletopCanvas({
           width: `${mapBoxSize.width}px`,
           height: `${mapBoxSize.height}px`,
           transform: isDuelActive
-            ? `scale(${effectiveStageScale})`
-            : `translate(${mapPan.x}px, ${mapPan.y}px) scale(${effectiveStageScale})`,
+            ? `perspective(1300px) scale(${effectiveStageScale}) rotateX(0deg)`
+            : `perspective(1300px) translate(${mapPan.x}px, ${mapPan.y}px) scale(${effectiveStageScale}) rotateX(${tacticalTiltDeg}deg)`,
           transformOrigin: effectiveTransformOrigin,
           transition: isPanning
             ? 'none'
-            : isDuelActive
-              ? 'transform 650ms cubic-bezier(0.16, 1, 0.3, 1)'
-              : 'transform 160ms ease-out',
+            : 'transform 650ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 650ms ease',
+          boxShadow: isTacticalCombatActive
+            ? '0 34px 70px rgba(0,0,0,0.88), 0 0 0 1px rgba(245,158,11,0.28)'
+            : undefined,
         }}
         className={`relative overflow-hidden shadow-2xl bg-stone-950 shrink-0 ${
           isPanning ? 'cursor-grabbing' : cursorClass
@@ -2332,10 +2538,33 @@ export function TabletopCanvas({
               (selectedTokenId === token.id || selectedTokenIds.includes(token.id));
             const isMultiSelected =
               mode === 'gm' && selectedTokenIds.length > 1 && selectedTokenIds.includes(token.id);
-            const isHit = Boolean(token.hitAtMs && nowMs - token.hitAtMs < 650);
+            const isRecentlySlashed = Boolean(
+              effectiveTacticalCombat?.lastSlashEffect &&
+                effectiveTacticalCombat.lastSlashEffect.targetTokenId === token.id &&
+                nowMs - effectiveTacticalCombat.lastSlashEffect.timestampMs < 700
+            );
+            const isHit =
+              Boolean(token.hitAtMs && nowMs - token.hitAtMs < 650) || isRecentlySlashed;
             const isText = token.layerKind === 'text';
             const isRect = token.shape === 'rect' || token.layerKind === 'image' || isText;
             const vitalStatus: TokenVitalStatus = token.vitalStatus || 'alive';
+
+            // Tactical Combat state for this token
+            const tacticalCombatant =
+              effectiveTacticalCombat?.enabled
+                ? effectiveTacticalCombat.combatants.find((c) => c.tokenId === token.id)
+                : undefined;
+            const isTacticalTurnActive = Boolean(
+              activeTurnCombatant && activeTurnCombatant.tokenId === token.id
+            );
+            const hpRatio =
+              tacticalCombatant && tacticalCombatant.hpMax > 0
+                ? Math.max(0, Math.min(1, tacticalCombatant.hpCurrent / tacticalCombatant.hpMax))
+                : 1;
+            const lowHpBloodIntensity =
+              tacticalCombatant && hpRatio < 0.6 && vitalStatus !== 'dead'
+                ? Math.min(1, Math.max(0, (0.6 - hpRatio) / 0.6))
+                : 0;
 
             const refW = token.widthPx || token.sizePx || 52;
             const refH = token.heightPx || token.sizePx || 52;
@@ -2403,6 +2632,26 @@ export function TabletopCanvas({
                     ? 'grayscale(0.78) brightness(0.68) contrast(1.12) hue-rotate(195deg)'
                     : undefined;
 
+            // True when this is a freeform PNG / sprite token (not clipped to a circle):
+            // outline & drop-shadow hug the exact alpha silhouette of the PNG instead of a box!
+            const isPngSilhouette =
+              isRect &&
+              !isText &&
+              !token.isInvestigationTrigger &&
+              !showLiveWebcamInToken &&
+              Boolean(imgSrc);
+
+            const pngSilhouetteFilter = isPngSilhouette
+              ? getTokenPngSilhouetteFilter(
+                  token,
+                  isSelected,
+                  isHit,
+                  vitalStatus,
+                  isTacticalTurnActive,
+                  vitalFilterCss
+                )
+              : vitalFilterCss;
+
             return (
               <div
                 key={token.id}
@@ -2436,19 +2685,29 @@ export function TabletopCanvas({
                 className={`absolute transition-transform duration-200 ${behaviorClass} ${
                   isHit ? 'token-hit-active' : ''
                 } ${
-                  mode === 'gm' && activeTool === 'move'
-                    ? token.isInvestigationTrigger
-                      ? 'pointer-events-auto cursor-pointer'
-                      : token.locked
-                        ? 'pointer-events-auto cursor-default'
-                        : 'pointer-events-auto cursor-grab active:cursor-grabbing'
-                    : mode === 'player' &&
-                        !isText &&
-                        !token.isInvestigationTrigger &&
-                        !token.hiddenFromPlayers
-                      ? 'pointer-events-auto cursor-pointer'
-                      : 'pointer-events-none'
-                } ${isSelected || (mode === 'player' && playerSelectedTokenId === token.id) ? 'z-20' : 'z-10'}`}
+                  mode === 'gm' &&
+                  effectiveTacticalCombat?.enabled &&
+                  tacticalCursorAttackMode !== 'none'
+                    ? 'pointer-events-auto cursor-crosshair'
+                    : mode === 'gm' && activeTool === 'move'
+                      ? token.isInvestigationTrigger
+                        ? 'pointer-events-auto cursor-pointer'
+                        : token.locked
+                          ? 'pointer-events-auto cursor-default'
+                          : 'pointer-events-auto cursor-grab active:cursor-grabbing'
+                      : mode === 'player' &&
+                          !isText &&
+                          !token.isInvestigationTrigger &&
+                          !token.hiddenFromPlayers
+                        ? 'pointer-events-auto cursor-pointer'
+                        : 'pointer-events-none'
+                } ${
+                  isTacticalTurnActive ||
+                  isSelected ||
+                  (mode === 'player' && playerSelectedTokenId === token.id)
+                    ? 'z-20'
+                    : 'z-10'
+                }`}
                 title={
                   mode === 'gm'
                     ? token.isInvestigationTrigger
@@ -2459,6 +2718,20 @@ export function TabletopCanvas({
                       : token.name
                 }
               >
+                {/* Active Tactical Turn Beacon Ring & "VEZ ATUAL" Floating Badge */}
+                {isTacticalTurnActive && !isText && (
+                  <>
+                    <div
+                      className={`absolute -inset-2.5 ${
+                        isPngSilhouette ? 'rounded-xl' : isRect ? 'rounded-none' : 'rounded-full'
+                      } border-[3px] border-amber-300 tactical-turn-glow-ring pointer-events-none z-20`}
+                    />
+                    <div className="absolute -top-6 left-1/2 -translate-x-1/2 px-2 py-0.5 bg-amber-400 text-stone-950 font-typewriter font-bold text-[9px] uppercase tracking-widest whitespace-nowrap shadow-[0_0_14px_rgba(251,191,36,0.95)] pointer-events-none z-30">
+                      VEZ ATUAL
+                    </div>
+                  </>
+                )}
+
                 {/* Player Local Selection Halo (Point & Click planning indicator) */}
                 {mode === 'player' && playerSelectedTokenId === token.id && !isText && (
                   <div
@@ -2539,30 +2812,36 @@ export function TabletopCanvas({
                   </div>
                 ) : (
                   <div
-                    style={{
-                      ...getTokenBorderStyle(token, isSelected),
-                      boxShadow:
-                        vitalStatus === 'dying'
-                          ? '0 0 22px 6px rgba(220, 38, 38, 0.92), 0 6px 16px rgba(0,0,0,0.65)'
-                          : vitalStatus === 'unconscious'
-                            ? '0 0 16px 3px rgba(99, 102, 241, 0.75), 0 4px 12px rgba(0,0,0,0.6)'
-                            : getTokenShadowStyle(token, isHit),
-                    }}
+                    style={
+                      isPngSilhouette
+                        ? { borderWidth: 0, boxShadow: 'none' }
+                        : {
+                            ...getTokenBorderStyle(token, isSelected),
+                            boxShadow:
+                              vitalStatus === 'dying'
+                                ? '0 0 22px 6px rgba(220, 38, 38, 0.92), 0 6px 16px rgba(0,0,0,0.65)'
+                                : vitalStatus === 'unconscious'
+                                  ? '0 0 16px 3px rgba(99, 102, 241, 0.75), 0 4px 12px rgba(0,0,0,0.6)'
+                                  : getTokenShadowStyle(token, isHit),
+                          }
+                    }
                     className={`relative w-full h-full ${
                       isRect ? 'rounded-none' : 'rounded-full'
-                    } flex items-center justify-center overflow-hidden ${
-                      vitalStatus === 'dying'
+                    } flex items-center justify-center ${
+                      isPngSilhouette ? 'overflow-visible' : 'overflow-hidden'
+                    } ${
+                      !isPngSilhouette && vitalStatus === 'dying'
                         ? 'animate-pulse ring-2 ring-red-500'
-                        : vitalStatus === 'unconscious'
+                        : !isPngSilhouette && vitalStatus === 'unconscious'
                           ? 'ring-2 ring-indigo-400/90'
-                          : vitalStatus === 'dead'
+                          : !isPngSilhouette && vitalStatus === 'dead'
                             ? 'ring-2 ring-red-900/90'
                             : ''
                     }`}
                   >
                     <div
                       className="w-full h-full flex items-center justify-center"
-                      style={{ filter: vitalFilterCss }}
+                      style={{ filter: pngSilhouetteFilter }}
                     >
                       {token.isInvestigationTrigger ? (
                         <div className="w-full h-full flex flex-col items-center justify-center bg-[#0d111a]/95 text-amber-300 relative">
@@ -2589,7 +2868,9 @@ export function TabletopCanvas({
                           alt={token.name}
                           referrerPolicy="no-referrer"
                           draggable={false}
-                          className="w-full h-full object-cover pointer-events-none"
+                          className={`w-full h-full ${
+                            isPngSilhouette ? 'object-contain' : 'object-cover'
+                          } pointer-events-none`}
                         />
                       ) : (
                         <div
@@ -2600,6 +2881,20 @@ export function TabletopCanvas({
                         </div>
                       )}
                     </div>
+
+                    {/* Low-HP Blood Vignette & Droplets during Tactical Combat */}
+                    {lowHpBloodIntensity > 0.05 && (
+                      <div
+                        className="absolute inset-0 pointer-events-none"
+                        style={{
+                          background: `radial-gradient(circle, rgba(220,38,38,${(
+                            lowHpBloodIntensity * 0.25
+                          ).toFixed(2)}) 20%, rgba(153,27,27,${(
+                            lowHpBloodIntensity * 0.65
+                          ).toFixed(2)}) 100%)`,
+                        }}
+                      />
+                    )}
 
                     {/* Texture Overlay */}
                     {texClass && (
@@ -2752,7 +3047,7 @@ export function TabletopCanvas({
             );
           })}
 
-          {/* Token labels, vital condition tags & concise status text cleanly positioned underneath */}
+          {/* Token labels, vital condition tags, tactical combat HP bar & concise status text cleanly positioned underneath */}
           {interactiveLayers.map((token) => {
             if (mode !== 'gm' && token.hiddenFromPlayers) return null;
             if (token.layerKind === 'text' || token.layerKind === 'image') return null;
@@ -2760,6 +3055,23 @@ export function TabletopCanvas({
             const vitalStatus: TokenVitalStatus = token.vitalStatus || 'alive';
             const refH = token.heightPx || token.sizePx || 52;
             const dispH = Math.max(16, refH * mapScale);
+            const tacticalCombatant =
+              effectiveTacticalCombat?.enabled
+                ? effectiveTacticalCombat.combatants.find((c) => c.tokenId === token.id)
+                : undefined;
+            const shouldShowTacticalHp = Boolean(
+              tacticalCombatant &&
+                effectiveTacticalCombat?.enabled &&
+                (mode === 'gm' || effectiveTacticalCombat.showHpToPlayers)
+            );
+            const hpPct =
+              tacticalCombatant && tacticalCombatant.hpMax > 0
+                ? Math.max(
+                    0,
+                    Math.min(100, (tacticalCombatant.hpCurrent / tacticalCombatant.hpMax) * 100)
+                  )
+                : 100;
+
             return (
               <div
                 key={`${token.id}_label`}
@@ -2787,6 +3099,23 @@ export function TabletopCanvas({
                         : ''}
                   </span>
                 </div>
+                {shouldShowTacticalHp && tacticalCombatant && (
+                  <div className="w-16 h-2.5 bg-stone-950/95 border border-white/25 overflow-hidden relative shadow">
+                    <div
+                      className={`h-full transition-all duration-300 ${
+                        hpPct <= 25
+                          ? 'bg-red-600'
+                          : hpPct <= 55
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-500'
+                      }`}
+                      style={{ width: `${hpPct}%` }}
+                    />
+                    <span className="absolute inset-0 flex items-center justify-center text-[8px] font-mono font-bold text-white drop-shadow">
+                      {tacticalCombatant.hpCurrent}/{tacticalCombatant.hpMax}
+                    </span>
+                  </div>
+                )}
                 {vitalStatus !== 'alive' && (
                   <div
                     className={`px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider leading-none whitespace-nowrap shadow ${
@@ -2813,6 +3142,80 @@ export function TabletopCanvas({
             );
           })}
         </div>
+
+        {/* Fruit Ninja Tactical Map Slash Trail SVG (Live GM drag + Synced Slash Effect) */}
+        {(tacticalSlashPoints.length >= 2 ||
+          (effectiveTacticalCombat?.lastSlashEffect &&
+            nowMs - effectiveTacticalCombat.lastSlashEffect.timestampMs < 880)) && (
+          <svg className="absolute inset-0 w-full h-full pointer-events-none z-[27]">
+            {tacticalSlashPoints.length >= 2 && (
+              <g>
+                <path
+                  d={pointsToSvgPath(
+                    tacticalSlashPoints,
+                    mapBoxSize.width,
+                    mapBoxSize.height
+                  )}
+                  fill="none"
+                  stroke="#ef4444"
+                  strokeWidth={11}
+                  strokeOpacity={0.38}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d={pointsToSvgPath(
+                    tacticalSlashPoints,
+                    mapBoxSize.width,
+                    mapBoxSize.height
+                  )}
+                  fill="none"
+                  stroke="#fef08a"
+                  strokeWidth={3.5}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </g>
+            )}
+            {effectiveTacticalCombat?.lastSlashEffect &&
+              (effectiveTacticalCombat.lastSlashEffect.slashPoints?.length || 0) >= 2 &&
+              nowMs - effectiveTacticalCombat.lastSlashEffect.timestampMs < 880 && (
+                <g opacity={Math.max(0, 1 - (nowMs - effectiveTacticalCombat.lastSlashEffect.timestampMs) / 880)}>
+                  <path
+                    d={pointsToSvgPath(
+                      effectiveTacticalCombat.lastSlashEffect.slashPoints || [],
+                      mapBoxSize.width,
+                      mapBoxSize.height
+                    )}
+                    fill="none"
+                    stroke={
+                      effectiveTacticalCombat.lastSlashEffect.kind === 'arcane'
+                        ? '#a855f7'
+                        : effectiveTacticalCombat.lastSlashEffect.kind === 'shot'
+                          ? '#f59e0b'
+                          : '#dc2626'
+                    }
+                    strokeWidth={14}
+                    strokeOpacity={0.48}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d={pointsToSvgPath(
+                      effectiveTacticalCombat.lastSlashEffect.slashPoints || [],
+                      mapBoxSize.width,
+                      mapBoxSize.height
+                    )}
+                    fill="none"
+                    stroke="#ffffff"
+                    strokeWidth={4}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </g>
+              )}
+          </svg>
+        )}
 
         {/* Fog of War + Dynamic 2D Raycast Vision Layer (z-20 hides unseen enemies on TV/Player!) */}
         {shouldRenderFogLayer && (

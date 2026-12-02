@@ -257,7 +257,8 @@ html[data-vtt-layout="persona"] .vtt-accent-btn {
   100% { transform: translate3d(0, 0, 0); }
 }
 
-.fx-crt-scanlines {
+.fx-crt-scanlines,
+.vtt-fx-crt {
   background-image:
     repeating-linear-gradient(
       to bottom,
@@ -273,13 +274,15 @@ html[data-vtt-layout="persona"] .vtt-accent-btn {
   animation: folioCrtFlicker 3.2s steps(2) infinite;
 }
 
-.fx-noise-layer {
+.fx-noise-layer,
+.vtt-fx-noise {
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
   background-size: 160px 160px;
   animation: folioNoiseShift 0.2s steps(3) infinite;
 }
 
-.fx-glitch-layer {
+.fx-glitch-layer,
+.vtt-fx-glitch {
   background:
     repeating-linear-gradient(
       to bottom,
@@ -307,7 +310,8 @@ html[data-vtt-layout="persona"] .vtt-accent-btn {
   animation: folioGlitchBar 2.1s steps(3) infinite;
 }
 
-.fx-blood-vignette {
+.fx-blood-vignette,
+.vtt-fx-blood {
   background: radial-gradient(
     ellipse at center,
     rgba(160, 12, 20, 0) 38%,
@@ -318,8 +322,64 @@ html[data-vtt-layout="persona"] .vtt-accent-btn {
   animation: folioBloodPulse 1.5s ease-in-out infinite;
 }
 
-.fx-shake-active {
-  animation: folioScreenShake 0.24s linear infinite;
+.fx-shake-active,
+.vtt-fx-shake-stage {
+  --fx-shake-px: var(--vtt-shake-amp, 5px);
+  animation: folioScreenShake var(--vtt-shake-dur, 0.24s) linear infinite;
+}
+
+@keyframes folioHeartbeatPulse {
+  0%, 42%, 100% {
+    transform: scale(1);
+  }
+  12% {
+    transform: scale(var(--vtt-heartbeat-scale, 1.018));
+  }
+  22% {
+    transform: scale(1.003);
+  }
+  32% {
+    transform: scale(calc((var(--vtt-heartbeat-scale, 1.018) - 1) * 0.65 + 1));
+  }
+}
+
+.vtt-fx-heartbeat-stage {
+  will-change: transform;
+  animation: folioHeartbeatPulse 1.25s ease-in-out infinite;
+}
+
+@keyframes folioGroundFogDrift {
+  0%, 100% {
+    transform: translate3d(-3%, 0, 0) scaleX(1.08);
+  }
+  50% {
+    transform: translate3d(3%, -1.5%, 0) scaleX(1.12);
+  }
+}
+
+.vtt-fx-ground-fog {
+  background:
+    radial-gradient(ellipse 90% 45% at 35% 88%, rgba(215, 226, 238, 0.36) 0%, rgba(160, 180, 205, 0.14) 55%, transparent 82%),
+    radial-gradient(ellipse 85% 40% at 72% 82%, rgba(226, 236, 248, 0.32) 0%, rgba(148, 163, 184, 0.12) 52%, transparent 80%),
+    linear-gradient(to top, rgba(203, 213, 225, 0.38) 0%, rgba(148, 163, 184, 0.10) 42%, transparent 72%);
+  will-change: transform;
+  animation: folioGroundFogDrift 14s ease-in-out infinite;
+}
+
+@keyframes tacticalActiveTurnBeacon {
+  0%, 100% {
+    transform: translate(-50%, -50%) scale(0.96);
+    opacity: 0.92;
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.16);
+    opacity: 1;
+  }
+}
+
+.tactical-turn-glow-ring {
+  will-change: transform, opacity;
+  animation: tacticalActiveTurnBeacon 1.35s ease-in-out infinite;
 }
 
 /* ============================================================================

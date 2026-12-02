@@ -206,6 +206,78 @@ export function playWalkieTalkieSquelch(existingCtx?: AudioContext | null) {
   }
 }
 
+/**
+ * Recursively strips `undefined` keys from plain objects (and converts `undefined`
+ * array elements to `null`) so Firestore `setDoc()` / `updateDoc()` never throws
+ * `Unsupported field value: undefined`.
+ */
+export function sanitizeForFirestore<T>(obj: T): T {
+  if (obj === null || obj === undefined) {
+    return null as unknown as T;
+  }
+  if (Array.isArray(obj)) {
+    return obj.map((item) =>
+      item === undefined ? null : sanitizeForFirestore(item)
+    ) as unknown as T;
+  }
+  if (typeof obj === 'object') {
+    const proto = Object.getPrototypeOf(obj);
+    // Preserve Firestore FieldValue (e.g. serverTimestamp()), Timestamp, Date, etc.
+    if (proto !== Object.prototype && proto !== null) {
+      return obj;
+    }
+    const clean: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
+      if (value !== undefined) {
+        clean[key] = sanitizeForFirestore(value);
+      }
+    }
+    return clean as T;
+  }
+  return obj;
+}
+
+export function sanitizeCallParticipant(
+  p: Partial<CallParticipantState>
+): CallParticipantState {
+  const validRole: 'gm' | 'player' = p.role === 'gm' ? 'gm' : 'player';
+  const validPreset: VoiceEffectPresetId =
+    p.voicePreset &&
+    VOICE_PRESET_DEFINITIONS.some((def) => def.id === p.voicePreset)
+      ? p.voicePreset
+      : 'natural';
+  const clampCoord = (val: unknown, fallback: number) => {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(0, Math.min(1, Number(n.toFixed(4))));
+  };
+
+  return {
+    uid: typeof p.uid === 'string' && p.uid.trim() ? p.uid.trim() : '',
+    displayName:
+      typeof p.displayName === 'string' && p.displayName.trim()
+        ? p.displayName.trim().slice(0, 80)
+        : 'Participante',
+    role: validRole,
+    channelId:
+      typeof p.channelId === 'string' && p.channelId.trim()
+        ? p.channelId.trim()
+        : 'main_table',
+    muted: Boolean(p.muted),
+    cameraEnabled: Boolean(p.cameraEnabled),
+    isSpeaking: Boolean(p.isSpeaking),
+    voicePreset: validPreset,
+    spatialX: clampCoord(p.spatialX, validRole === 'gm' ? 0.5 : 0.45),
+    spatialY: clampCoord(p.spatialY, validRole === 'gm' ? 0.2 : 0.65),
+    linkedTokenId:
+      typeof p.linkedTokenId === 'string' ? p.linkedTokenId.trim() : '',
+    showWebcamOnToken:
+      typeof p.showWebcamOnToken === 'boolean' ? p.showWebcamOnToken : true,
+    pinnedToTabletop: Boolean(p.pinnedToTabletop),
+    updatedAtMs: Number(p.updatedAtMs) || Date.now(),
+  };
+}
+
 export async function ensureDefaultLiveCallDoc(
   campaignId: string,
   gmUid: string
@@ -222,21 +294,26 @@ export async function ensureDefaultLiveCallDoc(
           Array.isArray(data.channels) && data.channels.length > 0
             ? data.channels
             : DEFAULT_VOICE_CHANNELS,
-        participants: Array.isArray(data.participants) ? data.participants : [],
+        participants: Array.isArray(data.participants)
+          ? data.participants
+              .filter((p) => p && typeof p.uid === 'string' && p.uid.trim())
+              .map((p) => sanitizeCallParticipant(p))
+          : [],
       };
     }
-    const initial: Omit<LiveCallState, 'updatedAt'> & { updatedAt: unknown } = {
-      campaignId,
-      gmUid,
-      channels: DEFAULT_VOICE_CHANNELS,
-      participants: [],
-      cutsceneMuteAll: false,
-      globalRadioMode: false,
-      spatialAudioEnabled: false,
-      syncSpatialWithTokens: true,
-      activeWhisper: null,
-      updatedAt: serverTimestamp(),
-    };
+    const initial: Omit<LiveCallState, 'updatedAt'> & { updatedAt: unknown } =
+      sanitizeForFirestore({
+        campaignId: campaignId || '',
+        gmUid: gmUid || '',
+        channels: DEFAULT_VOICE_CHANNELS,
+        participants: [],
+        cutsceneMuteAll: false,
+        globalRadioMode: false,
+        spatialAudioEnabled: false,
+        syncSpatialWithTokens: true,
+        activeWhisper: null,
+        updatedAt: serverTimestamp(),
+      });
     await setDoc(ref, initial);
     return {
       ...initial,
@@ -267,7 +344,11 @@ export function subscribeLiveCallState(
           Array.isArray(data.channels) && data.channels.length > 0
             ? data.channels
             : DEFAULT_VOICE_CHANNELS,
-        participants: Array.isArray(data.participants) ? data.participants : [],
+        participants: Array.isArray(data.participants)
+          ? data.participants
+              .filter((p) => p && typeof p.uid === 'string' && p.uid.trim())
+              .map((p) => sanitizeCallParticipant(p))
+          : [],
       });
     },
     (err) => handleFirestoreError(err, OperationType.GET, path)
@@ -284,18 +365,54 @@ export async function updateLiveCallStateDoc(
   try {
     const current = await ensureDefaultLiveCallDoc(campaignId, gmUid);
     const next = updater(current);
-    await setDoc(ref, {
-      campaignId,
-      gmUid,
-      channels: (next.channels || DEFAULT_VOICE_CHANNELS).slice(0, 20),
-      participants: (next.participants || []).slice(0, 30),
+    const cleanChannels: VoiceSubchannel[] = (
+      Array.isArray(next.channels) && next.channels.length > 0
+        ? next.channels
+        : DEFAULT_VOICE_CHANNELS
+    )
+      .slice(0, 20)
+      .map((ch) => ({
+        id: typeof ch.id === 'string' && ch.id.trim() ? ch.id.trim() : 'main_table',
+        name:
+          typeof ch.name === 'string' && ch.name.trim()
+            ? ch.name.trim().slice(0, 48)
+            : 'Canal de Voz',
+        ambience: ch.ambience || 'none',
+      }));
+
+    const cleanParticipants: CallParticipantState[] = (
+      Array.isArray(next.participants) ? next.participants : []
+    )
+      .filter((p) => p && typeof p.uid === 'string' && p.uid.trim())
+      .slice(0, 30)
+      .map((p) => sanitizeCallParticipant(p));
+
+    const cleanWhisper: ActiveCallWhisper | null =
+      next.activeWhisper &&
+      typeof next.activeWhisper.fromUid === 'string' &&
+      typeof next.activeWhisper.toUid === 'string'
+        ? {
+            fromUid: next.activeWhisper.fromUid,
+            fromName: next.activeWhisper.fromName || 'Participante',
+            toUid: next.activeWhisper.toUid,
+            toName: next.activeWhisper.toName || 'Participante',
+            startedAtMs: Number(next.activeWhisper.startedAtMs) || Date.now(),
+          }
+        : null;
+
+    const payload = sanitizeForFirestore({
+      campaignId: campaignId || '',
+      gmUid: gmUid || '',
+      channels: cleanChannels,
+      participants: cleanParticipants,
       cutsceneMuteAll: Boolean(next.cutsceneMuteAll),
       globalRadioMode: Boolean(next.globalRadioMode),
       spatialAudioEnabled: Boolean(next.spatialAudioEnabled),
       syncSpatialWithTokens: Boolean(next.syncSpatialWithTokens),
-      activeWhisper: next.activeWhisper || null,
+      activeWhisper: cleanWhisper,
       updatedAt: serverTimestamp(),
     });
+    await setDoc(ref, payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -479,22 +596,26 @@ class VoiceCallController {
       await updateLiveCallStateDoc(params.campaignId, params.gmUid, (prev) => {
         const others = prev.participants.filter((p) => p.uid !== params.userUid);
         const existing = prev.participants.find((p) => p.uid === params.userUid);
-        const me: CallParticipantState = {
-          uid: params.userUid,
-          displayName: params.displayName,
-          role: params.role,
-          channelId: this.state.currentChannelId,
-          muted: this.state.muted,
-          cameraEnabled: this.state.cameraEnabled,
+        const me: CallParticipantState = sanitizeCallParticipant({
+          uid: params.userUid || '',
+          displayName: params.displayName || 'Participante',
+          role: params.role || 'player',
+          channelId: this.state.currentChannelId || 'main_table',
+          muted: Boolean(this.state.muted),
+          cameraEnabled: Boolean(this.state.cameraEnabled),
           isSpeaking: false,
-          voicePreset: this.state.voiceMod.preset,
-          spatialX: existing?.spatialX ?? (params.role === 'gm' ? 0.5 : 0.35 + Math.random() * 0.3),
-          spatialY: existing?.spatialY ?? (params.role === 'gm' ? 0.2 : 0.55 + Math.random() * 0.25),
-          linkedTokenId: existing?.linkedTokenId,
+          voicePreset: this.state.voiceMod.preset || 'natural',
+          spatialX:
+            existing?.spatialX ??
+            (params.role === 'gm' ? 0.5 : 0.35 + Math.random() * 0.3),
+          spatialY:
+            existing?.spatialY ??
+            (params.role === 'gm' ? 0.2 : 0.55 + Math.random() * 0.25),
+          linkedTokenId: existing?.linkedTokenId || '',
           showWebcamOnToken: existing?.showWebcamOnToken ?? true,
           pinnedToTabletop: existing?.pinnedToTabletop ?? false,
           updatedAtMs: Date.now(),
-        };
+        });
         return {
           ...prev,
           participants: [...others, me],
@@ -1186,16 +1307,19 @@ class VoiceCallController {
     const signalId = `sig_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const ref = doc(db, 'campaigns', this.state.campaignId, 'callSignals', signalId);
     try {
-      await setDoc(ref, {
-        campaignId: this.state.campaignId,
-        gmUid: this.gmUid,
-        fromUid: this.state.currentUid,
-        toUid,
-        type,
-        payload: JSON.stringify(payloadObj),
-        timestampMs: Date.now(),
-        createdAt: serverTimestamp(),
-      });
+      await setDoc(
+        ref,
+        sanitizeForFirestore({
+          campaignId: this.state.campaignId || '',
+          gmUid: this.gmUid || '',
+          fromUid: this.state.currentUid || '',
+          toUid: toUid || '',
+          type,
+          payload: JSON.stringify(payloadObj ?? {}),
+          timestampMs: Date.now(),
+          createdAt: serverTimestamp(),
+        })
+      );
     } catch {
       // Ignore transient signaling failure
     }

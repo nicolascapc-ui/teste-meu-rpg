@@ -150,9 +150,21 @@ export const DEFAULT_SCENE_EFFECTS: SceneEffects = {
   crt: 0,
   noise: 0,
   glitch: 0,
-  bloodDanger: 0,
-  shake: 0,
+  chromaticAberration: 0,
   vignette: 0,
+  bloodDanger: 0,
+  bloom: 0,
+  letterbox: 0,
+  dustSpores: 0,
+  rainDrops: 0,
+  embers: 0,
+  groundFog: 0,
+  lightningStorm: 0,
+  panicHeartbeat: 0,
+  heatHaze: 0,
+  shake: 0,
+  flashbackBlur: 0,
+  nightVision: 0,
   colorFilter: 'none',
   saturation: 100,
   contrast: 100,
@@ -161,6 +173,7 @@ export const DEFAULT_SCENE_EFFECTS: SceneEffects = {
 export interface SceneFxPreset {
   id: string;
   name: string;
+  category: 'lens' | 'weather' | 'psycho';
   description: string;
   effects: SceneEffects;
 }
@@ -168,93 +181,188 @@ export interface SceneFxPreset {
 export const SCENE_FX_PRESETS: SceneFxPreset[] = [
   {
     id: 'clean',
-    name: 'Limpo',
-    description: 'Imagem original sem filtros ou overlays.',
+    name: 'Limpo (Original)',
+    category: 'lens',
+    description: 'Imagem original sem filtros, partículas ou distorções.',
     effects: DEFAULT_SCENE_EFFECTS,
   },
   {
-    id: 'crt_monitor',
-    name: 'Monitor CRT',
-    description: 'Linhas de varredura, vinheta de tubo e contraste retrô.',
+    id: 'analog_horror',
+    name: 'Terror Analógico',
+    category: 'lens',
+    description: 'Grão 35mm, vinheta profunda, CRT sutil e aberração cromática.',
     effects: {
-      preset: 'crt_monitor',
-      crt: 75,
-      noise: 18,
-      glitch: 0,
-      bloodDanger: 0,
-      shake: 0,
-      vignette: 45,
+      ...DEFAULT_SCENE_EFFECTS,
+      preset: 'analog_horror',
+      crt: 52,
+      noise: 44,
+      glitch: 28,
+      chromaticAberration: 45,
+      vignette: 62,
+      dustSpores: 38,
       colorFilter: 'cold',
-      saturation: 92,
-      contrast: 114,
+      saturation: 76,
+      contrast: 122,
     },
   },
   {
-    id: 'vhs_glitch',
-    name: 'Fita VHS / Glitch',
-    description: 'Ruído contínuo + interferências cromáticas em loop.',
+    id: 'storm_tempest',
+    name: 'Tempestade & Raios',
+    category: 'weather',
+    description: 'Chuva com gotas na lente, nevoeiro rasteiro e clarões de relâmpago.',
     effects: {
-      preset: 'vhs_glitch',
-      crt: 45,
-      noise: 42,
-      glitch: 72,
-      bloodDanger: 0,
-      shake: 12,
-      vignette: 35,
-      colorFilter: 'none',
-      saturation: 88,
-      contrast: 118,
+      ...DEFAULT_SCENE_EFFECTS,
+      preset: 'storm_tempest',
+      vignette: 42,
+      rainDrops: 78,
+      groundFog: 48,
+      lightningStorm: 65,
+      colorFilter: 'cold',
+      saturation: 84,
+      contrast: 112,
     },
   },
   {
-    id: 'blood_danger',
-    name: 'Perigo / Sangue',
-    description: 'Bordas carmesim pulsantes e contraste tenso de combate.',
+    id: 'frenetic_combat',
+    name: 'Combate Frenético',
+    category: 'psycho',
+    description: 'Bordas de sangue pulsantes, brasas de batalha, tremor e alto contraste.',
     effects: {
-      preset: 'blood_danger',
-      crt: 0,
+      ...DEFAULT_SCENE_EFFECTS,
+      preset: 'frenetic_combat',
       noise: 20,
-      glitch: 0,
-      bloodDanger: 80,
-      shake: 18,
+      chromaticAberration: 30,
+      bloodDanger: 74,
       vignette: 38,
+      embers: 60,
+      shake: 24,
       colorFilter: 'high_contrast',
-      saturation: 85,
+      saturation: 92,
+      contrast: 120,
+    },
+  },
+  {
+    id: 'cyber_glitch',
+    name: 'Cyber-Glitch',
+    category: 'lens',
+    description: 'Scanlines CRT, RGB Split intenso, bloom neon e interferência de sinal.',
+    effects: {
+      ...DEFAULT_SCENE_EFFECTS,
+      preset: 'cyber_glitch',
+      crt: 72,
+      noise: 24,
+      glitch: 68,
+      chromaticAberration: 72,
+      bloom: 48,
+      vignette: 36,
+      colorFilter: 'cold',
+      saturation: 116,
       contrast: 118,
     },
   },
   {
-    id: 'quake_impact',
-    name: 'Terremoto / Impacto',
-    description: 'Tremor constante de câmera com granulação atmosférica.',
+    id: 'ember_dungeon',
+    name: 'Masmorra em Brasas',
+    category: 'weather',
+    description: 'Fagulhas ascendentes, poeira suspensa, bloom quente e vinheta.',
     effects: {
-      preset: 'quake_impact',
-      crt: 0,
-      noise: 28,
-      glitch: 0,
-      bloodDanger: 20,
-      shake: 72,
-      vignette: 30,
+      ...DEFAULT_SCENE_EFFECTS,
+      preset: 'ember_dungeon',
+      vignette: 52,
+      bloom: 42,
+      dustSpores: 45,
+      embers: 82,
+      heatHaze: 26,
       colorFilter: 'warm',
-      saturation: 95,
-      contrast: 110,
+      saturation: 108,
+      contrast: 112,
     },
   },
   {
-    id: 'noir_film',
-    name: 'Noir / Película',
-    description: 'Preto e branco cinematográfico com grão de filme.',
+    id: 'panic_san',
+    name: 'Pânico & Batimentos',
+    category: 'psycho',
+    description: 'Visão em túnel pulsante no ritmo cardíaco, perda de cor e tensão.',
     effects: {
-      preset: 'noir_film',
-      crt: 0,
-      noise: 34,
-      glitch: 0,
-      bloodDanger: 0,
-      shake: 0,
-      vignette: 55,
-      colorFilter: 'noir',
-      saturation: 15,
-      contrast: 125,
+      ...DEFAULT_SCENE_EFFECTS,
+      preset: 'panic_san',
+      noise: 35,
+      chromaticAberration: 40,
+      bloodDanger: 48,
+      vignette: 68,
+      panicHeartbeat: 82,
+      saturation: 48,
+      contrast: 124,
+    },
+  },
+  {
+    id: 'hallucination_warp',
+    name: 'Alucinação & Miragem',
+    category: 'psycho',
+    description: 'Ondulação líquida da imagem, esporos flutuantes e brilho difuso.',
+    effects: {
+      ...DEFAULT_SCENE_EFFECTS,
+      preset: 'hallucination_warp',
+      chromaticAberration: 58,
+      bloom: 55,
+      dustSpores: 72,
+      groundFog: 45,
+      heatHaze: 78,
+      saturation: 128,
+      contrast: 108,
+    },
+  },
+  {
+    id: 'flashback_memory',
+    name: 'Flashback / Memória',
+    category: 'psycho',
+    description: 'Tons sépia envelhecidos, desfoque periférico de sonho e letterbox.',
+    effects: {
+      ...DEFAULT_SCENE_EFFECTS,
+      preset: 'flashback_memory',
+      noise: 32,
+      vignette: 54,
+      bloom: 44,
+      letterbox: 65,
+      dustSpores: 40,
+      flashbackBlur: 78,
+      colorFilter: 'sepia',
+      saturation: 64,
+      contrast: 108,
+    },
+  },
+  {
+    id: 'tactical_nvg',
+    name: 'Visão Noturna Tática',
+    category: 'psycho',
+    description: 'Filtro verde fosforescente militar com varredura e ruído de sensor.',
+    effects: {
+      ...DEFAULT_SCENE_EFFECTS,
+      preset: 'tactical_nvg',
+      crt: 58,
+      noise: 46,
+      vignette: 64,
+      nightVision: 88,
+      colorFilter: 'night_vision',
+      saturation: 90,
+      contrast: 126,
+    },
+  },
+  {
+    id: 'cinema_scope',
+    name: 'Cinema Widescreen 2.39:1',
+    category: 'lens',
+    description: 'Barras cinematográficas, halation suave, poeira no ar e contraste de filme.',
+    effects: {
+      ...DEFAULT_SCENE_EFFECTS,
+      preset: 'cinema_scope',
+      noise: 16,
+      vignette: 40,
+      bloom: 34,
+      letterbox: 85,
+      dustSpores: 32,
+      saturation: 96,
+      contrast: 114,
     },
   },
 ];
@@ -278,8 +386,10 @@ export const DEFAULT_THEME: CampaignTheme = {
 // User-Created Custom Theme Presets Store (Local Storage + Reactive Sync)
 // -----------------------------------------------------------------------------
 const USER_PRESETS_STORAGE_KEY = 'folio_user_theme_presets_v1';
+const USER_FX_PRESETS_STORAGE_KEY = 'folio_user_fx_presets_v1';
 const LOBBY_ACTIVE_THEME_KEY = 'folio_lobby_active_theme_v1';
 const PRESETS_CHANGED_EVENT = 'folio:user-theme-presets-changed';
+const FX_PRESETS_CHANGED_EVENT = 'folio:user-fx-presets-changed';
 
 export function loadSavedThemePresets(): SavedThemePreset[] {
   if (typeof window === 'undefined') return [];
@@ -354,6 +464,93 @@ export function subscribeSavedThemePresets(onChange: () => void): () => void {
   window.addEventListener('storage', handler);
   return () => {
     window.removeEventListener(PRESETS_CHANGED_EVENT, handler);
+    window.removeEventListener('storage', handler);
+  };
+}
+
+// -----------------------------------------------------------------------------
+// User-Created Custom Post-Production FX Presets Store
+// -----------------------------------------------------------------------------
+export interface UserSavedFxPreset {
+  id: string;
+  name: string;
+  createdAtMs: number;
+  effects: SceneEffects;
+}
+
+export function loadSavedFxPresets(): UserSavedFxPreset[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(USER_FX_PRESETS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item) => item && typeof item === 'object' && typeof item.id === 'string')
+      .map((item) => ({
+        id: String(item.id),
+        name: String(item.name || 'Filtro Personalizado').slice(0, 48),
+        createdAtMs: Number(item.createdAtMs) || Date.now(),
+        effects: sanitizeSceneEffects(item.effects),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function persistSavedFxPresets(list: UserSavedFxPreset[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(USER_FX_PRESETS_STORAGE_KEY, JSON.stringify(list));
+    window.dispatchEvent(new CustomEvent(FX_PRESETS_CHANGED_EVENT));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function saveUserFxPreset(params: {
+  name: string;
+  effects: SceneEffects;
+  overwriteId?: string;
+}): UserSavedFxPreset {
+  const existing = loadSavedFxPresets();
+  const cleanName = params.name.trim().slice(0, 48) || 'Meu Filtro FX';
+  const id =
+    params.overwriteId ||
+    `fx_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const sanitized = sanitizeSceneEffects({
+    ...params.effects,
+    preset: id,
+  });
+
+  const entry: UserSavedFxPreset = {
+    id,
+    name: cleanName,
+    createdAtMs: Date.now(),
+    effects: sanitized,
+  };
+
+  const next = existing.some((p) => p.id === id)
+    ? existing.map((p) => (p.id === id ? entry : p))
+    : [entry, ...existing].slice(0, 32);
+
+  persistSavedFxPresets(next);
+  return entry;
+}
+
+export function deleteUserFxPreset(id: string): UserSavedFxPreset[] {
+  const next = loadSavedFxPresets().filter((p) => p.id !== id);
+  persistSavedFxPresets(next);
+  return next;
+}
+
+export function subscribeSavedFxPresets(onChange: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handler = () => onChange();
+  window.addEventListener(FX_PRESETS_CHANGED_EVENT, handler);
+  window.addEventListener('storage', handler);
+  return () => {
+    window.removeEventListener(FX_PRESETS_CHANGED_EVENT, handler);
     window.removeEventListener('storage', handler);
   };
 }
@@ -464,11 +661,19 @@ export function getContrastColor(hex: string): string {
   return luminance > 0.58 ? '#141413' : '#fdfbf7';
 }
 
-export function getSceneEffects(theme?: CampaignTheme | null): SceneEffects {
-  const raw = theme?.effects;
+export function sanitizeSceneEffects(raw?: Partial<SceneEffects> | null): SceneEffects {
   const validFilter =
     raw?.colorFilter &&
-    ['none', 'sepia', 'noir', 'cold', 'warm', 'high_contrast'].includes(raw.colorFilter)
+    [
+      'none',
+      'sepia',
+      'noir',
+      'cold',
+      'warm',
+      'high_contrast',
+      'night_vision',
+      'thermal',
+    ].includes(raw.colorFilter)
       ? raw.colorFilter
       : 'none';
   const clampNum = (v: unknown, min: number, max: number, fallback: number) => {
@@ -485,13 +690,35 @@ export function getSceneEffects(theme?: CampaignTheme | null): SceneEffects {
     crt: clampNum(raw?.crt, 0, 100, 0),
     noise: clampNum(raw?.noise, 0, 100, 0),
     glitch: clampNum(raw?.glitch, 0, 100, 0),
-    bloodDanger: clampNum(raw?.bloodDanger, 0, 100, 0),
-    shake: clampNum(raw?.shake, 0, 100, 0),
+    chromaticAberration: clampNum(raw?.chromaticAberration, 0, 100, 0),
     vignette: clampNum(raw?.vignette, 0, 100, 0),
+    bloodDanger: clampNum(raw?.bloodDanger, 0, 100, 0),
+    bloom: clampNum(raw?.bloom, 0, 100, 0),
+    letterbox: clampNum(raw?.letterbox, 0, 100, 0),
+    dustSpores: clampNum(raw?.dustSpores, 0, 100, 0),
+    rainDrops: clampNum(raw?.rainDrops, 0, 100, 0),
+    embers: clampNum(raw?.embers, 0, 100, 0),
+    groundFog: clampNum(raw?.groundFog, 0, 100, 0),
+    lightningStorm: clampNum(raw?.lightningStorm, 0, 100, 0),
+    panicHeartbeat: clampNum(raw?.panicHeartbeat, 0, 100, 0),
+    heatHaze: clampNum(raw?.heatHaze, 0, 100, 0),
+    shake: clampNum(raw?.shake, 0, 100, 0),
+    flashbackBlur: clampNum(raw?.flashbackBlur, 0, 100, 0),
+    nightVision: clampNum(raw?.nightVision, 0, 100, 0),
     colorFilter: validFilter,
     saturation: clampNum(raw?.saturation, 0, 200, 100),
     contrast: clampNum(raw?.contrast, 50, 180, 100),
   };
+}
+
+export function getSceneEffects(
+  theme?: CampaignTheme | null,
+  sceneOverride?: SceneEffects | null
+): SceneEffects {
+  if (sceneOverride) {
+    return sanitizeSceneEffects(sceneOverride);
+  }
+  return sanitizeSceneEffects(theme?.effects);
 }
 
 export function sanitizeTheme(theme?: Partial<CampaignTheme> | null): CampaignTheme {
