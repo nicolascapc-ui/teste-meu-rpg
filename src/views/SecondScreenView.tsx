@@ -10,7 +10,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { InterludeIconId, LivePublicWiki, LiveTableState } from '../types/vtt';
+import type { InterludeIconId, LiveCallState, LivePublicWiki, LiveTableState } from '../types/vtt';
 import { applyCampaignTheme, getSceneEffects } from '../lib/themes';
 import { resolveMediaUrl } from '../lib/mediaStore';
 import {
@@ -19,6 +19,7 @@ import {
   subscribeLiveState,
   subscribeLiveWiki,
 } from '../lib/vttService';
+import { subscribeLiveCallState } from '../lib/voiceCallEngine';
 import { useSyncedLiveAudio } from '../hooks/useSyncedLiveAudio';
 import { TabletopCanvas } from '../components/TabletopCanvas';
 import { SceneEffectsStage } from '../components/SceneEffectsOverlay';
@@ -53,6 +54,7 @@ interface SecondScreenViewProps {
 export function SecondScreenView({ campaignId }: SecondScreenViewProps) {
   const [liveState, setLiveState] = useState<LiveTableState | null>(null);
   const [liveWiki, setLiveWiki] = useState<LivePublicWiki | null>(null);
+  const [liveCallState, setLiveCallState] = useState<LiveCallState | null>(null);
   const [activeRollAnim, setActiveRollAnim] = useState<ActiveDiceAnimation | null>(null);
   const [interludeBgUrl, setInterludeBgUrl] = useState('');
   const lastRollIdRef = useRef<string>('');
@@ -83,6 +85,7 @@ export function SecondScreenView({ campaignId }: SecondScreenViewProps) {
     const unsubWiki = subscribeLiveWiki(campaignId, (wiki) => {
       setLiveWiki(wiki);
     });
+    const unsubCall = subscribeLiveCallState(campaignId, setLiveCallState);
 
     // Local zero-latency sync with GM window on the same laptop/PC
     const ch = openTableChannel(campaignId);
@@ -97,6 +100,7 @@ export function SecondScreenView({ campaignId }: SecondScreenViewProps) {
     return () => {
       unsubState();
       unsubWiki();
+      unsubCall();
       ch?.close();
     };
   }, [campaignId]);
@@ -170,6 +174,8 @@ export function SecondScreenView({ campaignId }: SecondScreenViewProps) {
           mode="screen"
           activeDuel={activeDuel}
           playerMarkers={liveState.playerMarkers || []}
+          liveCallState={liveCallState}
+          gmUid={liveState.gmUid}
         />
 
         {/* GM-Controlled Forced Section Overlay on Visualization Screen (when no duel or investigation is active) */}

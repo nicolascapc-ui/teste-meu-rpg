@@ -32,6 +32,7 @@ import {
   Palette,
   PanelRightClose,
   PanelRightOpen,
+  PhoneCall,
   QrCode,
   Radar,
   Radio,
@@ -66,6 +67,7 @@ import type {
   InterludeIconId,
   InvestigationHotspot,
   InvestigationSceneData,
+  LiveCallState,
   LiveTableState,
   PlayerViewSectionMode,
   Scene,
@@ -163,8 +165,10 @@ import { ThemePanel } from '../components/ThemePanel';
 import { RoomQrModal } from '../components/RoomQrModal';
 import { FloatingAudioPlayer } from '../components/FloatingAudioPlayer';
 import { CampaignChatPanel } from '../components/CampaignChatPanel';
+import { VoiceCallPanel } from '../components/VoiceCallPanel';
+import { subscribeLiveCallState } from '../lib/voiceCallEngine';
 
-type DrawerTab = 'scenes' | 'sheets' | 'dice' | 'chat' | 'wiki' | 'audio' | 'theme';
+type DrawerTab = 'scenes' | 'sheets' | 'dice' | 'chat' | 'call' | 'wiki' | 'audio' | 'theme';
 
 interface SceneHistorySnapshot {
   sceneId: string;
@@ -201,6 +205,7 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
   const [rolls, setRolls] = useState<DiceRoll[]>([]);
   const [audioTracks, setAudioTracks] = useState<AudioTrack[]>([]);
   const [members, setMembers] = useState<CampaignMember[]>([]);
+  const [liveCallState, setLiveCallState] = useState<LiveCallState | null>(null);
   const [loading, setLoading] = useState(true);
 
   // Ergonomic single-drawer (resizable left edge) & canvas controls
@@ -501,6 +506,7 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
       subscribeRolls(campaignId, 'gmUid', user.uid, setRolls),
       subscribeGMAudioTracks(campaignId, user.uid, setAudioTracks),
       subscribeCampaignMembers(campaignId, user.uid, setMembers),
+      subscribeLiveCallState(campaignId, setLiveCallState),
     ];
     return () => {
       unsubs.forEach((u) => u());
@@ -1929,6 +1935,7 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
     { id: 'sheets', label: 'Fichas', icon: FileSpreadsheet },
     { id: 'dice', label: 'Dados', icon: Dices },
     { id: 'chat', label: 'Chat', icon: MessageSquare },
+    { id: 'call', label: 'Call', icon: PhoneCall },
     { id: 'wiki', label: 'Wiki', icon: BookOpen },
     { id: 'audio', label: 'Áudio', icon: Volume2 },
     { id: 'theme', label: 'Visual', icon: Palette },
@@ -3041,6 +3048,8 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
                   });
                   notify('Marcações dos jogadores removidas do mapa.');
                 }}
+                liveCallState={liveCallState}
+                gmUid={campaign.gmUid}
               />
 
               {/* Fullscreen 3D Turn-Based Confrontation / Duel Arena (inside SceneEffectsStage so CRT & FX apply!) */}
@@ -3514,6 +3523,47 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
                 }}
                 onNotify={notify}
               />
+            )}
+
+            {activeDrawer === 'call' && (
+              <div className="h-full overflow-y-auto p-3.5 space-y-3">
+                <div className="border-b vtt-border pb-2 flex items-center justify-between">
+                  <div>
+                    <h2 className="text-sm font-bold font-typewriter">
+                      Call de Voz, Voicemod & Webcams
+                    </h2>
+                    <p className="text-[11px] vtt-muted">
+                      Subgrupos, som espacial 3D e sincronização com tokens
+                    </p>
+                  </div>
+                </div>
+                <VoiceCallPanel
+                  campaignId={campaign.id}
+                  gmUid={campaign.gmUid}
+                  currentUid={user.uid}
+                  currentUserName={user.displayName || 'Mestre'}
+                  role="gm"
+                  liveCallState={liveCallState}
+                  sceneTokens={activeScene?.tokens || []}
+                  onBindTokenWebcam={(tokenId, participantUid, showWebcam) => {
+                    if (!activeScene) return;
+                    const nextTokens = activeScene.tokens.map((t) => {
+                      if (t.id === tokenId) {
+                        return {
+                          ...t,
+                          webcamUid: participantUid,
+                          showWebcamOnToken: showWebcam,
+                        };
+                      }
+                      if (t.webcamUid === participantUid && t.id !== tokenId) {
+                        return { ...t, webcamUid: undefined };
+                      }
+                      return t;
+                    });
+                    void handleTokensChange(nextTokens);
+                  }}
+                />
+              </div>
             )}
 
             {activeDrawer === 'wiki' && (

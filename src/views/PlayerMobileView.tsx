@@ -11,6 +11,7 @@ import {
   Mail,
   MessageSquare,
   Moon,
+  PhoneCall,
   Sparkles,
   Swords,
   Volume2,
@@ -22,6 +23,7 @@ import type {
   DiceRoll,
   Handout,
   InterludeIconId,
+  LiveCallState,
   LivePublicWiki,
   LiveTableState,
   SheetBlock,
@@ -57,8 +59,10 @@ import { HandoutOverlay } from '../components/HandoutOverlay';
 import { DiceRollOverlay, type ActiveDiceAnimation } from '../components/DiceRollOverlay';
 import { DuelArena3DOverlay } from '../components/DuelArena3DOverlay';
 import { InvestigationSceneOverlay } from '../components/InvestigationSceneOverlay';
+import { VoiceCallPanel } from '../components/VoiceCallPanel';
+import { subscribeLiveCallState } from '../lib/voiceCallEngine';
 
-type MobileTab = 'sheet' | 'dice' | 'chat' | 'clues' | 'scene';
+type MobileTab = 'sheet' | 'dice' | 'chat' | 'call' | 'clues' | 'scene';
 
 function renderInterludeIcon(icon: InterludeIconId | undefined) {
   switch (icon) {
@@ -101,6 +105,7 @@ export function PlayerMobileView({
   const [sheets, setSheets] = useState<CharacterSheet[]>([]);
   const [ownRolls, setOwnRolls] = useState<DiceRoll[]>([]);
   const [privateHandouts, setPrivateHandouts] = useState<Handout[]>([]);
+  const [liveCallState, setLiveCallState] = useState<LiveCallState | null>(null);
 
   const [tab, setTab] = useState<MobileTab>('sheet');
   const [openedPrivateHandout, setOpenedPrivateHandout] = useState<ActiveHandoutProjection | null>(null);
@@ -168,6 +173,7 @@ export function PlayerMobileView({
       subscribeSheets(campaignId, 'ownerUid', user.uid, setSheets),
       subscribeRolls(campaignId, 'rollerUid', user.uid, setOwnRolls),
       subscribePlayerPrivateHandouts(campaignId, user.uid, setPrivateHandouts),
+      subscribeLiveCallState(campaignId, setLiveCallState),
     ];
     return () => unsubs.forEach((u) => u());
   }, [campaignId, user.uid]);
@@ -468,6 +474,20 @@ export function PlayerMobileView({
           />
         )}
 
+        {tab === 'call' && liveState && campaignId && (
+          <div className="h-full overflow-y-auto p-3.5">
+            <VoiceCallPanel
+              campaignId={campaignId}
+              gmUid={liveState.gmUid}
+              currentUid={user.uid}
+              currentUserName={sheets[0]?.name || user.displayName || 'Jogador'}
+              role="player"
+              liveCallState={liveCallState}
+              sceneTokens={liveState.activeScene?.tokens || []}
+            />
+          </div>
+        )}
+
         {tab === 'clues' && (
           <div className="h-full overflow-y-auto p-4 space-y-6">
             {/* Private Individual Handouts sent ONLY to this player */}
@@ -611,6 +631,8 @@ export function PlayerMobileView({
                   });
                 }}
                 onNotify={setToast}
+                liveCallState={liveCallState}
+                gmUid={liveState?.gmUid || ''}
               />
               {!activeDuel && !activeInvestigation && playerViewMode === 'standby' && (
                 <div className="absolute inset-0 z-30 vtt-canvas flex flex-col items-center justify-center p-6 text-center overflow-hidden">
@@ -719,13 +741,14 @@ export function PlayerMobileView({
       {/* Thumb-Zone Bottom Navigation Bar */}
       <nav
         aria-label="Navegação do jogador"
-        className="h-14 border-t vtt-border vtt-surface grid grid-cols-5 items-center shrink-0"
+        className="h-14 border-t vtt-border vtt-surface grid grid-cols-6 items-center shrink-0"
       >
         {(
           [
             ['sheet', 'Ficha', FileSpreadsheet],
             ['dice', 'Dados', Dices],
             ['chat', 'Chat', MessageSquare],
+            ['call', 'Call', PhoneCall],
             ['clues', 'Pistas', BookOpen],
             ['scene', 'Cena', ImageIcon],
           ] as const

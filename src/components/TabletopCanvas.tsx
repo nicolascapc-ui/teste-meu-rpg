@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookmarkPlus,
+  Camera,
+  CameraOff,
   Crosshair,
   DoorClosed,
   DoorOpen,
+  Ear,
   Eye,
   EyeOff,
   Heart,
@@ -11,8 +14,10 @@ import {
   Image as ImageIcon,
   Lock,
   Maximize2,
+  Mic,
   Moon,
   MousePointerClick,
+  Pin,
   RotateCcw,
   Route,
   Search,
@@ -32,7 +37,9 @@ import type {
   ActiveHandoutProjection,
   BrushPoint,
   BrushStyleId,
+  CallParticipantState,
   FogStroke,
+  LiveCallState,
   LiveSceneSnapshot,
   PlayerMapMarker,
   SceneToken,
@@ -46,7 +53,36 @@ import {
 } from '../lib/mediaStore';
 import { detectSceneMediaKind } from '../lib/mediaOptimizer';
 import { computeVisibilityPolygon, distancePointToSegment } from '../lib/visionEngine';
+import {
+  type EngineSnapshot,
+  updateLiveCallStateDoc,
+  voiceCallEngine,
+} from '../lib/voiceCallEngine';
 import { TokenEditorPanel } from './TokenEditorPanel';
+
+function TokenWebcamVideo({
+  stream,
+  className = 'w-full h-full object-cover pointer-events-none',
+}: {
+  stream?: MediaStream;
+  className?: string;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (stream && stream.getVideoTracks().length > 0) {
+      if (el.srcObject !== stream) {
+        el.srcObject = stream;
+      }
+      void el.play().catch(() => {});
+    } else {
+      el.srcObject = null;
+    }
+  }, [stream]);
+
+  return <video ref={videoRef} autoPlay playsInline muted className={className} />;
+}
 
 export type CanvasTool =
   | 'move'
@@ -89,6 +125,8 @@ interface TabletopCanvasProps {
   onPublishPlayerMarker?: (marker: PlayerMapMarker) => void;
   onRemovePlayerMarker?: (markerId: string) => void;
   onClearPlayerMarkers?: (scope: 'mine' | 'all') => void;
+  liveCallState?: LiveCallState | null;
+  gmUid?: string;
 }
 
 interface RulerState {
@@ -266,6 +304,8 @@ export function TabletopCanvas({
   onPublishPlayerMarker,
   onRemovePlayerMarker,
   onClearPlayerMarkers,
+  liveCallState = null,
+  gmUid = '',
 }: TabletopCanvasProps) {
   const outerStageRef = useRef<HTMLDivElement | null>(null);
   const mapBoxRef = useRef<HTMLDivElement | null>(null);
@@ -313,6 +353,29 @@ export function TabletopCanvas({
   } | null>(null);
   const [localOptimisticMarkers, setLocalOptimisticMarkers] = useState<PlayerMapMarker[]>([]);
   const [markerNowMs, setMarkerNowMs] = useState(() => Date.now());
+
+  // Live WebRTC Call Engine state (streams + Voice Activity Detection speaking rings)
+  const [callEngineSnap, setCallEngineSnap] = useState<EngineSnapshot>(() =>
+    voiceCallEngine.getSnapshot()
+  );
+  const [floatingCamOffsets, setFloatingCamOffsets] = useState<
+    Record<string, { x: number; y: number }>
+  >({});
+  const [draggingCamUid, setDraggingCamUid] = useState<{
+    uid: string;
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
+  useEffect(() => {
+    return voiceCallEngine.subscribe(setCallEngineSnap);
+  }, []);
+
+  useEffect(() => {
+    voiceCallEngine.syncExternalContext(liveCallState, localTokens);
+  }, [liveCallState, localTokens]);
 
   // Reset zoom, pan & player local selection cleanly when switching to a different scene
   useEffect(() => {
@@ -2302,6 +2365,34 @@ export function TabletopCanvas({
             const statuses = token.statuses || [];
             const outlineCol = token.outlineColor || token.color || '#8f2d2d';
 
+            // Resolve WebRTC Call Participant linked to this token (for Voice Activity Ring & 360p Webcam Sync)
+            const linkedParticipant: CallParticipantState | undefined =
+              !isText && liveCallState?.participants
+                ? liveCallState.participants.find(
+                    (p) =>
+                      p.linkedTokenId === token.id ||
+                      (token.webcamUid && p.uid === token.webcamUid)
+                  )
+                : undefined;
+            const isParticipantSpeaking = Boolean(
+              linkedParticipant &&
+                !linkedParticipant.muted &&
+                (callEngineSnap.speakingByUid[linkedParticipant.uid] ||
+                  linkedParticipant.isSpeaking)
+            );
+            const participantStream = linkedParticipant
+              ? callEngineSnap.streamsByUid[linkedParticipant.uid]
+              : undefined;
+            const showLiveWebcamInToken = Boolean(
+              linkedParticipant &&
+                linkedParticipant.cameraEnabled &&
+                (linkedParticipant.showWebcamOnToken ??
+                  token.showWebcamOnToken ??
+                  true) &&
+                participantStream &&
+                participantStream.getVideoTracks().length > 0
+            );
+
             // Visual Filter for Vital Status (Unconscious, Dying, Dead)
             const vitalFilterCss =
               vitalStatus === 'dead'
@@ -2378,6 +2469,15 @@ export function TabletopCanvas({
                       borderColor: getPlayerMarkerColor(currentUserUid),
                       boxShadow: `0 0 16px ${getPlayerMarkerColor(currentUserUid)}aa`,
                     }}
+                  />
+                )}
+
+                {/* Voice Activity Detection (VAD) Pulsing Ring when linked participant speaks */}
+                {isParticipantSpeaking && !isText && (
+                  <div
+                    className={`absolute -inset-2 ${
+                      isRect ? 'rounded-md' : 'rounded-full'
+                    } border-[3px] border-emerald-400 shadow-[0_0_20px_5px_rgba(16,185,129,0.88)] animate-pulse pointer-events-none z-20`}
                   />
                 )}
 
@@ -2481,6 +2581,8 @@ export function TabletopCanvas({
                             }}
                           />
                         </div>
+                      ) : showLiveWebcamInToken && participantStream ? (
+                        <TokenWebcamVideo stream={participantStream} />
                       ) : imgSrc ? (
                         <img
                           src={imgSrc}
@@ -3459,33 +3561,182 @@ export function TabletopCanvas({
               </button>
             )}
             {selectedToken.layerKind !== 'text' && (
-              <button
-                type="button"
-                onClick={() =>
-                  onShowTokenPopup?.({
-                    id: `tok_pop_${selectedToken.id}`,
-                    title: selectedToken.name,
-                    kind: 'npc',
-                    imageUrl: selectedToken.imageUrl || '',
-                    mediaId: selectedToken.mediaId || '',
-                    body: selectedToken.notes || '',
-                    spotlightMode:
-                      selectedToken.tokenCategory === 'item'
-                        ? 'item'
-                        : selectedToken.tokenCategory === 'player' || Boolean(selectedToken.sheetId)
-                          ? 'character'
-                          : 'npc',
-                    accentColor: selectedToken.outlineColor || selectedToken.color || '',
-                    combatSpriteUrl: selectedToken.combatSpriteUrl || '',
-                    combatSpriteMediaId: selectedToken.combatSpriteMediaId || '',
-                    presentedAtMs: Date.now(),
-                  })
-                }
-                className="px-2.5 py-1.5 text-xs font-semibold vtt-accent-btn flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-                Mostrar TV
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onShowTokenPopup?.({
+                      id: `tok_pop_${selectedToken.id}`,
+                      title: selectedToken.name,
+                      kind: 'npc',
+                      imageUrl: selectedToken.imageUrl || '',
+                      mediaId: selectedToken.mediaId || '',
+                      body: selectedToken.notes || '',
+                      spotlightMode:
+                        selectedToken.tokenCategory === 'item'
+                          ? 'item'
+                          : selectedToken.tokenCategory === 'player' || Boolean(selectedToken.sheetId)
+                            ? 'character'
+                            : 'npc',
+                      accentColor: selectedToken.outlineColor || selectedToken.color || '',
+                      combatSpriteUrl: selectedToken.combatSpriteUrl || '',
+                      combatSpriteMediaId: selectedToken.combatSpriteMediaId || '',
+                      presentedAtMs: Date.now(),
+                    })
+                  }
+                  className="px-2.5 py-1.5 text-xs font-semibold vtt-accent-btn flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  Mostrar TV
+                </button>
+
+                {/* Quick Webcam Sync & Instant Whisper on Selected Token */}
+                {liveCallState && liveCallState.participants.length > 0 && (
+                  <div className="flex items-center gap-1 border vtt-border px-1.5 py-0.5 vtt-canvas">
+                    <select
+                      aria-label="Vincular webcam de jogador ao token"
+                      value={
+                        liveCallState.participants.find(
+                          (p) =>
+                            p.linkedTokenId === selectedToken.id ||
+                            (selectedToken.webcamUid && p.uid === selectedToken.webcamUid)
+                        )?.uid || ''
+                      }
+                      onChange={(e) => {
+                        const targetUid = e.target.value;
+                        updateSingleToken({
+                          ...selectedToken,
+                          webcamUid: targetUid || undefined,
+                          showWebcamOnToken: Boolean(targetUid),
+                        });
+                        if (campaignId && gmUid) {
+                          void updateLiveCallStateDoc(campaignId, gmUid, (prev) => ({
+                            ...prev,
+                            participants: prev.participants.map((p) => {
+                              if (p.uid === targetUid) {
+                                return {
+                                  ...p,
+                                  linkedTokenId: selectedToken.id,
+                                  showWebcamOnToken: true,
+                                };
+                              }
+                              if (p.linkedTokenId === selectedToken.id) {
+                                return { ...p, linkedTokenId: undefined };
+                              }
+                              return p;
+                            }),
+                          }));
+                        }
+                      }}
+                      className="bg-transparent text-[11px] focus:outline-none max-w-[115px]"
+                      title="Sincronizar webcam/voz de um participante da call com este token"
+                    >
+                      <option value="">Webcam: Nenhuma</option>
+                      {liveCallState.participants.map((p) => (
+                        <option key={p.uid} value={p.uid}>
+                          Cam: {p.displayName}
+                        </option>
+                      ))}
+                    </select>
+
+                    {(() => {
+                      const linkedP = liveCallState.participants.find(
+                        (p) =>
+                          p.linkedTokenId === selectedToken.id ||
+                          (selectedToken.webcamUid && p.uid === selectedToken.webcamUid)
+                      );
+                      if (!linkedP) return null;
+                      const showingCam =
+                        linkedP.showWebcamOnToken ??
+                        selectedToken.showWebcamOnToken ??
+                        true;
+                      const inWhisper =
+                        liveCallState.activeWhisper &&
+                        (liveCallState.activeWhisper.toUid === linkedP.uid ||
+                          liveCallState.activeWhisper.fromUid === linkedP.uid);
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextShow = !showingCam;
+                              updateSingleToken({
+                                ...selectedToken,
+                                showWebcamOnToken: nextShow,
+                              });
+                              if (campaignId && gmUid) {
+                                void updateLiveCallStateDoc(
+                                  campaignId,
+                                  gmUid,
+                                  (prev) => ({
+                                    ...prev,
+                                    participants: prev.participants.map((p) =>
+                                      p.uid === linkedP.uid
+                                        ? { ...p, showWebcamOnToken: nextShow }
+                                        : p
+                                    ),
+                                  })
+                                );
+                              }
+                            }}
+                            className={`px-1.5 py-0.5 text-[10px] font-semibold flex items-center gap-1 ${
+                              showingCam
+                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50'
+                                : 'vtt-muted hover:opacity-100'
+                            }`}
+                            title="Alternar rápido entre ver a Webcam ao vivo no token ou a Arte original do token"
+                          >
+                            {showingCam ? (
+                              <>
+                                <Camera className="w-3 h-3" />
+                                Cam
+                              </>
+                            ) : (
+                              <>
+                                <CameraOff className="w-3 h-3" />
+                                Arte
+                              </>
+                            )}
+                          </button>
+
+                          {linkedP.uid !== currentUserUid && campaignId && gmUid && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void updateLiveCallStateDoc(
+                                  campaignId,
+                                  gmUid,
+                                  (prev) => ({
+                                    ...prev,
+                                    activeWhisper: inWhisper
+                                      ? null
+                                      : {
+                                          fromUid: currentUserUid,
+                                          fromName: currentUserName,
+                                          toUid: linkedP.uid,
+                                          toName: linkedP.displayName,
+                                          startedAtMs: Date.now(),
+                                        },
+                                  })
+                                );
+                              }}
+                              className={`px-1.5 py-0.5 text-[10px] font-semibold flex items-center gap-1 ${
+                                inWhisper
+                                  ? 'bg-purple-600 text-white'
+                                  : 'hover:bg-purple-500/20 text-purple-300'
+                              }`}
+                              title={`Sussurrar em canal privado rápido com ${linkedP.displayName}`}
+                            >
+                              <Ear className="w-3 h-3" />
+                              Sussurrar
+                            </button>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </div>
+                )}
+              </>
             )}
             <button
               type="button"
@@ -3680,6 +3931,106 @@ export function TabletopCanvas({
           )}
         </div>
       )}
+
+      {/* Draggable Floating Tabletop Webcams (Participants pinned to Tabletop) */}
+      {liveCallState &&
+        liveCallState.participants.some((p) => p.pinnedToTabletop) && (
+          <div
+            onPointerMove={(e) => {
+              if (!draggingCamUid) return;
+              const dx = e.clientX - draggingCamUid.startClientX;
+              const dy = e.clientY - draggingCamUid.startClientY;
+              setFloatingCamOffsets((prev) => ({
+                ...prev,
+                [draggingCamUid.uid]: {
+                  x: draggingCamUid.origX + dx,
+                  y: draggingCamUid.origY + dy,
+                },
+              }));
+            }}
+            onPointerUp={() => setDraggingCamUid(null)}
+            className="absolute top-14 left-3 z-30 flex flex-col gap-2 pointer-events-none"
+          >
+            {liveCallState.participants
+              .filter((p) => p.pinnedToTabletop)
+              .map((p) => {
+                const stream = callEngineSnap.streamsByUid[p.uid];
+                const hasVideo =
+                  p.cameraEnabled && stream && stream.getVideoTracks().length > 0;
+                const speaking = Boolean(
+                  !p.muted && (callEngineSnap.speakingByUid[p.uid] || p.isSpeaking)
+                );
+                const offset = floatingCamOffsets[p.uid] || { x: 0, y: 0 };
+
+                return (
+                  <div
+                    key={p.uid}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      setDraggingCamUid({
+                        uid: p.uid,
+                        startClientX: e.clientX,
+                        startClientY: e.clientY,
+                        origX: offset.x,
+                        origY: offset.y,
+                      });
+                    }}
+                    style={{
+                      transform: `translate(${offset.x}px, ${offset.y}px)`,
+                    }}
+                    className={`pointer-events-auto w-36 h-28 rounded overflow-hidden border-2 bg-black/85 shadow-xl cursor-grab active:cursor-grabbing relative select-none ${
+                      speaking
+                        ? 'border-emerald-400 shadow-[0_0_16px_rgba(16,185,129,0.75)]'
+                        : 'border-white/25'
+                    }`}
+                  >
+                    {hasVideo ? (
+                      <TokenWebcamVideo
+                        stream={stream}
+                        className="w-full h-full object-cover pointer-events-none"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center text-white/80">
+                        <span className="font-display text-lg font-bold uppercase">
+                          {p.displayName.slice(0, 2)}
+                        </span>
+                        <span className="text-[10px] opacity-60">Câmera Off</span>
+                      </div>
+                    )}
+
+                    <div className="absolute inset-x-0 bottom-0 px-2 py-1 bg-gradient-to-t from-black/90 to-transparent flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-semibold text-white truncate flex items-center gap-1">
+                        {speaking && (
+                          <Mic className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
+                        )}
+                        {p.displayName}
+                      </span>
+                      {campaignId && gmUid && (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={() => {
+                            void updateLiveCallStateDoc(campaignId, gmUid, (prev) => ({
+                              ...prev,
+                              participants: prev.participants.map((item) =>
+                                item.uid === p.uid
+                                  ? { ...item, pinnedToTabletop: false }
+                                  : item
+                              ),
+                            }));
+                          }}
+                          className="text-white/70 hover:text-white p-0.5"
+                          title="Desafixar câmera da mesa"
+                        >
+                          <Pin className="w-2.5 h-2.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+        )}
     </div>
   );
 }

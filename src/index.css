@@ -2,16 +2,16 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg-canvas: #f6f3eb;
-  --bg-surface: #fdfbf7;
-  --bg-subtle: #ece7db;
-  --text-primary: #1b1917;
-  --text-muted: #5e584f;
-  --border-hairline: #d6cfc0;
-  --accent-primary: #8f2d2d;
+  --bg-canvas: #111114;
+  --bg-surface: #18181c;
+  --bg-subtle: #222228;
+  --text-primary: #f3f1ec;
+  --text-muted: #9a968e;
+  --border-hairline: #2e2e36;
+  --accent-primary: #c93b3b;
   --accent-contrast: #fdfbf7;
-  --font-display: 'Courier Prime', 'Courier New', monospace;
-  --font-body: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-display: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-body: 'DM Sans', system-ui, sans-serif;
 }
 
 @layer base {
@@ -90,6 +90,97 @@
 .vtt-accent-text {
   color: var(--accent-primary);
 }
+
+/* ============================================================================
+   CAMPAIGN & TABLETOP INTERFACE LAYOUT STYLES (Default, Medieval, Futuristic, Persona)
+   ============================================================================ */
+
+/* 1. MEDIEVAL & GRIMOIRE LAYOUT */
+html[data-vtt-layout="medieval"] .vtt-canvas {
+  background-image:
+    radial-gradient(
+      ellipse at 50% 0%,
+      color-mix(in srgb, var(--accent-primary) 9%, transparent) 0%,
+      transparent 70%
+    );
+}
+
+html[data-vtt-layout="medieval"] .vtt-surface {
+  border-color: color-mix(in srgb, var(--accent-primary) 42%, var(--border-hairline));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent-primary) 22%, transparent),
+    0 8px 24px rgba(0, 0, 0, 0.32);
+}
+
+html[data-vtt-layout="medieval"] .vtt-accent-btn {
+  border: 1px solid color-mix(in srgb, #ffffff 32%, var(--accent-primary));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 3px 10px rgba(0, 0, 0, 0.35);
+  letter-spacing: 0.03em;
+}
+
+html[data-vtt-layout="medieval"] h1,
+html[data-vtt-layout="medieval"] h2 {
+  letter-spacing: 0.02em;
+}
+
+/* 2. FUTURISTIC & SCI-FI HUD LAYOUT */
+html[data-vtt-layout="futuristic"] .vtt-canvas {
+  background-image:
+    linear-gradient(
+      to right,
+      color-mix(in srgb, var(--accent-primary) 6%, transparent) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--accent-primary) 6%, transparent) 1px,
+      transparent 1px
+    );
+  background-size: 36px 36px;
+}
+
+html[data-vtt-layout="futuristic"] .vtt-surface {
+  border-color: color-mix(in srgb, var(--accent-primary) 45%, var(--border-hairline));
+  box-shadow:
+    0 0 16px color-mix(in srgb, var(--accent-primary) 12%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--accent-primary) 28%, transparent);
+}
+
+html[data-vtt-layout="futuristic"] .vtt-accent-btn {
+  box-shadow:
+    0 0 14px color-mix(in srgb, var(--accent-primary) 45%, transparent),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* 3. PERSONA & STYLIZED REBEL LAYOUT */
+html[data-vtt-layout="persona"] .vtt-canvas {
+  background-image:
+    repeating-linear-gradient(
+      -35deg,
+      color-mix(in srgb, var(--accent-primary) 6%, transparent) 0px,
+      color-mix(in srgb, var(--accent-primary) 6%, transparent) 10px,
+      transparent 10px,
+      transparent 28px
+    );
+}
+
+html[data-vtt-layout="persona"] .vtt-surface {
+  border-width: 2px;
+  border-color: var(--text-primary);
+  box-shadow: 4px 4px 0 var(--accent-primary);
+}
+
+html[data-vtt-layout="persona"] .vtt-accent-btn {
+  border: 2px solid var(--text-primary);
+  box-shadow: 3px 3px 0 var(--text-primary);
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
 
 /* ============================================================================
    DYNAMIC SCENE VISUAL EFFECTS (CRT, Film Noise, Looping Glitch, Danger/Blood, Shake)

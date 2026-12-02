@@ -12,7 +12,7 @@
         "gmName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "roomCode": { "type": "string", "pattern": "^[A-Z0-9]{6}$", "maxLength": 6 },
         "activeSceneId": { "type": "string", "maxLength": 128 },
-        "theme": { "type": "object", "description": "Visual theme tokens including colors, preset, dark mode, fontFamily, and sceneEffects." },
+        "theme": { "type": "object", "description": "Visual theme tokens including colors, preset, dark mode, fontFamily, layoutStyle, and sceneEffects." },
         "folders": { "type": "array", "description": "Custom wiki note folders (max 40)." },
         "sceneFolders": { "type": "array", "description": "Custom scene organization folders (max 40)." },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -277,6 +277,40 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["campaignId", "gmUid", "channelId", "senderUid", "senderName", "senderRole", "recipientUid", "recipientName", "text", "timestampMs", "createdAt"]
+    },
+    "LiveCallState": {
+      "title": "LiveCallState",
+      "description": "Real-time WebRTC voice & video call channels, participants, spatial audio positions, whisper state, and token webcam bindings.",
+      "type": "object",
+      "properties": {
+        "campaignId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "gmUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "channels": { "type": "array", "description": "Voice subchannels with optional procedural ambience (max 20)." },
+        "participants": { "type": "array", "description": "Connected call participants and their voice/camera/spatial/token state (max 30)." },
+        "cutsceneMuteAll": { "type": "boolean" },
+        "globalRadioMode": { "type": "boolean" },
+        "spatialAudioEnabled": { "type": "boolean" },
+        "syncSpatialWithTokens": { "type": "boolean" },
+        "activeWhisper": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["campaignId", "gmUid", "channels", "participants", "cutsceneMuteAll", "globalRadioMode", "spatialAudioEnabled", "syncSpatialWithTokens", "updatedAt"]
+    },
+    "WebRtcSignalDoc": {
+      "title": "WebRtcSignalDoc",
+      "description": "Ephemeral WebRTC SDP offer/answer and ICE candidate signaling packet between campaign peers.",
+      "type": "object",
+      "properties": {
+        "campaignId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "gmUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "fromUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "toUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["offer", "answer", "ice"] },
+        "payload": { "type": "string", "minLength": 1, "maxLength": 30000 },
+        "timestampMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["campaignId", "gmUid", "fromUid", "toUid", "type", "payload", "timestampMs", "createdAt"]
     }
   },
   "firestore": {
@@ -343,6 +377,14 @@
     "/campaigns/{campaignId}/audioTracks/{trackId}": {
       "schema": { "$ref": "#/entities/AudioTrack" },
       "description": "User-uploaded campaign audio playlists for music, ambience, and SFX."
+    },
+    "/campaigns/{campaignId}/live/call": {
+      "schema": { "$ref": "#/entities/LiveCallState" },
+      "description": "Real-time voice & video call channels, participants, spatial audio positions, and token webcam links."
+    },
+    "/campaigns/{campaignId}/callSignals/{signalId}": {
+      "schema": { "$ref": "#/entities/WebRtcSignalDoc" },
+      "description": "Ephemeral WebRTC SDP and ICE candidate signaling messages."
     }
   }
 }

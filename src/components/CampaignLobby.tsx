@@ -1,9 +1,52 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { LogOut, Plus, Trash2, ArrowRight, KeyRound } from 'lucide-react';
-import type { Campaign, CampaignTheme, UserMembership } from '../types/vtt';
-import { THEME_PRESETS, DEFAULT_THEME } from '../lib/themes';
-import { createCampaignWithStarterKit, deleteCampaign, joinCampaignByRoomCode } from '../lib/vttService';
+import {
+  ArrowRight,
+  BookmarkCheck,
+  Check,
+  Compass,
+  FolderOpen,
+  KeyRound,
+  Layout,
+  LogOut,
+  Moon,
+  Palette,
+  Plus,
+  Save,
+  SlidersHorizontal,
+  Sparkles,
+  Sun,
+  Trash2,
+  Type,
+  Users,
+  Wand2,
+  X,
+} from 'lucide-react';
+import type {
+  Campaign,
+  CampaignFontId,
+  CampaignLayoutStyle,
+  CampaignTheme,
+  SavedThemePreset,
+  UserMembership,
+} from '../types/vtt';
+import {
+  applyCampaignTheme,
+  buildThemeFromBaseMode,
+  CAMPAIGN_FONTS,
+  CAMPAIGN_LAYOUT_STYLES,
+  deleteUserThemePreset,
+  loadLobbyPreferredTheme,
+  loadSavedThemePresets,
+  saveLobbyPreferredTheme,
+  saveUserThemePreset,
+  subscribeSavedThemePresets,
+} from '../lib/themes';
+import {
+  createCampaignWithStarterKit,
+  deleteCampaign,
+  joinCampaignByRoomCode,
+} from '../lib/vttService';
 import { logOut } from '../lib/firebase';
 
 interface CampaignLobbyProps {
@@ -15,6 +58,17 @@ interface CampaignLobbyProps {
   onOpenPlayerRoom: (campaignId: string) => void;
 }
 
+const QUICK_ACCENT_SWATCHES = [
+  '#c93b3b',
+  '#e11d48',
+  '#c8963e',
+  '#0ea5e9',
+  '#10b981',
+  '#8b5cf6',
+  '#f97316',
+  '#e4e4e7',
+];
+
 export function CampaignLobby({
   user,
   campaigns,
@@ -25,17 +79,114 @@ export function CampaignLobby({
 }: CampaignLobbyProps) {
   const [creating, setCreating] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showThemeStudio, setShowThemeStudio] = useState(false);
+
   const [title, setTitle] = useState('');
   const [system, setSystem] = useState('Sistema Livre');
   const [description, setDescription] = useState('');
-  const [selectedTheme, setSelectedTheme] = useState<CampaignTheme>(DEFAULT_THEME);
-  const [withStarter, setWithStarter] = useState(true);
+
+  const [activeTheme, setActiveTheme] = useState<CampaignTheme>(() =>
+    loadLobbyPreferredTheme()
+  );
+  const [savedPresets, setSavedPresets] = useState<SavedThemePreset[]>(() =>
+    loadSavedThemePresets()
+  );
+  const [newPresetName, setNewPresetName] = useState('');
+  const [justSavedPresetId, setJustSavedPresetId] = useState<string | null>(null);
 
   const [joinCode, setJoinCode] = useState('');
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState('');
   const [lobbyError, setLobbyError] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    applyCampaignTheme(activeTheme);
+    saveLobbyPreferredTheme(activeTheme);
+  }, [activeTheme]);
+
+  useEffect(() => {
+    return subscribeSavedThemePresets(() => {
+      setSavedPresets(loadSavedThemePresets());
+    });
+  }, []);
+
+  const activeLayoutDef =
+    CAMPAIGN_LAYOUT_STYLES.find((l) => l.id === (activeTheme.layoutStyle || 'default')) ||
+    CAMPAIGN_LAYOUT_STYLES[0];
+
+  const playerMemberships = memberships.filter((m) => m.role === 'player');
+
+  function updateThemeField<K extends keyof CampaignTheme>(key: K, val: CampaignTheme[K]) {
+    setActiveTheme((prev) => ({
+      ...prev,
+      preset:
+        key === 'fontFamily' || key === 'layoutStyle' || key === 'effects'
+          ? prev.preset
+          : 'custom',
+      [key]: val,
+    }));
+  }
+
+  function handleSelectLayout(
+    layoutId: CampaignLayoutStyle,
+    applySuggestedBase = false
+  ) {
+    const def =
+      CAMPAIGN_LAYOUT_STYLES.find((l) => l.id === layoutId) || CAMPAIGN_LAYOUT_STYLES[0];
+    if (applySuggestedBase) {
+      const base = buildThemeFromBaseMode(activeTheme, activeTheme.isDark, layoutId);
+      setActiveTheme({
+        ...base,
+        preset: 'custom',
+        layoutStyle: layoutId,
+        fontFamily: def.recommendedFont,
+        accentColor: def.suggestedBase.accentColor,
+      });
+      return;
+    }
+    setActiveTheme((prev) => ({
+      ...prev,
+      layoutStyle: layoutId,
+    }));
+  }
+
+  function handleToggleDarkMode(nextDark: boolean) {
+    setActiveTheme((prev) =>
+      buildThemeFromBaseMode(prev, nextDark, prev.layoutStyle || 'default')
+    );
+  }
+
+  function handleSaveNewPreset(e: React.FormEvent) {
+    e.preventDefault();
+    const clean = newPresetName.trim();
+    if (!clean) return;
+    const saved = saveUserThemePreset({
+      name: clean,
+      theme: activeTheme,
+    });
+    setNewPresetName('');
+    setSavedPresets(loadSavedThemePresets());
+    setActiveTheme(saved.theme);
+    setJustSavedPresetId(saved.id);
+    window.setTimeout(() => setJustSavedPresetId(null), 1800);
+  }
+
+  function handleOverwritePreset(preset: SavedThemePreset) {
+    const saved = saveUserThemePreset({
+      name: preset.name,
+      theme: activeTheme,
+      overwriteId: preset.id,
+    });
+    setSavedPresets(loadSavedThemePresets());
+    setActiveTheme(saved.theme);
+    setJustSavedPresetId(saved.id);
+    window.setTimeout(() => setJustSavedPresetId(null), 1800);
+  }
+
+  function handleDeletePreset(id: string) {
+    setSavedPresets(deleteUserThemePreset(id));
+  }
 
   async function handleCreateCampaign(e: React.FormEvent) {
     e.preventDefault();
@@ -49,8 +200,8 @@ export function CampaignLobby({
         title: title.trim(),
         system: system.trim() || 'Sistema Livre',
         description: description.trim(),
-        theme: selectedTheme,
-        withStarterContent: withStarter,
+        theme: activeTheme,
+        withStarterContent: false,
       });
       setShowCreateModal(false);
       setTitle('');
@@ -58,28 +209,6 @@ export function CampaignLobby({
       onOpenCampaign(id);
     } catch {
       setLobbyError('Não foi possível criar a campanha. Tente novamente em instantes.');
-    } finally {
-      setCreating(false);
-    }
-  }
-
-  async function handleQuickDemo() {
-    if (creating) return;
-    setCreating(true);
-    setLobbyError('');
-    try {
-      const id = await createCampaignWithStarterKit({
-        gmUid: user.uid,
-        gmName: user.displayName || 'Mestre',
-        title: 'Crônicas do Farol Cinzento',
-        system: 'Sistema Livre',
-        description: 'Mesa inicial com 3 cenas ilustradas, handouts pop-up e wiki organizada em pastas.',
-        theme: DEFAULT_THEME,
-        withStarterContent: true,
-      });
-      onOpenCampaign(id);
-    } catch {
-      setLobbyError('Não foi possível criar a mesa de demonstração. Tente novamente.');
     } finally {
       setCreating(false);
     }
@@ -119,95 +248,526 @@ export function CampaignLobby({
     }
   }
 
+  function renderThemeCreatorSection(compact = false) {
+    return (
+      <div className="space-y-5">
+        {/* Saved User Presets Bar */}
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <BookmarkCheck className="w-4 h-4 vtt-accent-text" />
+              <h3 className="text-xs font-bold uppercase tracking-wider font-typewriter">
+                Seus Presets Salvos ({savedPresets.length})
+              </h3>
+            </div>
+            <span className="text-[11px] vtt-muted">
+              Crie seu tema e salve para usar em qualquer campanha
+            </span>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <input
+              type="text"
+              value={newPresetName}
+              onChange={(e) => setNewPresetName(e.target.value)}
+              maxLength={48}
+              placeholder="Nome do novo preset (ex: Medieval Sombrio, Cyberpunk Neon)..."
+              aria-label="Nome para salvar o preset de tema"
+              className="flex-1 px-3 py-2 text-xs border vtt-border vtt-canvas"
+            />
+            <button
+              type="button"
+              onClick={handleSaveNewPreset}
+              disabled={!newPresetName.trim()}
+              className="px-3.5 py-2 text-xs font-semibold vtt-accent-btn flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-45"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>Salvar Novo Preset</span>
+            </button>
+          </div>
+
+          {savedPresets.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
+              {savedPresets.map((preset) => {
+                const isSelected = activeTheme.preset === preset.id;
+                const layoutName =
+                  CAMPAIGN_LAYOUT_STYLES.find(
+                    (l) => l.id === (preset.theme.layoutStyle || 'default')
+                  )?.name || 'Padrão';
+                return (
+                  <div
+                    key={preset.id}
+                    className={`p-3 border flex items-center justify-between gap-2 transition-all ${
+                      isSelected ? 'ring-2' : ''
+                    }`}
+                    style={{
+                      backgroundColor: preset.theme.bgSurface,
+                      color: preset.theme.textPrimary,
+                      borderColor: isSelected
+                        ? preset.theme.accentColor
+                        : preset.theme.borderColor,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setActiveTheme(preset.theme)}
+                      className="flex-1 min-w-0 text-left flex items-center gap-2.5"
+                    >
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <span
+                          className="w-3 h-7 border"
+                          style={{
+                            backgroundColor: preset.theme.bgCanvas,
+                            borderColor: preset.theme.borderColor,
+                          }}
+                        />
+                        <span
+                          className="w-3 h-7 border"
+                          style={{
+                            backgroundColor: preset.theme.accentColor,
+                            borderColor: preset.theme.borderColor,
+                          }}
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold font-typewriter truncate">
+                          {preset.name}
+                        </p>
+                        <p className="text-[11px] opacity-75 truncate">
+                          {layoutName} · {preset.theme.isDark ? 'Escuro' : 'Claro'}
+                        </p>
+                      </div>
+                    </button>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleOverwritePreset(preset)}
+                        title="Atualizar este preset com a configuração atual"
+                        className="p-1.5 border opacity-80 hover:opacity-100"
+                        style={{ borderColor: preset.theme.borderColor }}
+                      >
+                        {justSavedPresetId === preset.id ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Save className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePreset(preset.id)}
+                        title="Excluir preset"
+                        className="p-1.5 border opacity-80 hover:text-red-400"
+                        style={{ borderColor: preset.theme.borderColor }}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="text-xs vtt-muted">
+              Você ainda não salvou nenhum preset. Escolha um layout e personalize as cores abaixo
+              para salvar o seu primeiro tema.
+            </p>
+          )}
+        </div>
+
+        {/* Layout Architecture Picker (Default, Medieval, Futuristic, Persona) */}
+        <div className="space-y-2.5 border-t vtt-border pt-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Layout className="w-4 h-4 vtt-accent-text" />
+              <h3 className="text-xs font-bold uppercase tracking-wider font-typewriter">
+                Arquitetura de Layout (Tabletop & Menu)
+              </h3>
+            </div>
+            <span className="text-[11px] vtt-muted">
+              Muda molduras, contraste e estilo dos painéis
+            </span>
+          </div>
+
+          <div className={`grid grid-cols-1 ${compact ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-4'} gap-2.5`}>
+            {CAMPAIGN_LAYOUT_STYLES.map((style) => {
+              const active = (activeTheme.layoutStyle || 'default') === style.id;
+              return (
+                <div
+                  key={style.id}
+                  className={`p-3.5 border flex flex-col justify-between gap-3 transition-colors ${
+                    active
+                      ? 'vtt-subtle border-current ring-1'
+                      : 'vtt-canvas vtt-border hover:vtt-subtle'
+                  }`}
+                >
+                  <div
+                    onClick={() => handleSelectLayout(style.id, false)}
+                    className="space-y-1 cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold font-typewriter">{style.name}</span>
+                    </div>
+                    <p className="text-[11px] vtt-accent-text font-semibold">{style.tag}</p>
+                    <p className="text-xs vtt-muted leading-relaxed pt-0.5">
+                      {style.description}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-1.5 pt-2 border-t vtt-border">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectLayout(style.id, false)}
+                      className={`px-2.5 py-1 text-[11px] font-semibold border ${
+                        active
+                          ? 'vtt-accent-btn border-transparent'
+                          : 'vtt-border vtt-surface hover:vtt-subtle'
+                      }`}
+                    >
+                      {active ? 'Ativo' : 'Usar Layout'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectLayout(style.id, true)}
+                      className="px-2 py-1 text-[11px] vtt-muted hover:opacity-100 flex items-center gap-1"
+                      title="Aplicar também a sugestão de cores e fonte para este estilo"
+                    >
+                      <Wand2 className="w-3 h-3 vtt-accent-text" />
+                      <span>Sugerir base</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Colors & Typography Row */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 border-t vtt-border pt-4">
+          {/* Color Editor */}
+          <div className="lg:col-span-7 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Palette className="w-4 h-4 vtt-accent-text" />
+                <h3 className="text-xs font-bold uppercase tracking-wider font-typewriter">
+                  Paleta & Contraste
+                </h3>
+              </div>
+
+              <div className="flex items-center border vtt-border vtt-canvas p-0.5">
+                <button
+                  type="button"
+                  onClick={() => handleToggleDarkMode(true)}
+                  className={`px-2.5 py-1 text-xs flex items-center gap-1 ${
+                    activeTheme.isDark ? 'vtt-accent-btn font-semibold' : 'vtt-muted'
+                  }`}
+                >
+                  <Moon className="w-3.5 h-3.5" />
+                  <span>Escuro</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleToggleDarkMode(false)}
+                  className={`px-2.5 py-1 text-xs flex items-center gap-1 ${
+                    !activeTheme.isDark ? 'vtt-accent-btn font-semibold' : 'vtt-muted'
+                  }`}
+                >
+                  <Sun className="w-3.5 h-3.5" />
+                  <span>Claro</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs vtt-muted mr-1">Destaque rápido:</span>
+              {QUICK_ACCENT_SWATCHES.map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => updateThemeField('accentColor', hex)}
+                  className={`w-6 h-6 border transition-transform ${
+                    activeTheme.accentColor.toLowerCase() === hex.toLowerCase()
+                      ? 'scale-110 ring-2 ring-current'
+                      : 'vtt-border hover:scale-105'
+                  }`}
+                  style={{ backgroundColor: hex }}
+                  aria-label={`Cor de destaque ${hex}`}
+                />
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {(
+                [
+                  ['bgCanvas', 'Fundo da Mesa'],
+                  ['bgSurface', 'Painéis e Cartões'],
+                  ['bgSubtle', 'Fundo Secundário'],
+                  ['textPrimary', 'Texto Principal'],
+                  ['textMuted', 'Texto Secundário'],
+                  ['borderColor', 'Linhas e Bordas'],
+                  ['accentColor', 'Cor de Acento (Botões)'],
+                ] as const
+              ).map(([field, label]) => (
+                <label
+                  key={field}
+                  className="flex items-center justify-between gap-2 text-xs border vtt-border px-3 py-2 vtt-canvas"
+                >
+                  <span className="font-medium">{label}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] vtt-muted uppercase tabular-nums">
+                      {activeTheme[field]}
+                    </span>
+                    <input
+                      type="color"
+                      value={activeTheme[field]}
+                      onChange={(e) => updateThemeField(field, e.target.value)}
+                      className="w-6 h-6 border-0 bg-transparent cursor-pointer"
+                    />
+                  </div>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          {/* Font Picker */}
+          <div className="lg:col-span-5 space-y-2.5">
+            <div className="flex items-center gap-1.5">
+              <Type className="w-4 h-4 vtt-accent-text" />
+              <h3 className="text-xs font-bold uppercase tracking-wider font-typewriter">
+                Tipografia & Hierarquia
+              </h3>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2">
+              {CAMPAIGN_FONTS.map((font) => {
+                const active = (activeTheme.fontFamily || 'modern') === font.id;
+                return (
+                  <button
+                    key={font.id}
+                    type="button"
+                    onClick={() => updateThemeField('fontFamily', font.id as CampaignFontId)}
+                    className={`p-2.5 border text-left transition-colors ${
+                      active
+                        ? 'vtt-subtle border-current ring-1'
+                        : 'vtt-canvas vtt-border hover:vtt-subtle'
+                    }`}
+                  >
+                    <p
+                      className="text-sm font-bold leading-snug"
+                      style={{ fontFamily: font.display }}
+                    >
+                      {font.name}
+                    </p>
+                    <p
+                      className="text-[11px] vtt-muted mt-0.5"
+                      style={{ fontFamily: font.body }}
+                    >
+                      {font.hint}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen vtt-canvas flex flex-col">
-      {/* Clean 3-zone top bar */}
-      <header className="w-full max-w-6xl mx-auto px-6 py-4 flex items-center justify-between gap-8 border-b vtt-border">
-        <span className="text-lg font-bold font-typewriter whitespace-nowrap shrink-0">Folio</span>
-        <nav className="hidden md:flex items-center gap-6 text-xs vtt-muted">
-          <a href="#campanhas" className="hover:opacity-100 whitespace-nowrap shrink-0">
-            Minhas Campanhas
-          </a>
-          <a href="#entrar-sala" className="hover:opacity-100 whitespace-nowrap shrink-0">
-            Entrar como Jogador
-          </a>
-        </nav>
-        <div className="flex items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowCreateModal(true)}
-            className="px-4 py-2 text-xs font-semibold vtt-accent-btn flex items-center gap-2 whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Nova campanha
-          </button>
-          <button
-            type="button"
-            onClick={() => void logOut()}
-            title="Sair da conta"
-            className="p-2 border vtt-border vtt-muted hover:opacity-80 shrink-0"
-            aria-label="Sair da conta"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+      {/* Tabletop-Style Top Command Bar */}
+      <header className="w-full border-b vtt-border vtt-surface sticky top-0 z-30">
+        <div className="max-w-7xl mx-auto px-5 py-3.5 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 vtt-accent-btn flex items-center justify-center font-bold font-typewriter text-base shrink-0">
+              F
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="text-lg font-bold font-typewriter tracking-tight">
+                  FOLIO VTT
+                </span>
+                <span className="text-xs vtt-muted hidden sm:inline">
+                  · Layout {activeLayoutDef.name}
+                </span>
+              </div>
+              <p className="text-[11px] vtt-muted truncate">
+                Central de Campanhas · {user.displayName || 'Mestre'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowThemeStudio((v) => !v)}
+              className={`px-3.5 py-2 text-xs font-semibold border flex items-center gap-2 whitespace-nowrap transition-colors ${
+                showThemeStudio
+                  ? 'vtt-subtle border-current'
+                  : 'vtt-border vtt-canvas hover:vtt-subtle'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 vtt-accent-text" />
+              <span>Tema & Layout</span>
+              <span className="text-[11px] vtt-muted hidden md:inline">
+                ({savedPresets.length})
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowCreateModal(true)}
+              className="px-4 py-2 text-xs font-semibold vtt-accent-btn flex items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Nova Campanha</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void logOut()}
+              title="Sair da conta"
+              className="p-2 border vtt-border vtt-canvas vtt-muted hover:opacity-100 shrink-0"
+              aria-label="Sair da conta"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </header>
 
-      <main className="flex-1 w-full max-w-6xl mx-auto px-6 py-10 space-y-12">
-        {/* Intro + Quick Join Row */}
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-7 space-y-2">
-            <p className="text-xs vtt-muted">
-              Arquivo de mesas · {user.displayName || 'Mestre'}
-            </p>
-            <h1 className="text-3xl font-bold font-typewriter">Suas Campanhas</h1>
-            <p className="text-sm vtt-muted max-w-xl leading-relaxed">
-              Cada campanha salva seu próprio fundo, cores, cenas pré-carregadas, fichas e anotações.
-              Abra uma mesa para mestrar ou entre com um código de sala como jogador.
-            </p>
+      <main className="flex-1 w-full max-w-7xl mx-auto px-5 py-8 space-y-10">
+        {/* Expandable Tabletop Theme & Layout Studio right in the Lobby */}
+        {showThemeStudio && (
+          <section className="vtt-surface border p-6 space-y-5">
+            <div className="flex items-center justify-between gap-4 border-b vtt-border pb-4">
+              <div>
+                <p className="text-[11px] uppercase tracking-widest vtt-accent-text font-semibold">
+                  Estúdio Visual do Tabletop
+                </p>
+                <h2 className="text-xl font-bold font-typewriter mt-0.5">
+                  Personalizar Cores, Tipografia e Arquitetura de Layout
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowThemeStudio(false)}
+                className="p-2 border vtt-border vtt-canvas vtt-muted hover:opacity-100"
+                aria-label="Fechar estúdio de tema"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {renderThemeCreatorSection(false)}
+          </section>
+        )}
+
+        {/* Hero Command Header + Room Code Join Console */}
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+          <div className="lg:col-span-7 vtt-surface border p-6 sm:p-8 flex flex-col justify-between gap-6">
+            <div className="space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-widest vtt-accent-text">
+                Painel do Mestre & Jogador · {campaigns.length}{' '}
+                {campaigns.length === 1 ? 'mesa ativa' : 'mesas ativas'}
+              </p>
+              <h1 className="text-3xl sm:text-4xl font-bold font-typewriter tracking-tight leading-tight">
+                Escolha sua Campanha ou Prepare uma Nova Mesa
+              </h1>
+              <p className="text-sm vtt-muted max-w-2xl leading-relaxed">
+                Cada campanha preserva suas cenas táticas, investigação point-and-click, call de
+                voz com Voicemod, fichas e tema personalizado.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-2 border-t vtt-border">
+              <button
+                type="button"
+                onClick={() => setShowCreateModal(true)}
+                className="px-5 py-2.5 text-xs font-semibold vtt-accent-btn flex items-center gap-2 whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Criar Nova Campanha</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowThemeStudio((v) => !v)}
+                className="px-4 py-2.5 text-xs font-semibold border vtt-border vtt-canvas hover:vtt-subtle flex items-center gap-2 whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5 vtt-accent-text" />
+                <span>
+                  {showThemeStudio ? 'Ocultar Editor de Tema' : 'Criar / Trocar Preset de Tema'}
+                </span>
+              </button>
+            </div>
           </div>
 
           <form
             id="entrar-sala"
             onSubmit={handleJoinRoom}
-            className="lg:col-span-5 vtt-surface border p-5 space-y-3"
+            className="lg:col-span-5 vtt-surface border p-6 sm:p-8 flex flex-col justify-between gap-5"
           >
-            <div className="flex items-center gap-2 text-xs font-semibold">
-              <KeyRound className="w-3.5 h-3.5 vtt-accent-text" />
-              <span>Entrar em mesa pelo código (Celular / Online)</span>
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider vtt-accent-text">
+                <KeyRound className="w-4 h-4" />
+                <span>Acesso Rápido de Jogador</span>
+              </div>
+              <h2 className="text-xl font-bold font-typewriter">
+                Entrar em Sala pelo Código
+              </h2>
+              <p className="text-xs vtt-muted leading-relaxed">
+                Insira o código de 6 caracteres fornecido pelo Mestre para abrir sua ficha,
+                mapa, chat e call da sessão em tempo real.
+              </p>
             </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={joinCode}
-                onChange={(e) => setJoinCode(e.target.value.toUpperCase().slice(0, 6))}
-                placeholder="EX: K9P2X4"
-                maxLength={6}
-                className="flex-1 px-3 py-2 text-sm uppercase tracking-widest tabular-nums border vtt-border vtt-canvas"
-              />
-              <button
-                type="submit"
-                disabled={joining}
-                className="px-4 py-2 text-xs font-semibold vtt-accent-btn whitespace-nowrap shrink-0 disabled:opacity-60"
-              >
-                {joining ? 'Entrando...' : 'Entrar'}
-              </button>
+
+            <div className="space-y-2">
+              <label className="block text-[11px] font-semibold uppercase tracking-wider vtt-muted">
+                Código da Sala (6 dígitos)
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={joinCode}
+                  onChange={(e) => setJoinCode(e.target.value.toUpperCase().slice(0, 6))}
+                  placeholder="EX: K9P2X4"
+                  maxLength={6}
+                  className="flex-1 px-3.5 py-2.5 text-base font-bold uppercase tracking-widest tabular-nums border vtt-border vtt-canvas"
+                />
+                <button
+                  type="submit"
+                  disabled={joining}
+                  className="px-5 py-2.5 text-xs font-semibold vtt-accent-btn whitespace-nowrap shrink-0 disabled:opacity-60"
+                >
+                  {joining ? 'Conectando...' : 'Entrar na Sala'}
+                </button>
+              </div>
+              {joinError && (
+                <p className="text-xs text-red-500 font-medium pt-1">{joinError}</p>
+              )}
             </div>
-            {joinError && <p className="text-xs text-red-700 dark:text-red-400">{joinError}</p>}
           </form>
         </section>
 
-        {/* Owned Campaigns */}
-        <section id="campanhas" className="space-y-4">
-          <div className="flex items-center justify-between border-b vtt-border pb-3">
-            <h2 className="text-lg font-bold font-typewriter">Mesas que você mestra</h2>
-            <span className="text-xs vtt-muted tabular-nums">
-              {campaigns.length} {campaigns.length === 1 ? 'campanha' : 'campanhas'}
+        {/* GM Owned Campaigns Section with High Typographic Hierarchy */}
+        <section id="campanhas" className="space-y-5">
+          <div className="flex flex-wrap items-end justify-between gap-4 border-b vtt-border pb-3.5">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-widest vtt-accent-text">
+                Arquivo do Mestre
+              </p>
+              <h2 className="text-2xl font-bold font-typewriter mt-0.5">
+                Campanhas que Você Mestra
+              </h2>
+            </div>
+            <span className="text-xs font-semibold vtt-muted tabular-nums">
+              {campaigns.length} {campaigns.length === 1 ? 'campanha registrada' : 'campanhas registradas'}
             </span>
           </div>
 
           {lobbyError && (
-            <div className="p-3 border border-red-700/40 bg-red-700/10 text-xs text-red-700 dark:text-red-400">
+            <div className="p-3.5 border border-red-500/40 bg-red-500/10 text-xs text-red-400">
               {lobbyError}
             </div>
           )}
@@ -215,262 +775,294 @@ export function CampaignLobby({
           {loading ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {[1, 2, 3].map((i) => (
-                <div key={i} className="h-44 vtt-surface border animate-pulse" />
+                <div key={i} className="h-56 vtt-surface border animate-pulse" />
               ))}
             </div>
           ) : campaigns.length === 0 ? (
-            <div className="vtt-surface border p-10 text-center space-y-4">
-              <h3 className="text-xl font-bold font-typewriter">Nenhuma campanha criada ainda</h3>
-              <p className="text-sm vtt-muted max-w-md mx-auto">
-                Comece com uma mesa de demonstração (3 cenas, handouts e wiki)
-                ou monte sua própria campanha do zero com suas fichas e áudios.
-              </p>
-              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={handleQuickDemo}
-                  disabled={creating}
-                  className="px-5 py-2.5 text-xs font-semibold vtt-accent-btn whitespace-nowrap"
-                >
-                  {creating ? 'Preparando mesa...' : 'Criar mesa de demonstração'}
-                </button>
+            <div className="vtt-surface border p-12 text-center space-y-4">
+              <Compass className="w-9 h-9 vtt-accent-text mx-auto opacity-80" />
+              <div className="space-y-1.5 max-w-md mx-auto">
+                <h3 className="text-2xl font-bold font-typewriter">
+                  Nenhuma campanha criada ainda
+                </h3>
+                <p className="text-sm vtt-muted leading-relaxed">
+                  Crie sua primeira campanha em branco, escolha o layout (Padrão, Medieval,
+                  Futurista ou Persona) e monte suas cenas, mapas e chamadas de voz.
+                </p>
+              </div>
+              <div className="pt-2">
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(true)}
-                  className="px-5 py-2.5 text-xs font-semibold border vtt-border hover:opacity-80 whitespace-nowrap"
+                  className="px-6 py-3 text-xs font-semibold vtt-accent-btn inline-flex items-center gap-2 whitespace-nowrap"
                 >
-                  Criar campanha em branco
+                  <Plus className="w-4 h-4" />
+                  <span>Criar Primeira Campanha</span>
                 </button>
               </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {campaigns.map((camp) => (
-                <article
-                  key={camp.id}
-                  className="vtt-surface border flex flex-col justify-between transition-transform duration-150 hover:-translate-y-0.5"
-                >
-                  {/* Visual theme color bar */}
-                  <div
-                    className="h-2 w-full flex"
-                    aria-hidden="true"
+              {campaigns.map((camp) => {
+                const campLayout =
+                  CAMPAIGN_LAYOUT_STYLES.find(
+                    (l) => l.id === (camp.theme?.layoutStyle || 'default')
+                  )?.name || 'Padrão Tabletop';
+                return (
+                  <article
+                    key={camp.id}
+                    className="vtt-surface border flex flex-col justify-between transition-transform duration-150 hover:-translate-y-0.5"
                   >
-                    <span className="flex-1" style={{ backgroundColor: camp.theme?.bgCanvas || '#f4efe6' }} />
-                    <span className="w-10" style={{ backgroundColor: camp.theme?.textPrimary || '#1f1e1c' }} />
-                    <span className="w-8" style={{ backgroundColor: camp.theme?.accentColor || '#8f2d2d' }} />
-                  </div>
-
-                  <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
-                    <div className="space-y-1.5">
-                      <p className="text-xs vtt-muted">
-                        {camp.system} · Sala <span className="tabular-nums font-semibold">{camp.roomCode}</span>
-                      </p>
-                      <h3 className="text-lg font-bold font-typewriter leading-snug">
-                        {camp.title}
-                      </h3>
-                      {camp.description && (
-                        <p className="text-xs vtt-muted line-clamp-2 leading-relaxed">
-                          {camp.description}
-                        </p>
-                      )}
+                    {/* Campaign Theme Signature Header Bar */}
+                    <div className="h-2.5 w-full flex border-b vtt-border" aria-hidden="true">
+                      <span
+                        className="flex-1"
+                        style={{ backgroundColor: camp.theme?.bgCanvas || '#111114' }}
+                      />
+                      <span
+                        className="w-14"
+                        style={{ backgroundColor: camp.theme?.bgSurface || '#18181c' }}
+                      />
+                      <span
+                        className="w-10"
+                        style={{ backgroundColor: camp.theme?.accentColor || '#c93b3b' }}
+                      />
                     </div>
 
-                    <div className="pt-3 border-t vtt-border flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onOpenCampaign(camp.id)}
-                        className="px-3.5 py-2 text-xs font-semibold vtt-accent-btn flex items-center gap-1.5 whitespace-nowrap"
-                      >
-                        Abrir mesa
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
-
-                      {confirmDeleteId === camp.id ? (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => void handleDelete(camp)}
-                            className="px-2.5 py-1.5 text-xs bg-red-700 text-white whitespace-nowrap"
-                          >
-                            Confirmar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(null)}
-                            className="px-2 py-1.5 text-xs border vtt-border whitespace-nowrap"
-                          >
-                            Cancelar
-                          </button>
+                    <div className="p-6 flex-1 flex flex-col justify-between gap-6">
+                      <div className="space-y-3">
+                        {/* Level 1 Metadata Kicker */}
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-bold uppercase tracking-wider vtt-accent-text truncate">
+                            {camp.system || 'Sistema Livre'}
+                          </span>
+                          <span className="vtt-muted tabular-nums shrink-0">
+                            Sala <strong className="text-current">{camp.roomCode}</strong>
+                          </span>
                         </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(camp.id)}
-                          title="Excluir campanha"
-                          className="p-2 vtt-muted hover:text-red-700 transition-colors"
-                          aria-label={`Excluir ${camp.title}`}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
+
+                        {/* Level 2 Commanding Campaign Title */}
+                        <h3 className="text-2xl font-bold font-typewriter leading-snug tracking-tight">
+                          {camp.title}
+                        </h3>
+
+                        {/* Level 3 Synopsis */}
+                        {camp.description ? (
+                          <p className="text-xs vtt-muted line-clamp-3 leading-relaxed">
+                            {camp.description}
+                          </p>
+                        ) : (
+                          <p className="text-xs vtt-muted italic opacity-65">
+                            Sem descrição adicionada.
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="space-y-3 pt-3 border-t vtt-border">
+                        <div className="flex items-center justify-between text-[11px] vtt-muted">
+                          <span>Layout: {campLayout}</span>
+                          <span>{camp.theme?.isDark ? 'Tema Escuro' : 'Tema Claro'}</span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onOpenCampaign(camp.id)}
+                            className="flex-1 py-2.5 px-4 text-xs font-semibold vtt-accent-btn flex items-center justify-center gap-2 whitespace-nowrap"
+                          >
+                            <FolderOpen className="w-3.5 h-3.5" />
+                            <span>Abrir Mesa</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+
+                          {confirmDeleteId === camp.id ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => void handleDelete(camp)}
+                                className="px-2.5 py-2 text-xs font-semibold bg-red-700 text-white whitespace-nowrap"
+                              >
+                                Excluir
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-2.5 py-2 text-xs border vtt-border vtt-canvas whitespace-nowrap"
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(camp.id)}
+                              title="Excluir campanha"
+                              className="p-2.5 border vtt-border vtt-canvas vtt-muted hover:text-red-500 transition-colors"
+                              aria-label={`Excluir ${camp.title}`}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                </article>
-              ))}
+                  </article>
+                );
+              })}
             </div>
           )}
         </section>
 
         {/* Joined Campaigns as Player */}
-        {memberships.filter((m) => m.role === 'player').length > 0 && (
+        {playerMemberships.length > 0 && (
           <section className="space-y-4">
-            <div className="flex items-center justify-between border-b vtt-border pb-3">
-              <h2 className="text-lg font-bold font-typewriter">Mesas como Jogador</h2>
+            <div className="flex items-end justify-between border-b vtt-border pb-3">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-widest vtt-accent-text">
+                  Suas Participações
+                </p>
+                <h2 className="text-2xl font-bold font-typewriter mt-0.5">
+                  Mesas onde Você Joga
+                </h2>
+              </div>
+              <span className="text-xs vtt-muted tabular-nums">
+                {playerMemberships.length} {playerMemberships.length === 1 ? 'mesa' : 'mesas'}
+              </span>
             </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {memberships
-                .filter((m) => m.role === 'player')
-                .map((m) => (
-                  <div key={m.campaignId} className="vtt-surface border p-5 flex items-center justify-between gap-4">
-                    <div className="min-w-0">
-                      <p className="text-xs vtt-muted tabular-nums">Sala {m.roomCode}</p>
-                      <h3 className="text-base font-bold font-typewriter truncate">{m.campaignTitle}</h3>
+              {playerMemberships.map((m) => (
+                <div
+                  key={m.campaignId}
+                  className="vtt-surface border p-5 flex items-center justify-between gap-4"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-1.5 text-xs vtt-muted">
+                      <Users className="w-3.5 h-3.5 vtt-accent-text" />
+                      <span className="tabular-nums">Sala {m.roomCode}</span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onOpenPlayerRoom(m.campaignId)}
-                      className="px-3.5 py-2 text-xs font-semibold border vtt-border hover:opacity-80 whitespace-nowrap shrink-0"
-                    >
-                      Abrir ficha
-                    </button>
+                    <h3 className="text-lg font-bold font-typewriter truncate">
+                      {m.campaignTitle}
+                    </h3>
                   </div>
-                ))}
+                  <button
+                    type="button"
+                    onClick={() => onOpenPlayerRoom(m.campaignId)}
+                    className="px-4 py-2.5 text-xs font-semibold vtt-accent-btn flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <span>Entrar</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
             </div>
           </section>
         )}
       </main>
 
-      {/* Create Campaign Modal */}
+      {/* Create Campaign Modal (Clean Campaign + Custom Theme & Layout Builder, No Starter Kit) */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleCreateCampaign}
-            className="w-full max-w-lg vtt-surface border p-6 space-y-5 max-h-[90vh] overflow-y-auto"
-          >
-            <div className="flex items-center justify-between border-b vtt-border pb-3">
-              <h2 className="text-xl font-bold font-typewriter">Nova Campanha</h2>
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-3xl vtt-surface border p-6 sm:p-7 space-y-6 max-h-[92vh] overflow-y-auto shadow-2xl">
+            <div className="flex items-center justify-between border-b vtt-border pb-4">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-widest vtt-accent-text">
+                  Configuração da Mesa
+                </p>
+                <h2 className="text-2xl font-bold font-typewriter mt-0.5">
+                  Criar Nova Campanha
+                </h2>
+              </div>
               <button
                 type="button"
                 onClick={() => setShowCreateModal(false)}
-                className="text-xs vtt-muted hover:opacity-80"
+                className="p-2 border vtt-border vtt-canvas vtt-muted hover:opacity-100"
+                aria-label="Fechar modal"
               >
-                Fechar
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="space-y-3">
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold">Título da campanha</span>
-                <input
-                  type="text"
-                  required
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  maxLength={120}
-                  placeholder="Ex: Sombras sobre o Cais"
-                  className="w-full px-3 py-2 text-sm border vtt-border vtt-canvas"
-                />
-              </label>
+            <form onSubmit={handleCreateCampaign} className="space-y-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-bold uppercase tracking-wider">
+                    Título da Campanha *
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    maxLength={120}
+                    placeholder="Ex: Crônicas da Cidadela Carmim"
+                    className="w-full px-3.5 py-2.5 text-sm border vtt-border vtt-canvas"
+                  />
+                </label>
 
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold">Sistema de RPG</span>
-                <input
-                  type="text"
-                  value={system}
-                  onChange={(e) => setSystem(e.target.value)}
-                  maxLength={80}
-                  placeholder="Ex: Call of Cthulhu, D&D 5e, Cyberpunk, Próprio"
-                  className="w-full px-3 py-2 text-sm border vtt-border vtt-canvas"
-                />
-              </label>
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-bold uppercase tracking-wider">
+                    Sistema de RPG
+                  </span>
+                  <input
+                    type="text"
+                    value={system}
+                    onChange={(e) => setSystem(e.target.value)}
+                    maxLength={80}
+                    placeholder="Ex: D&D 5e, Call of Cthulhu, Cyberpunk, Ordem, Próprio"
+                    className="w-full px-3.5 py-2.5 text-sm border vtt-border vtt-canvas"
+                  />
+                </label>
+              </div>
 
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold">Resumo curto (opcional)</span>
+              <label className="block space-y-1.5">
+                <span className="text-xs font-bold uppercase tracking-wider">
+                  Sinopse / Ambientação (Opcional)
+                </span>
                 <textarea
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   maxLength={500}
                   rows={2}
-                  placeholder="Tema, época ou lembrete rápido da campanha"
-                  className="w-full px-3 py-2 text-sm border vtt-border vtt-canvas resize-none"
+                  placeholder="Resumo rápido do tom, cenário ou objetivo da mesa"
+                  className="w-full px-3.5 py-2 text-sm border vtt-border vtt-canvas resize-none"
                 />
               </label>
 
-              <div className="space-y-2 pt-1">
-                <span className="text-xs font-semibold block">Tema visual inicial da campanha</span>
-                <div className="grid grid-cols-2 gap-2.5">
-                  {THEME_PRESETS.map((preset) => {
-                    const active = selectedTheme.preset === preset.id;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => setSelectedTheme(preset.theme)}
-                        className={`p-3 border text-left transition-colors ${
-                          active ? 'ring-2' : 'vtt-border'
-                        }`}
-                        style={{
-                          backgroundColor: preset.theme.bgSurface,
-                          color: preset.theme.textPrimary,
-                          borderColor: active ? preset.theme.accentColor : preset.theme.borderColor,
-                        }}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold truncate">{preset.name}</span>
-                          <span
-                            className="w-3.5 h-3.5 shrink-0 border"
-                            style={{
-                              backgroundColor: preset.theme.accentColor,
-                              borderColor: preset.theme.borderColor,
-                            }}
-                          />
-                        </div>
-                      </button>
-                    );
-                  })}
+              {/* Embedded Custom Theme & Layout Studio */}
+              <div className="border vtt-border vtt-subtle/40 p-4 sm:p-5 space-y-4">
+                <div className="flex items-center justify-between border-b vtt-border pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold font-typewriter">
+                      Tema & Layout da Campanha
+                    </h3>
+                    <p className="text-xs vtt-muted">
+                      Crie seu próprio estilo ou escolha um dos seus presets salvos
+                    </p>
+                  </div>
                 </div>
+
+                {renderThemeCreatorSection(true)}
               </div>
 
-              <label className="flex items-start gap-2.5 pt-2 text-xs cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={withStarter}
-                  onChange={(e) => setWithStarter(e.target.checked)}
-                  className="mt-0.5"
-                />
-                <span>
-                  Incluir kit inicial pronto (3 cenas ilustradas, handouts e notas de exemplo)
-                </span>
-              </label>
-            </div>
-
-            <div className="flex items-center justify-end gap-3 pt-3 border-t vtt-border">
-              <button
-                type="button"
-                onClick={() => setShowCreateModal(false)}
-                className="px-4 py-2 text-xs border vtt-border whitespace-nowrap"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={creating || !title.trim()}
-                className="px-5 py-2 text-xs font-semibold vtt-accent-btn disabled:opacity-60 whitespace-nowrap"
-              >
-                {creating ? 'Criando...' : 'Criar campanha'}
-              </button>
-            </div>
-          </form>
+              <div className="flex items-center justify-end gap-3 pt-4 border-t vtt-border">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateModal(false)}
+                  className="px-4 py-2.5 text-xs font-semibold border vtt-border vtt-canvas whitespace-nowrap"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={creating || !title.trim()}
+                  className="px-6 py-2.5 text-xs font-semibold vtt-accent-btn disabled:opacity-60 whitespace-nowrap"
+                >
+                  {creating ? 'Criando campanha...' : 'Criar Campanha'}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>

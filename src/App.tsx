@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth } from './lib/firebase';
-import { applyCampaignTheme, DEFAULT_THEME } from './lib/themes';
+import { applyCampaignTheme, loadLobbyPreferredTheme } from './lib/themes';
 import { subscribeOwnedCampaigns, subscribeUserMemberships } from './lib/vttService';
 import type { Campaign, UserMembership } from './types/vtt';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -45,7 +45,7 @@ function FolioApp() {
   // Reset to default "Papel e Tinta" theme when on Lobby or Auth screen
   useEffect(() => {
     if (route.view === 'lobby' || !user) {
-      applyCampaignTheme(DEFAULT_THEME);
+      applyCampaignTheme(loadLobbyPreferredTheme());
     }
   }, [route.view, user]);
 

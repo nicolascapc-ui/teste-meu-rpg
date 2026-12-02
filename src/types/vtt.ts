@@ -7,6 +7,12 @@ export type CampaignFontId =
   | 'terminal'
   | 'noir_press';
 
+export type CampaignLayoutStyle =
+  | 'default'
+  | 'medieval'
+  | 'futuristic'
+  | 'persona';
+
 export type ColorFilterPreset =
   | 'none'
   | 'sepia'
@@ -39,7 +45,15 @@ export interface CampaignTheme {
   borderColor: string;
   accentColor: string;
   fontFamily?: CampaignFontId;
+  layoutStyle?: CampaignLayoutStyle;
   effects?: SceneEffects;
+}
+
+export interface SavedThemePreset {
+  id: string;
+  name: string;
+  createdAtMs: number;
+  theme: CampaignTheme;
 }
 
 export interface GridConfig {
@@ -141,6 +155,9 @@ export interface SceneToken {
   brushStyle?: BrushStyleId;
   brushSize?: number;
   points?: BrushPoint[];
+  // Live Webcam Sync fields
+  webcamUid?: string;
+  showWebcamOnToken?: boolean;
 }
 
 export type SceneCategory = 'tactical' | 'landscape' | 'location';
@@ -719,6 +736,86 @@ export interface LiveCampaignChat {
   updatedAt?: Timestamp | number;
 }
 
+export type VoiceEffectPresetId =
+  | 'natural'
+  | 'radio'
+  | 'cave'
+  | 'monster'
+  | 'spirit'
+  | 'megaphone';
+
+export interface VoiceModSettings {
+  preset: VoiceEffectPresetId;
+  pitch: number; // -12 .. +12 semitones
+  reverb: number; // 0 .. 100 %
+  radioDrive: number; // 0 .. 100 %
+  squelchEnabled: boolean; // Walkie-talkie "tchk" burst
+}
+
+export type VoiceSubgroupAmbience =
+  | 'none'
+  | 'rain'
+  | 'campfire'
+  | 'dungeon_wind'
+  | 'tavern_hum'
+  | 'radio_static';
+
+export interface VoiceSubchannel {
+  id: string;
+  name: string;
+  ambience: VoiceSubgroupAmbience;
+}
+
+export interface CallParticipantState {
+  uid: string;
+  displayName: string;
+  role: 'gm' | 'player';
+  channelId: string;
+  muted: boolean;
+  cameraEnabled: boolean;
+  isSpeaking: boolean;
+  voicePreset: VoiceEffectPresetId;
+  spatialX: number; // normalized 0..1
+  spatialY: number; // normalized 0..1
+  linkedTokenId?: string;
+  showWebcamOnToken?: boolean;
+  pinnedToTabletop?: boolean;
+  updatedAtMs: number;
+}
+
+export interface ActiveCallWhisper {
+  fromUid: string;
+  fromName: string;
+  toUid: string;
+  toName: string;
+  startedAtMs: number;
+}
+
+export interface LiveCallState {
+  campaignId: string;
+  gmUid: string;
+  channels: VoiceSubchannel[];
+  participants: CallParticipantState[];
+  cutsceneMuteAll: boolean;
+  globalRadioMode: boolean;
+  spatialAudioEnabled: boolean;
+  syncSpatialWithTokens: boolean;
+  activeWhisper?: ActiveCallWhisper | null;
+  updatedAt?: Timestamp | number;
+}
+
+export interface WebRtcSignalDoc {
+  id: string;
+  campaignId: string;
+  gmUid: string;
+  fromUid: string;
+  toUid: string;
+  type: 'offer' | 'answer' | 'ice';
+  payload: string;
+  timestampMs: number;
+  createdAt?: Timestamp | number;
+}
+
 export const FIELD_LIMITS = {
   CAMPAIGN_TITLE: 120,
   CAMPAIGN_SYSTEM: 80,
@@ -748,3 +845,4 @@ export const FIELD_LIMITS = {
   MAX_PUBLIC_NOTES: 80,
   MAX_PLAYER_MARKERS: 30,
 } as const;
+

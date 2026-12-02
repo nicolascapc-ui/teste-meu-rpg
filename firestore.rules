@@ -48,7 +48,7 @@ service cloud.firestore {
     function isValidTheme(t) {
       return t is map &&
         t.keys().hasAll(['preset', 'isDark', 'bgCanvas', 'bgSurface', 'bgSubtle', 'textPrimary', 'textMuted', 'borderColor', 'accentColor']) &&
-        t.keys().hasOnly(['preset', 'isDark', 'bgCanvas', 'bgSurface', 'bgSubtle', 'textPrimary', 'textMuted', 'borderColor', 'accentColor', 'fontFamily', 'effects']) &&
+        t.keys().hasOnly(['preset', 'isDark', 'bgCanvas', 'bgSurface', 'bgSubtle', 'textPrimary', 'textMuted', 'borderColor', 'accentColor', 'fontFamily', 'layoutStyle', 'effects']) &&
         t.preset is string && t.preset.size() >= 1 && t.preset.size() <= 40 &&
         t.isDark is bool &&
         t.bgCanvas is string && t.bgCanvas.size() >= 4 && t.bgCanvas.size() <= 32 &&
@@ -59,6 +59,7 @@ service cloud.firestore {
         t.borderColor is string && t.borderColor.size() >= 4 && t.borderColor.size() <= 32 &&
         t.accentColor is string && t.accentColor.size() >= 4 && t.accentColor.size() <= 32 &&
         (!('fontFamily' in t) || (t.fontFamily is string && t.fontFamily.size() >= 1 && t.fontFamily.size() <= 40)) &&
+        (!('layoutStyle' in t) || (t.layoutStyle is string && t.layoutStyle.size() >= 1 && t.layoutStyle.size() <= 40)) &&
         (!('effects' in t) || t.effects is map);
     }
 
@@ -325,6 +326,36 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidLiveCall(data, campaignId) {
+      return data.keys().hasAll(['campaignId', 'gmUid', 'channels', 'participants', 'cutsceneMuteAll', 'globalRadioMode', 'spatialAudioEnabled', 'syncSpatialWithTokens', 'updatedAt']) &&
+        data.keys().hasOnly(['campaignId', 'gmUid', 'channels', 'participants', 'cutsceneMuteAll', 'globalRadioMode', 'spatialAudioEnabled', 'syncSpatialWithTokens', 'activeWhisper', 'updatedAt']) &&
+        isValidId(data.campaignId) && data.campaignId == campaignId &&
+        isValidId(data.gmUid) &&
+        data.channels is list && data.channels.size() <= 20 &&
+        (data.channels.size() == 0 || data.channels[0] is map) &&
+        data.participants is list && data.participants.size() <= 30 &&
+        (data.participants.size() == 0 || data.participants[0] is map) &&
+        data.cutsceneMuteAll is bool &&
+        data.globalRadioMode is bool &&
+        data.spatialAudioEnabled is bool &&
+        data.syncSpatialWithTokens is bool &&
+        (!('activeWhisper' in data) || data.activeWhisper == null || data.activeWhisper is map) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCallSignal(data, campaignId) {
+      return data.keys().hasAll(['campaignId', 'gmUid', 'fromUid', 'toUid', 'type', 'payload', 'timestampMs', 'createdAt']) &&
+        data.keys().hasOnly(['campaignId', 'gmUid', 'fromUid', 'toUid', 'type', 'payload', 'timestampMs', 'createdAt']) &&
+        isValidId(data.campaignId) && data.campaignId == campaignId &&
+        isValidId(data.gmUid) &&
+        isValidId(data.fromUid) &&
+        isValidId(data.toUid) &&
+        data.type in ['offer', 'answer', 'ice'] &&
+        data.payload is string && data.payload.size() >= 1 && data.payload.size() <= 30000 &&
+        data.timestampMs is number &&
+        data.createdAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Room Code Lookup
     // -------------------------------------------------------------------------
@@ -493,6 +524,51 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['messages', 'roster', 'updatedAt'])
           );
         allow delete: if isVerified() && isValidId(campaignId) && isCampaignGM(campaignId);
+      }
+
+      // Live Voice & Video Call Room State
+      match /live/call {
+        allow get: if isVerified() && isValidId(campaignId) && isCampaignMember(campaignId);
+        allow list: if false;
+        allow create: if isVerified() &&
+          isValidId(campaignId) &&
+          isValidLiveCall(incoming(), campaignId) &&
+          isCampaignMember(campaignId) &&
+          incoming().gmUid == get(/databases/$(database)/documents/campaigns/$(campaignId)).data.gmUid &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerified() &&
+          isValidId(campaignId) &&
+          isValidLiveCall(incoming(), campaignId) &&
+          isCampaignMember(campaignId) &&
+          incoming().campaignId == existing().campaignId &&
+          incoming().gmUid == existing().gmUid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['channels', 'participants', 'cutsceneMuteAll', 'globalRadioMode', 'spatialAudioEnabled', 'syncSpatialWithTokens', 'activeWhisper', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(campaignId) && isCampaignGM(campaignId);
+      }
+
+      // Ephemeral WebRTC Signaling (Offer, Answer, ICE)
+      match /callSignals/{signalId} {
+        allow get: if isVerified() && isValidId(campaignId) && isValidId(signalId) &&
+          (existing().toUid == request.auth.uid ||
+            existing().fromUid == request.auth.uid ||
+            existing().gmUid == request.auth.uid);
+        allow list: if isVerified() &&
+          (resource.data.toUid == request.auth.uid ||
+            resource.data.fromUid == request.auth.uid ||
+            resource.data.gmUid == request.auth.uid);
+        allow create: if isVerified() &&
+          isValidId(campaignId) && isValidId(signalId) &&
+          isValidCallSignal(incoming(), campaignId) &&
+          incoming().fromUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          isCampaignMember(campaignId) &&
+          incoming().gmUid == get(/databases/$(database)/documents/campaigns/$(campaignId)).data.gmUid;
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(campaignId) && isValidId(signalId) &&
+          (existing().toUid == request.auth.uid ||
+            existing().fromUid == request.auth.uid ||
+            isCampaignGM(campaignId));
       }
 
       // Private Direct Messages between Campaign Participants

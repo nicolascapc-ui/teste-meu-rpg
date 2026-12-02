@@ -1,4 +1,10 @@
-import type { CampaignFontId, CampaignTheme, SceneEffects } from '../types/vtt';
+import type {
+  CampaignFontId,
+  CampaignLayoutStyle,
+  CampaignTheme,
+  SavedThemePreset,
+  SceneEffects,
+} from '../types/vtt';
 
 export interface FontOption {
   id: CampaignFontId;
@@ -10,9 +16,23 @@ export interface FontOption {
 
 export const CAMPAIGN_FONTS: FontOption[] = [
   {
+    id: 'modern',
+    name: 'Minimalista Moderno',
+    hint: 'Leitura limpa · Plus Jakarta Sans + DM Sans',
+    display: "'Plus Jakarta Sans', system-ui, sans-serif",
+    body: "'DM Sans', system-ui, sans-serif",
+  },
+  {
+    id: 'editorial',
+    name: 'Editorial / Fantasia',
+    hint: 'Literário clássico · Cormorant Garamond + Lora',
+    display: "'Cormorant Garamond', Georgia, serif",
+    body: "'Lora', Georgia, serif",
+  },
+  {
     id: 'typewriter',
     name: 'Máquina de Escrever',
-    hint: 'Clássico dossiê · Courier Prime + IBM Plex Mono',
+    hint: 'Clássico investigativo · Courier Prime + IBM Plex Mono',
     display: "'Courier Prime', 'Courier New', monospace",
     body: "'IBM Plex Mono', ui-monospace, monospace",
   },
@@ -24,25 +44,104 @@ export const CAMPAIGN_FONTS: FontOption[] = [
     body: "'IBM Plex Mono', ui-monospace, monospace",
   },
   {
-    id: 'editorial',
-    name: 'Editorial / Fantasia',
-    hint: 'Literário clássico · Cormorant Garamond + Lora',
-    display: "'Cormorant Garamond', Georgia, serif",
-    body: "'Lora', Georgia, serif",
-  },
-  {
-    id: 'modern',
-    name: 'Minimalista Moderno',
-    hint: 'Leitura limpa · Plus Jakarta Sans + DM Sans',
-    display: "'Plus Jakarta Sans', system-ui, sans-serif",
-    body: "'DM Sans', system-ui, sans-serif",
-  },
-  {
     id: 'terminal',
     name: 'Terminal Sci-Fi',
     hint: 'Técnico futurista · Share Tech Mono + IBM Plex Mono',
     display: "'Share Tech Mono', monospace",
     body: "'IBM Plex Mono', ui-monospace, monospace",
+  },
+];
+
+export interface LayoutStyleOption {
+  id: CampaignLayoutStyle;
+  name: string;
+  tag: string;
+  description: string;
+  recommendedFont: CampaignFontId;
+  suggestedBase: {
+    isDark: boolean;
+    bgCanvas: string;
+    bgSurface: string;
+    bgSubtle: string;
+    textPrimary: string;
+    textMuted: string;
+    borderColor: string;
+    accentColor: string;
+  };
+}
+
+export const CAMPAIGN_LAYOUT_STYLES: LayoutStyleOption[] = [
+  {
+    id: 'default',
+    name: 'Padrão Tabletop',
+    tag: 'Minimalista',
+    description:
+      'Painéis táticos diretos com linhas de precisão, leitura rápida e hierarquia limpa de VTT.',
+    recommendedFont: 'modern',
+    suggestedBase: {
+      isDark: true,
+      bgCanvas: '#111114',
+      bgSurface: '#18181c',
+      bgSubtle: '#222228',
+      textPrimary: '#f3f1ec',
+      textMuted: '#9a968e',
+      borderColor: '#2e2e36',
+      accentColor: '#c93b3b',
+    },
+  },
+  {
+    id: 'medieval',
+    name: 'Medieval & Fantasia',
+    tag: 'Grimório',
+    description:
+      'Molduras duplas ornamentadas, relevo interno de tábua/pergaminho e tipografia clássica.',
+    recommendedFont: 'editorial',
+    suggestedBase: {
+      isDark: true,
+      bgCanvas: '#120f0c',
+      bgSurface: '#1b1612',
+      bgSubtle: '#261f19',
+      textPrimary: '#f2e8d5',
+      textMuted: '#a8977e',
+      borderColor: '#4a3b2a',
+      accentColor: '#c8963e',
+    },
+  },
+  {
+    id: 'futuristic',
+    name: 'Futurista & Sci-Fi',
+    tag: 'HUD Tático',
+    description:
+      'Cantos chanfrados de console, malha holográfica sutil e bordas com brilho técnico.',
+    recommendedFont: 'terminal',
+    suggestedBase: {
+      isDark: true,
+      bgCanvas: '#080d14',
+      bgSurface: '#0e1622',
+      bgSubtle: '#152233',
+      textPrimary: '#e2f2fe',
+      textMuted: '#7ea1be',
+      borderColor: '#1f3a56',
+      accentColor: '#0ea5e9',
+    },
+  },
+  {
+    id: 'persona',
+    name: 'Persona & Estilizado',
+    tag: 'JRPG Rebelde',
+    description:
+      'Alto contraste gráfico, contornos fortes, sombras duras deslocadas e estética dinâmica.',
+    recommendedFont: 'modern',
+    suggestedBase: {
+      isDark: true,
+      bgCanvas: '#0c0c0e',
+      bgSurface: '#151518',
+      bgSubtle: '#22181c',
+      textPrimary: '#fafafa',
+      textMuted: '#a3a3ad',
+      borderColor: '#f4f4f5',
+      accentColor: '#e11d48',
+    },
   },
 ];
 
@@ -160,125 +259,200 @@ export const SCENE_FX_PRESETS: SceneFxPreset[] = [
   },
 ];
 
-export interface ThemePresetDefinition {
-  id: string;
-  name: string;
-  description: string;
-  theme: CampaignTheme;
-}
-
 export const DEFAULT_THEME: CampaignTheme = {
-  preset: 'papel_tinta',
-  isDark: false,
-  bgCanvas: '#f6f3eb',
-  bgSurface: '#fdfbf7',
-  bgSubtle: '#ece7db',
-  textPrimary: '#1b1917',
-  textMuted: '#5e584f',
-  borderColor: '#d6cfc0',
-  accentColor: '#8f2d2d',
-  fontFamily: 'typewriter',
+  preset: 'custom',
+  isDark: true,
+  bgCanvas: '#111114',
+  bgSurface: '#18181c',
+  bgSubtle: '#222228',
+  textPrimary: '#f3f1ec',
+  textMuted: '#9a968e',
+  borderColor: '#2e2e36',
+  accentColor: '#c93b3b',
+  fontFamily: 'modern',
+  layoutStyle: 'default',
   effects: DEFAULT_SCENE_EFFECTS,
 };
 
-export const THEME_PRESETS: ThemePresetDefinition[] = [
-  {
-    id: 'papel_tinta',
-    name: 'Papel e Tinta',
-    description: 'Creme editorial de alto contraste com selo carmim.',
-    theme: DEFAULT_THEME,
-  },
-  {
-    id: 'dossie_noturno',
-    name: 'Dossiê Noturno',
-    description: 'Grafite escuro confortável para sessões longas.',
-    theme: {
-      preset: 'dossie_noturno',
+// -----------------------------------------------------------------------------
+// User-Created Custom Theme Presets Store (Local Storage + Reactive Sync)
+// -----------------------------------------------------------------------------
+const USER_PRESETS_STORAGE_KEY = 'folio_user_theme_presets_v1';
+const LOBBY_ACTIVE_THEME_KEY = 'folio_lobby_active_theme_v1';
+const PRESETS_CHANGED_EVENT = 'folio:user-theme-presets-changed';
+
+export function loadSavedThemePresets(): SavedThemePreset[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(USER_PRESETS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item) => item && typeof item === 'object' && typeof item.id === 'string')
+      .map((item) => ({
+        id: String(item.id),
+        name: String(item.name || 'Preset Personalizado').slice(0, 48),
+        createdAtMs: Number(item.createdAtMs) || Date.now(),
+        theme: sanitizeTheme(item.theme),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function persistSavedThemePresets(list: SavedThemePreset[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(USER_PRESETS_STORAGE_KEY, JSON.stringify(list));
+    window.dispatchEvent(new CustomEvent(PRESETS_CHANGED_EVENT));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function saveUserThemePreset(params: {
+  name: string;
+  theme: CampaignTheme;
+  overwriteId?: string;
+}): SavedThemePreset {
+  const existing = loadSavedThemePresets();
+  const cleanName = params.name.trim().slice(0, 48) || 'Meu Tema';
+  const id =
+    params.overwriteId ||
+    `preset_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const sanitized = sanitizeTheme({
+    ...params.theme,
+    preset: id,
+  });
+
+  const entry: SavedThemePreset = {
+    id,
+    name: cleanName,
+    createdAtMs: Date.now(),
+    theme: sanitized,
+  };
+
+  const next = existing.some((p) => p.id === id)
+    ? existing.map((p) => (p.id === id ? entry : p))
+    : [entry, ...existing].slice(0, 32);
+
+  persistSavedThemePresets(next);
+  return entry;
+}
+
+export function deleteUserThemePreset(id: string): SavedThemePreset[] {
+  const next = loadSavedThemePresets().filter((p) => p.id !== id);
+  persistSavedThemePresets(next);
+  return next;
+}
+
+export function subscribeSavedThemePresets(onChange: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handler = () => onChange();
+  window.addEventListener(PRESETS_CHANGED_EVENT, handler);
+  window.addEventListener('storage', handler);
+  return () => {
+    window.removeEventListener(PRESETS_CHANGED_EVENT, handler);
+    window.removeEventListener('storage', handler);
+  };
+}
+
+export function loadLobbyPreferredTheme(): CampaignTheme {
+  if (typeof window === 'undefined') return DEFAULT_THEME;
+  try {
+    const raw = window.localStorage.getItem(LOBBY_ACTIVE_THEME_KEY);
+    if (!raw) {
+      const saved = loadSavedThemePresets();
+      return saved.length > 0 ? saved[0].theme : DEFAULT_THEME;
+    }
+    return sanitizeTheme(JSON.parse(raw));
+  } catch {
+    return DEFAULT_THEME;
+  }
+}
+
+export function saveLobbyPreferredTheme(theme: CampaignTheme) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LOBBY_ACTIVE_THEME_KEY, JSON.stringify(sanitizeTheme(theme)));
+  } catch {
+    // Ignore
+  }
+}
+
+export function buildThemeFromBaseMode(
+  current: CampaignTheme,
+  isDark: boolean,
+  layoutStyle: CampaignLayoutStyle = current.layoutStyle || 'default'
+): CampaignTheme {
+  if (isDark) {
+    const layoutDef =
+      CAMPAIGN_LAYOUT_STYLES.find((l) => l.id === layoutStyle) || CAMPAIGN_LAYOUT_STYLES[0];
+    return {
+      ...current,
       isDark: true,
-      bgCanvas: '#141413',
-      bgSurface: '#1c1b19',
-      bgSubtle: '#262522',
-      textPrimary: '#ece8df',
-      textMuted: '#a0998d',
-      borderColor: '#36332e',
-      accentColor: '#d99b26',
-      fontFamily: 'typewriter',
-      effects: DEFAULT_SCENE_EFFECTS,
-    },
-  },
-  {
-    id: 'caderno_sepia',
-    name: 'Caderno Sépia',
-    description: 'Pergaminho vintage com tinta escura e verde arquivo.',
-    theme: {
-      preset: 'caderno_sepia',
+      layoutStyle,
+      bgCanvas: layoutDef.suggestedBase.bgCanvas,
+      bgSurface: layoutDef.suggestedBase.bgSurface,
+      bgSubtle: layoutDef.suggestedBase.bgSubtle,
+      textPrimary: layoutDef.suggestedBase.textPrimary,
+      textMuted: layoutDef.suggestedBase.textMuted,
+      borderColor: layoutDef.suggestedBase.borderColor,
+    };
+  }
+  // Light surface adaptation tailored to each layout style
+  if (layoutStyle === 'medieval') {
+    return {
+      ...current,
       isDark: false,
+      layoutStyle,
       bgCanvas: '#efe6d5',
       bgSurface: '#f7f0e2',
       bgSubtle: '#e4d7be',
-      textPrimary: '#2a2017',
+      textPrimary: '#241b12',
       textMuted: '#695847',
-      borderColor: '#ccbba0',
-      accentColor: '#2f5d46',
-      fontFamily: 'editorial',
-      effects: DEFAULT_SCENE_EFFECTS,
-    },
-  },
-  {
-    id: 'cripta_carmim',
-    name: 'Cripta Carmim',
-    description: 'Terror gótico escuro com realces sangue-seco.',
-    theme: {
-      preset: 'cripta_carmim',
-      isDark: true,
-      bgCanvas: '#110e10',
-      bgSurface: '#1b1518',
-      bgSubtle: '#271e22',
-      textPrimary: '#ede4e6',
-      textMuted: '#a18c92',
-      borderColor: '#3c2b31',
-      accentColor: '#c23645',
-      fontFamily: 'noir_press',
-      effects: DEFAULT_SCENE_EFFECTS,
-    },
-  },
-  {
-    id: 'fosforo_terminal',
-    name: 'Fósforo Verde',
-    description: 'Monitor retrô escuro com fósforo esmeralda.',
-    theme: {
-      preset: 'fosforo_terminal',
-      isDark: true,
-      bgCanvas: '#09100c',
-      bgSurface: '#0f1a14',
-      bgSubtle: '#16261d',
-      textPrimary: '#dcfce7',
-      textMuted: '#78a88b',
-      borderColor: '#244030',
-      accentColor: '#2ea86a',
-      fontFamily: 'terminal',
-      effects: DEFAULT_SCENE_EFFECTS,
-    },
-  },
-  {
-    id: 'terminal_mono',
-    name: 'Terminal Monocromático',
-    description: 'Preto absoluto com contraste branco puro.',
-    theme: {
-      preset: 'terminal_mono',
-      isDark: true,
-      bgCanvas: '#0c0c0c',
-      bgSurface: '#151515',
-      bgSubtle: '#202020',
-      textPrimary: '#f4f4f4',
-      textMuted: '#999999',
-      borderColor: '#303030',
-      accentColor: '#e5e5e5',
-      fontFamily: 'terminal',
-      effects: DEFAULT_SCENE_EFFECTS,
-    },
-  },
-];
+      borderColor: '#bfa987',
+    };
+  }
+  if (layoutStyle === 'futuristic') {
+    return {
+      ...current,
+      isDark: false,
+      layoutStyle,
+      bgCanvas: '#eef4f8',
+      bgSurface: '#f8fbfd',
+      bgSubtle: '#dfe9f2',
+      textPrimary: '#0c1926',
+      textMuted: '#4c657d',
+      borderColor: '#b7cade',
+    };
+  }
+  if (layoutStyle === 'persona') {
+    return {
+      ...current,
+      isDark: false,
+      layoutStyle,
+      bgCanvas: '#f4f3ef',
+      bgSurface: '#ffffff',
+      bgSubtle: '#e5e3dc',
+      textPrimary: '#0d0d10',
+      textMuted: '#52525b',
+      borderColor: '#0d0d10',
+    };
+  }
+  return {
+    ...current,
+    isDark: false,
+    layoutStyle,
+    bgCanvas: '#f4f1ea',
+    bgSurface: '#fcfaf5',
+    bgSubtle: '#e7e2d6',
+    textPrimary: '#191816',
+    textMuted: '#5e584f',
+    borderColor: '#d3cbbd',
+  };
+}
 
 export function getContrastColor(hex: string): string {
   const clean = hex.replace('#', '');
@@ -329,14 +503,19 @@ export function sanitizeTheme(theme?: Partial<CampaignTheme> | null): CampaignTh
   const validFont =
     theme?.fontFamily && CAMPAIGN_FONTS.some((f) => f.id === theme.fontFamily)
       ? theme.fontFamily
-      : 'typewriter';
+      : DEFAULT_THEME.fontFamily || 'modern';
+
+  const validLayout =
+    theme?.layoutStyle && CAMPAIGN_LAYOUT_STYLES.some((l) => l.id === theme.layoutStyle)
+      ? theme.layoutStyle
+      : 'default';
 
   return {
     preset:
       typeof theme?.preset === 'string' && theme.preset.trim()
         ? theme.preset.trim().slice(0, 40)
         : DEFAULT_THEME.preset,
-    isDark: Boolean(theme?.isDark),
+    isDark: typeof theme?.isDark === 'boolean' ? theme.isDark : DEFAULT_THEME.isDark,
     bgCanvas: safeColor(theme?.bgCanvas, DEFAULT_THEME.bgCanvas),
     bgSurface: safeColor(theme?.bgSurface, DEFAULT_THEME.bgSurface),
     bgSubtle: safeColor(theme?.bgSubtle, DEFAULT_THEME.bgSubtle),
@@ -345,6 +524,7 @@ export function sanitizeTheme(theme?: Partial<CampaignTheme> | null): CampaignTh
     borderColor: safeColor(theme?.borderColor, DEFAULT_THEME.borderColor),
     accentColor: safeColor(theme?.accentColor, DEFAULT_THEME.accentColor),
     fontFamily: validFont,
+    layoutStyle: validLayout,
     effects: getSceneEffects(theme as CampaignTheme),
   };
 }
@@ -362,9 +542,11 @@ export function applyCampaignTheme(rawTheme: CampaignTheme) {
   root.style.setProperty('--accent-contrast', getContrastColor(theme.accentColor));
 
   const fontDef =
-    CAMPAIGN_FONTS.find((f) => f.id === (theme.fontFamily || 'typewriter')) || CAMPAIGN_FONTS[0];
+    CAMPAIGN_FONTS.find((f) => f.id === (theme.fontFamily || 'modern')) || CAMPAIGN_FONTS[0];
   root.style.setProperty('--font-display', fontDef.display);
   root.style.setProperty('--font-body', fontDef.body);
+
+  root.dataset.vttLayout = theme.layoutStyle || 'default';
 
   if (theme.isDark) {
     root.classList.add('dark');
