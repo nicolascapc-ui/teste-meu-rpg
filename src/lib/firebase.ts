@@ -15,7 +15,7 @@ function createFirestoreClient(): Firestore {
   try {
     return initializeFirestore(
       app,
-      { experimentalAutoDetectLongPolling: true },
+      { experimentalForceLongPolling: true },
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
@@ -53,12 +53,12 @@ export interface FirestoreErrorInfo {
   };
 }
 
-export function handleFirestoreError(
+function buildFirestoreErrorInfo(
   error: unknown,
   operationType: OperationType,
   path: string | null
-): never {
-  const errInfo: FirestoreErrorInfo = {
+): FirestoreErrorInfo {
+  return {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
       userId: auth.currentUser?.uid,
@@ -75,8 +75,49 @@ export function handleFirestoreError(
     operationType,
     path,
   };
+}
+
+/**
+ * Logs structured Firestore diagnostics without throwing an uncaught async exception.
+ * Use inside `onSnapshot` error callbacks so transient network hiccups do not permanently
+ * crash real-time listeners.
+ */
+export function logFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): FirestoreErrorInfo {
+  const errInfo = buildFirestoreErrorInfo(error, operationType, path);
+  console.warn('Firestore Listener Notice:', JSON.stringify(errInfo));
+  return errInfo;
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo = buildFirestoreErrorInfo(error, operationType, path);
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
+}
+
+export function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  timeoutMessage = 'Tempo limite excedido ao conectar ao servidor. Verifique sua conexão e tente novamente.'
+): Promise<T> {
+  let timerId: number | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timerId = window.setTimeout(() => {
+      reject(new Error(timeoutMessage));
+    }, timeoutMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timerId !== undefined) {
+      window.clearTimeout(timerId);
+    }
+  });
 }
 
 export async function signInWithGoogle() {
@@ -98,3 +139,4 @@ async function testConnection() {
 }
 
 testConnection();
+

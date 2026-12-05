@@ -3,6 +3,7 @@ import { Dices, Eye, EyeOff, Send, Sparkles } from 'lucide-react';
 import type { CharacterSheet, DiceRoll, PublicRollSummary } from '../types/vtt';
 import type { RollMode } from '../lib/diceEngine';
 import { FormulaAutocompleteInput } from './FormulaAutocompleteInput';
+import { FormulaHelperPopover } from './FormulaHelperPopover';
 
 interface DiceChatPanelProps {
   rolls: Array<DiceRoll | PublicRollSummary>;
@@ -27,8 +28,8 @@ const QUICK_DICE = [
   { label: 'd10', formula: '1d10' },
   { label: 'd12', formula: '1d12' },
   { label: 'd20', formula: '1d20' },
-  { label: 'd100', formula: '1d100' },
-  { label: '5d10>=6', formula: '5d10>=6' },
+  { label: '4d6k3', formula: '4d6k3' },
+  { label: '5d10>7', formula: '5d10>7' },
 ];
 
 export function DiceChatPanel({
@@ -234,9 +235,9 @@ export function DiceChatPanel({
             <Dices className="w-7 h-7 mx-auto vtt-muted" />
             <p className="text-xs font-semibold">Rolador Universal</p>
             <p className="text-[11px] vtt-muted leading-relaxed">
-              Funciona com qualquer sistema: digite <code>1d20 + for</code> para autocompletar da
-              ficha, <code>1d20+4 crit:19</code>, <code>1d100&lt;=65</code> ou{' '}
-              <code>6d10&gt;=6</code>.
+              Funciona com qualquer sistema: use <code>4d6k3</code>, <code>5d10&gt;7f&lt;3</code>,{' '}
+              <code>if(d20 &gt; 10, d8, d4)</code>, <code>floor(1d10 / 2)</code> ou clique em{' '}
+              <strong>Assistente</strong> abaixo para montar fórmulas sem decorar códigos.
             </p>
           </div>
         ) : (
@@ -300,31 +301,37 @@ export function DiceChatPanel({
         )}
       </div>
 
-      {/* Formula / Chat Input Bar with Sheet Autocomplete */}
-      <form
-        onSubmit={handleSubmit}
-        className="p-3 border-t vtt-border flex items-start gap-2 vtt-surface"
-      >
-        <div className="flex-1 min-w-0">
-          <FormulaAutocompleteInput
-            value={input}
-            onChange={setInput}
-            sheet={activeSheet}
-            campaignSystem={campaignSystem}
-            mode="roll"
-            placeholder="Ex: 1d20 + for crit:19 ou mensagem..."
-            className="w-full px-3 py-2 text-xs border vtt-border vtt-canvas min-w-0"
-          />
-        </div>
-        <button
-          type="submit"
-          disabled={!input.trim()}
-          className="px-3.5 py-2 text-xs font-semibold vtt-accent-btn flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
-        >
-          <Send className="w-3.5 h-3.5" />
-          Rolar
-        </button>
-      </form>
+      {/* Formula / Chat Input Bar with Sheet Autocomplete & Visual Formula Builder */}
+      <div className="p-3 border-t vtt-border vtt-surface space-y-2">
+        <FormulaHelperPopover
+          value={input}
+          onChange={setInput}
+          sheet={activeSheet}
+          mode="roll"
+          compact
+        />
+        <form onSubmit={handleSubmit} className="flex items-start gap-2">
+          <div className="flex-1 min-w-0">
+            <FormulaAutocompleteInput
+              value={input}
+              onChange={setInput}
+              sheet={activeSheet}
+              campaignSystem={campaignSystem}
+              mode="roll"
+              placeholder="Ex: 1d20 + {Força}, 4d6k3, 5d10>7f<3 ou mensagem..."
+              className="w-full px-3 py-2 text-xs border vtt-border vtt-canvas min-w-0"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={!input.trim()}
+            className="px-3.5 py-2 text-xs font-semibold vtt-accent-btn flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+          >
+            <Send className="w-3.5 h-3.5" />
+            Rolar
+          </button>
+        </form>
+      </div>
     </div>
   );
 }

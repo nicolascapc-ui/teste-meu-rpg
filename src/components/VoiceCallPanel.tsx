@@ -179,7 +179,9 @@ export function VoiceCallPanel({
     };
   }, [engineSnap.joined, engineSnap.cameraEnabled]);
 
-  const handleJoin = async (withCamera = false) => {
+  const lastRadarSyncRef = useRef<number>(0);
+
+  const handleJoin = async (withCamera = false, listenOnly = false) => {
     await voiceCallEngine.joinCall({
       campaignId,
       gmUid,
@@ -188,6 +190,7 @@ export function VoiceCallPanel({
       role,
       initialChannelId: 'main_table',
       withCamera,
+      listenOnly,
     });
   };
 
@@ -445,6 +448,9 @@ export function VoiceCallPanel({
 
   const handleRadarPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingSpatialUid || !radarRef.current) return;
+    const now = Date.now();
+    if (now - lastRadarSyncRef.current < 160) return;
+    lastRadarSyncRef.current = now;
     const rect = radarRef.current.getBoundingClientRect();
     const x = Math.max(0.06, Math.min(0.94, (e.clientX - rect.left) / rect.width));
     const y = Math.max(0.06, Math.min(0.94, (e.clientY - rect.top) / rect.height));
@@ -489,24 +495,42 @@ export function VoiceCallPanel({
 
           {!engineSnap.joined ? (
             <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                disabled={engineSnap.connecting}
-                onClick={() => void handleJoin(false)}
-                className="vtt-btn-primary px-3 py-1.5 rounded text-xs font-semibold inline-flex items-center gap-1.5"
-              >
-                <PhoneCall className="w-3.5 h-3.5" />
-                {engineSnap.connecting ? 'Conectando...' : 'Entrar com Voz'}
-              </button>
-              <button
-                type="button"
-                disabled={engineSnap.connecting}
-                onClick={() => void handleJoin(true)}
-                title="Entrar na call já com câmera 360p ligada"
-                className="px-2.5 py-1.5 rounded border vtt-border hover:bg-black/10 inline-flex items-center gap-1"
-              >
-                <Camera className="w-3.5 h-3.5" />
-              </button>
+              {engineSnap.connecting ? (
+                <button
+                  type="button"
+                  onClick={() => voiceCallEngine.cancelJoining()}
+                  className="px-3 py-1.5 rounded border border-red-500/40 text-red-400 hover:bg-red-500/10 text-xs font-semibold whitespace-nowrap shrink-0"
+                >
+                  Cancelar conexão...
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleJoin(false, false)}
+                    className="vtt-btn-primary px-3 py-1.5 rounded text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <PhoneCall className="w-3.5 h-3.5" />
+                    Entrar com Voz
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleJoin(false, true)}
+                    title="Entrar apenas ouvindo (sem precisar de microfone)"
+                    className="px-2.5 py-1.5 rounded border vtt-border hover:bg-black/10 inline-flex items-center gap-1 shrink-0"
+                  >
+                    <Headphones className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleJoin(true, false)}
+                    title="Entrar na call já com câmera 360p ligada"
+                    className="px-2.5 py-1.5 rounded border vtt-border hover:bg-black/10 inline-flex items-center gap-1 shrink-0"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
             </div>
           ) : (
             <button

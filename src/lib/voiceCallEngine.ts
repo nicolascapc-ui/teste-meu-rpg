@@ -5,11 +5,19 @@ import {
   getDoc,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   where,
+  type Unsubscribe,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import {
+  db,
+  handleFirestoreError,
+  logFirestoreError,
+  OperationType,
+  withTimeout,
+} from './firebase';
 import type {
   ActiveCallWhisper,
   CallParticipantState,
@@ -129,6 +137,7 @@ interface RemotePeerBundle {
   pc: RTCPeerConnection;
   stream: MediaStream;
   audioEl: HTMLAudioElement;
+  pendingIceCandidates: RTCIceCandidateInit[];
   sourceNode?: MediaStreamAudioSourceNode;
   gainNode?: GainNode;
   pannerNode?: PannerNode;
@@ -140,7 +149,11 @@ const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun3.l.google.com:19302' },
+    { urls: 'stun:global.stun.twilio.com:3478' },
   ],
+  iceCandidatePoolSize: 4,
 };
 
 function makeDistortionCurve(amount: number): Float32Array<ArrayBuffer> {
@@ -352,32 +365,159 @@ export async function ensureDefaultLiveCallDoc(
 export function subscribeLiveCallState(
   campaignId: string,
   onUpdate: (state: LiveCallState | null) => void
-) {
+): Unsubscribe {
   const path = `campaigns/${campaignId}/live/call`;
   const ref = doc(db, 'campaigns', campaignId, 'live', 'call');
-  return onSnapshot(
-    ref,
-    (snap) => {
-      if (!snap.exists()) {
-        onUpdate(null);
-        return;
+  let active = true;
+  let innerUnsub: Unsubscribe | null = null;
+  let retryTimer: number | null = null;
+  let attempt = 0;
+
+  const start = () => {
+    if (!active) return;
+    innerUnsub = onSnapshot(
+      ref,
+      (snap) => {
+        attempt = 0;
+        if (!snap.exists()) {
+          onUpdate(null);
+          return;
+        }
+        const data = snap.data() as LiveCallState;
+        onUpdate({
+          ...data,
+          channels:
+            Array.isArray(data.channels) && data.channels.length > 0
+              ? data.channels
+              : DEFAULT_VOICE_CHANNELS,
+          participants: Array.isArray(data.participants)
+            ? data.participants
+                .filter((p) => p && typeof p.uid === 'string' && p.uid.trim())
+                .map((p) => sanitizeCallParticipant(p))
+            : [],
+        });
+      },
+      (err) => {
+        if (!active) return;
+        logFirestoreError(err, OperationType.GET, path);
+        if (innerUnsub) {
+          try {
+            innerUnsub();
+          } catch {
+            // Ignore cleanup failure
+          }
+          innerUnsub = null;
+        }
+        if (attempt < 6) {
+          const delayMs = Math.min(10000, 1200 * Math.pow(1.8, attempt));
+          attempt += 1;
+          retryTimer = window.setTimeout(() => {
+            retryTimer = null;
+            start();
+          }, delayMs);
+        }
       }
-      const data = snap.data() as LiveCallState;
-      onUpdate({
-        ...data,
-        channels:
-          Array.isArray(data.channels) && data.channels.length > 0
-            ? data.channels
-            : DEFAULT_VOICE_CHANNELS,
-        participants: Array.isArray(data.participants)
-          ? data.participants
-              .filter((p) => p && typeof p.uid === 'string' && p.uid.trim())
-              .map((p) => sanitizeCallParticipant(p))
-          : [],
-      });
-    },
-    (err) => handleFirestoreError(err, OperationType.GET, path)
-  );
+    );
+  };
+
+  start();
+
+  return () => {
+    active = false;
+    if (retryTimer !== null) {
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    if (innerUnsub) {
+      try {
+        innerUnsub();
+      } catch {
+        // Ignore cleanup failure
+      }
+      innerUnsub = null;
+    }
+  };
+}
+
+function buildSanitizedCallPayload(
+  campaignId: string,
+  gmUid: string,
+  next: Omit<LiveCallState, 'updatedAt'>
+) {
+  const cleanChannels: VoiceSubchannel[] = (
+    Array.isArray(next.channels) && next.channels.length > 0
+      ? next.channels
+      : DEFAULT_VOICE_CHANNELS
+  )
+    .slice(0, 20)
+    .map((ch) => ({
+      id: typeof ch.id === 'string' && ch.id.trim() ? ch.id.trim() : 'main_table',
+      name:
+        typeof ch.name === 'string' && ch.name.trim()
+          ? ch.name.trim().slice(0, 48)
+          : 'Canal de Voz',
+      ambience: ch.ambience || 'none',
+    }));
+
+  const cleanParticipants: CallParticipantState[] = (
+    Array.isArray(next.participants) ? next.participants : []
+  )
+    .filter((p) => p && typeof p.uid === 'string' && p.uid.trim())
+    .slice(0, 30)
+    .map((p) => sanitizeCallParticipant(p));
+
+  const cleanWhisper: ActiveCallWhisper | null =
+    next.activeWhisper &&
+    typeof next.activeWhisper.fromUid === 'string' &&
+    typeof next.activeWhisper.toUid === 'string'
+      ? {
+          fromUid: next.activeWhisper.fromUid,
+          fromName: next.activeWhisper.fromName || 'Participante',
+          toUid: next.activeWhisper.toUid,
+          toName: next.activeWhisper.toName || 'Participante',
+          startedAtMs: Number(next.activeWhisper.startedAtMs) || Date.now(),
+        }
+      : null;
+
+  return sanitizeForFirestore({
+    campaignId: campaignId || '',
+    gmUid: gmUid || '',
+    channels: cleanChannels,
+    participants: cleanParticipants,
+    cutsceneMuteAll: Boolean(next.cutsceneMuteAll),
+    globalRadioMode: Boolean(next.globalRadioMode),
+    spatialAudioEnabled: Boolean(next.spatialAudioEnabled),
+    syncSpatialWithTokens: Boolean(next.syncSpatialWithTokens),
+    activeWhisper: cleanWhisper,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+function normalizeLiveCallDocData(
+  campaignId: string,
+  gmUid: string,
+  data?: Partial<LiveCallState>
+): LiveCallState {
+  return {
+    campaignId: data?.campaignId || campaignId || '',
+    gmUid: data?.gmUid || gmUid || '',
+    channels:
+      Array.isArray(data?.channels) && data.channels.length > 0
+        ? data.channels
+        : DEFAULT_VOICE_CHANNELS,
+    participants: Array.isArray(data?.participants)
+      ? data.participants
+          .filter((p) => p && typeof p.uid === 'string' && p.uid.trim())
+          .map((p) => sanitizeCallParticipant(p))
+      : [],
+    cutsceneMuteAll: Boolean(data?.cutsceneMuteAll),
+    globalRadioMode: Boolean(data?.globalRadioMode),
+    spatialAudioEnabled: Boolean(data?.spatialAudioEnabled),
+    syncSpatialWithTokens:
+      typeof data?.syncSpatialWithTokens === 'boolean' ? data.syncSpatialWithTokens : true,
+    activeWhisper: data?.activeWhisper ?? null,
+    updatedAt: data?.updatedAt ?? Date.now(),
+  };
 }
 
 export async function updateLiveCallStateDoc(
@@ -388,58 +528,45 @@ export async function updateLiveCallStateDoc(
   const path = `campaigns/${campaignId}/live/call`;
   const ref = doc(db, 'campaigns', campaignId, 'live', 'call');
   try {
-    const current = await ensureDefaultLiveCallDoc(campaignId, gmUid);
-    const next = updater(current);
-    const cleanChannels: VoiceSubchannel[] = (
-      Array.isArray(next.channels) && next.channels.length > 0
-        ? next.channels
-        : DEFAULT_VOICE_CHANNELS
-    )
-      .slice(0, 20)
-      .map((ch) => ({
-        id: typeof ch.id === 'string' && ch.id.trim() ? ch.id.trim() : 'main_table',
-        name:
-          typeof ch.name === 'string' && ch.name.trim()
-            ? ch.name.trim().slice(0, 48)
-            : 'Canal de Voz',
-        ambience: ch.ambience || 'none',
-      }));
-
-    const cleanParticipants: CallParticipantState[] = (
-      Array.isArray(next.participants) ? next.participants : []
-    )
-      .filter((p) => p && typeof p.uid === 'string' && p.uid.trim())
-      .slice(0, 30)
-      .map((p) => sanitizeCallParticipant(p));
-
-    const cleanWhisper: ActiveCallWhisper | null =
-      next.activeWhisper &&
-      typeof next.activeWhisper.fromUid === 'string' &&
-      typeof next.activeWhisper.toUid === 'string'
-        ? {
-            fromUid: next.activeWhisper.fromUid,
-            fromName: next.activeWhisper.fromName || 'Participante',
-            toUid: next.activeWhisper.toUid,
-            toName: next.activeWhisper.toName || 'Participante',
-            startedAtMs: Number(next.activeWhisper.startedAtMs) || Date.now(),
-          }
-        : null;
-
-    const payload = sanitizeForFirestore({
-      campaignId: campaignId || '',
-      gmUid: gmUid || '',
-      channels: cleanChannels,
-      participants: cleanParticipants,
-      cutsceneMuteAll: Boolean(next.cutsceneMuteAll),
-      globalRadioMode: Boolean(next.globalRadioMode),
-      spatialAudioEnabled: Boolean(next.spatialAudioEnabled),
-      syncSpatialWithTokens: Boolean(next.syncSpatialWithTokens),
-      activeWhisper: cleanWhisper,
-      updatedAt: serverTimestamp(),
-    });
-    await setDoc(ref, payload);
+    await withTimeout(
+      runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        const current = normalizeLiveCallDocData(
+          campaignId,
+          gmUid,
+          snap.exists() ? (snap.data() as Partial<LiveCallState>) : undefined
+        );
+        const next = updater(current);
+        const payload = buildSanitizedCallPayload(campaignId, gmUid, next);
+        tx.set(ref, payload);
+      }),
+      10000,
+      'Tempo limite excedido ao sincronizar a call com a mesa. Tente novamente.'
+    );
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, path);
+    if (err instanceof Error && err.message.includes('Tempo limite excedido')) {
+      throw err;
+    }
+    // Safe fallback if transaction aborted under transient offline conditions
+    try {
+      const current = await withTimeout(
+        ensureDefaultLiveCallDoc(campaignId, gmUid),
+        8000,
+        'Tempo limite excedido ao sincronizar a call.'
+      );
+      const next = updater(current);
+      const payload = buildSanitizedCallPayload(campaignId, gmUid, next);
+      await withTimeout(
+        setDoc(ref, payload),
+        8000,
+        'Tempo limite excedido ao salvar o estado da call.'
+      );
+    } catch (fallbackErr) {
+      if (fallbackErr instanceof Error && fallbackErr.message.includes('Tempo limite excedido')) {
+        throw fallbackErr;
+      }
+      handleFirestoreError(fallbackErr, OperationType.WRITE, path);
+    }
   }
 }
 
@@ -769,6 +896,24 @@ class VoiceCallController {
     this.refreshAllRemotePeerAudioGraphs();
   }
 
+  private joinAttemptId = 0;
+
+  public cancelJoining() {
+    if (!this.state.connecting) return;
+    this.joinAttemptId += 1;
+    if (this.rawMicStream) {
+      this.rawMicStream.getTracks().forEach((t) => t.stop());
+      this.rawMicStream = null;
+    }
+    if (this.rawCamStream) {
+      this.rawCamStream.getTracks().forEach((t) => t.stop());
+      this.rawCamStream = null;
+    }
+    this.state.connecting = false;
+    this.state.errorMessage = 'Conexão cancelada.';
+    this.emit();
+  }
+
   public async joinCall(params: {
     campaignId: string;
     gmUid: string;
@@ -777,9 +922,11 @@ class VoiceCallController {
     role: 'gm' | 'player';
     initialChannelId?: string;
     withCamera?: boolean;
+    listenOnly?: boolean;
   }) {
     if (this.state.joined || this.state.connecting) return;
 
+    const myAttempt = ++this.joinAttemptId;
     this.gmUid = params.gmUid;
     this.displayName = params.displayName;
     this.role = params.role;
@@ -791,14 +938,21 @@ class VoiceCallController {
     this.emit();
 
     try {
-      await this.setupAudioContextAndMic();
+      await this.setupAudioContextAndMic(Boolean(params.listenOnly));
+      if (myAttempt !== this.joinAttemptId) return;
+
+      if (params.listenOnly) {
+        this.state.muted = true;
+      }
+
       if (params.withCamera) {
         await this.setCameraEnabled(true);
+        if (myAttempt !== this.joinAttemptId) return;
       } else {
         this.rebuildLocalStreamEntry();
       }
 
-      // Register participant in Firestore live/call doc
+      // Register participant atomically in Firestore live/call doc with 10s timeout
       await updateLiveCallStateDoc(params.campaignId, params.gmUid, (prev) => {
         const others = prev.participants.filter((p) => p.uid !== params.userUid);
         const existing = prev.participants.find((p) => p.uid === params.userUid);
@@ -829,6 +983,8 @@ class VoiceCallController {
         };
       });
 
+      if (myAttempt !== this.joinAttemptId) return;
+
       this.subscribeToSignaling(params.campaignId, params.userUid);
       this.startVadLoop();
 
@@ -840,11 +996,16 @@ class VoiceCallController {
         this.syncExternalContext(this.liveCallState, this.latestTokens);
       }
     } catch (err) {
+      if (myAttempt !== this.joinAttemptId) return;
+      if (this.rawMicStream) {
+        this.rawMicStream.getTracks().forEach((t) => t.stop());
+        this.rawMicStream = null;
+      }
       this.state.connecting = false;
       this.state.errorMessage =
         err instanceof Error
           ? err.message
-          : 'Não foi possível acessar o microfone. Verifique as permissões do navegador.';
+          : 'Não foi possível conectar à call. Verifique as permissões de microfone ou tente entrar apenas ouvindo.';
       this.emit();
     }
   }
@@ -916,7 +1077,7 @@ class VoiceCallController {
     }
   }
 
-  private async setupAudioContextAndMic() {
+  private async setupAudioContextAndMic(listenOnly = false) {
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -924,7 +1085,29 @@ class VoiceCallController {
       this.audioCtx = new AudioCtx();
     }
     if (this.audioCtx.state === 'suspended') {
-      await this.audioCtx.resume();
+      // Never block forever if autoplay policy pauses resume()
+      await withTimeout(this.audioCtx.resume(), 2500).catch(() => {});
+    }
+
+    if (this.rawMicStream) {
+      this.rawMicStream.getTracks().forEach((t) => t.stop());
+      this.rawMicStream = null;
+    }
+
+    const ctx = this.audioCtx;
+    this.localDestNode = ctx.createMediaStreamDestination();
+
+    if (listenOnly) {
+      this.micSourceNode = null;
+      this.localAnalyser = null;
+      this.outboundStream = new MediaStream([...this.localDestNode.stream.getAudioTracks()]);
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error(
+        'Microfone indisponível neste navegador. Use "Entrar só ouvindo" ou libere a permissão.'
+      );
     }
 
     const audioConstraints: MediaTrackConstraints = {
@@ -932,19 +1115,33 @@ class VoiceCallController {
       noiseSuppression: true,
       autoGainControl: true,
       ...(this.state.audioInputId && this.state.audioInputId !== 'default'
-        ? { deviceId: { exact: this.state.audioInputId } }
+        ? { deviceId: { ideal: this.state.audioInputId } }
         : {}),
     };
 
-    if (this.rawMicStream) {
-      this.rawMicStream.getTracks().forEach((t) => t.stop());
+    try {
+      this.rawMicStream = await withTimeout(
+        navigator.mediaDevices.getUserMedia({
+          audio: audioConstraints,
+          video: false,
+        }),
+        10000,
+        'O navegador não respondeu ao pedido de microfone (10s). Aceite a permissão ou use "Entrar só ouvindo".'
+      );
+    } catch (micErr) {
+      // Retry once with default audio constraint if a specific deviceId failed
+      if (this.state.audioInputId && this.state.audioInputId !== 'default') {
+        this.state.audioInputId = 'default';
+        this.rawMicStream = await withTimeout(
+          navigator.mediaDevices.getUserMedia({ audio: true, video: false }),
+          8000,
+          'Não foi possível acessar o microfone. Tente "Entrar só ouvindo".'
+        );
+      } else {
+        throw micErr;
+      }
     }
-    this.rawMicStream = await navigator.mediaDevices.getUserMedia({
-      audio: audioConstraints,
-      video: false,
-    });
 
-    const ctx = this.audioCtx;
     this.micSourceNode = ctx.createMediaStreamSource(this.rawMicStream);
 
     // 1. Dual-Tap Delay Pitch Shifter (-12 to +12 semitones)
@@ -1041,8 +1238,6 @@ class VoiceCallController {
     this.localAnalyser = ctx.createAnalyser();
     this.localAnalyser.fftSize = 256;
     this.localAnalyser.smoothingTimeConstant = 0.65;
-
-    this.localDestNode = ctx.createMediaStreamDestination();
 
     reverbSumNode.connect(compressor);
     compressor.connect(this.masterOutGain);
@@ -1428,24 +1623,18 @@ class VoiceCallController {
       if (!this.state.joined) return;
       const nextSpeaking: Record<string, boolean> = {};
 
-      // Local VAD
+      // Local VAD (100% local — NEVER writes to Firestore every 150ms!)
       if (this.localAnalyser && !this.state.muted) {
         this.localAnalyser.getByteFrequencyData(localBuf);
         let sum = 0;
         for (let i = 0; i < localBuf.length; i++) sum += localBuf[i];
         const avg = sum / localBuf.length;
-        const isLocalSpeaking = avg > 16;
-        nextSpeaking[this.state.currentUid] = isLocalSpeaking;
-
-        if (isLocalSpeaking !== this.lastPublishedSpeaking) {
-          this.lastPublishedSpeaking = isLocalSpeaking;
-          void this.syncMyParticipantPatch({ isSpeaking: isLocalSpeaking });
-        }
+        nextSpeaking[this.state.currentUid] = avg > 16;
       } else {
         nextSpeaking[this.state.currentUid] = false;
       }
 
-      // Remote peers VAD
+      // Remote peers VAD (measured directly from incoming WebRTC audio tracks with 0ms latency)
       for (const [peerUid, bundle] of this.peers) {
         if (bundle.analyserNode && bundle.vadData) {
           bundle.analyserNode.getByteFrequencyData(bundle.vadData);
@@ -1453,15 +1642,6 @@ class VoiceCallController {
           for (let i = 0; i < bundle.vadData.length; i++) sum += bundle.vadData[i];
           const avg = sum / bundle.vadData.length;
           nextSpeaking[peerUid] = avg > 14;
-        }
-      }
-
-      // Also merge remote metadata fallback
-      if (this.liveCallState) {
-        for (const p of this.liveCallState.participants) {
-          if (p.uid !== this.state.currentUid && !nextSpeaking[p.uid] && p.isSpeaking && !p.muted) {
-            nextSpeaking[p.uid] = true;
-          }
         }
       }
 
@@ -1480,29 +1660,75 @@ class VoiceCallController {
         this.state.speakingByUid = nextSpeaking;
         this.emit();
       }
-    }, 150);
+    }, 180);
   }
 
   private subscribeToSignaling(campaignId: string, myUid: string) {
     if (this.unsubSignals) {
       this.unsubSignals();
+      this.unsubSignals = null;
     }
+    const path = `campaigns/${campaignId}/callSignals`;
     const signalsRef = collection(db, 'campaigns', campaignId, 'callSignals');
     const q = query(signalsRef, where('toUid', '==', myUid));
-    this.unsubSignals = onSnapshot(
-      q,
-      (snap) => {
-        snap.docChanges().forEach((change) => {
-          if (change.type === 'added') {
-            const data = change.doc.data() as WebRtcSignalDoc;
-            void this.handleIncomingSignal(change.doc.id, data);
+    let active = true;
+    let innerUnsub: Unsubscribe | null = null;
+    let retryTimer: number | null = null;
+    let attempt = 0;
+
+    const attach = () => {
+      if (!active) return;
+      innerUnsub = onSnapshot(
+        q,
+        (snap) => {
+          attempt = 0;
+          snap.docChanges().forEach((change) => {
+            if (change.type === 'added') {
+              const data = change.doc.data() as WebRtcSignalDoc;
+              void this.handleIncomingSignal(change.doc.id, data);
+            }
+          });
+        },
+        (err) => {
+          if (!active) return;
+          logFirestoreError(err, OperationType.LIST, path);
+          if (innerUnsub) {
+            try {
+              innerUnsub();
+            } catch {
+              // Ignore
+            }
+            innerUnsub = null;
           }
-        });
-      },
-      () => {
-        // Ignore transient query errors
+          if (attempt < 5) {
+            const delayMs = Math.min(8000, 1200 * Math.pow(1.8, attempt));
+            attempt += 1;
+            retryTimer = window.setTimeout(() => {
+              retryTimer = null;
+              attach();
+            }, delayMs);
+          }
+        }
+      );
+    };
+
+    attach();
+
+    this.unsubSignals = () => {
+      active = false;
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
       }
-    );
+      if (innerUnsub) {
+        try {
+          innerUnsub();
+        } catch {
+          // Ignore
+        }
+        innerUnsub = null;
+      }
+    };
   }
 
   private async sendSignal(
@@ -1546,6 +1772,7 @@ class VoiceCallController {
       pc,
       stream: remoteStream,
       audioEl,
+      pendingIceCandidates: [],
     };
     this.peers.set(peerUid, bundle);
 
@@ -1559,6 +1786,19 @@ class VoiceCallController {
     pc.onicecandidate = (ev) => {
       if (ev.candidate) {
         void this.sendSignal(peerUid, 'ice', ev.candidate.toJSON());
+      }
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === 'failed') {
+        try {
+          pc.restartIce();
+        } catch {
+          // Ignore restartIce unsupported
+        }
+        if (this.state.currentUid < peerUid) {
+          void this.sendOfferToPeer(peerUid, pc);
+        }
       }
     };
 
@@ -1589,6 +1829,18 @@ class VoiceCallController {
     return bundle;
   }
 
+  private async flushPendingIceCandidates(bundle: RemotePeerBundle) {
+    if (!bundle.pc.remoteDescription || bundle.pendingIceCandidates.length === 0) return;
+    const queued = bundle.pendingIceCandidates.splice(0, bundle.pendingIceCandidates.length);
+    for (const candidate of queued) {
+      try {
+        await bundle.pc.addIceCandidate(new RTCIceCandidate(candidate));
+      } catch {
+        // Ignore stale candidate
+      }
+    }
+  }
+
   private async sendOfferToPeer(peerUid: string, pc: RTCPeerConnection) {
     try {
       const offer = await pc.createOffer({
@@ -1613,23 +1865,45 @@ class VoiceCallController {
     const peerUid = signal.fromUid;
     if (!peerUid || peerUid === this.state.currentUid) return;
 
+    // Ignore stale leftover signals from previous sessions (> 45s old)
+    if (typeof signal.timestampMs === 'number' && Date.now() - signal.timestampMs > 45000) {
+      return;
+    }
+
     try {
       const bundle = await this.ensurePeerConnection(peerUid, false);
       const pc = bundle.pc;
       const parsed = JSON.parse(signal.payload);
 
       if (signal.type === 'offer') {
+        const polite = this.state.currentUid > peerUid;
+        if (pc.signalingState !== 'stable') {
+          if (!polite) {
+            return; // Impolite peer ignores colliding offer
+          }
+          try {
+            await pc.setLocalDescription({ type: 'rollback' });
+          } catch {
+            // Ignore rollback unsupported
+          }
+        }
         await pc.setRemoteDescription(new RTCSessionDescription(parsed));
+        await this.flushPendingIceCandidates(bundle);
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         await this.sendSignal(peerUid, 'answer', answer);
       } else if (signal.type === 'answer') {
         if (pc.signalingState === 'have-local-offer') {
           await pc.setRemoteDescription(new RTCSessionDescription(parsed));
+          await this.flushPendingIceCandidates(bundle);
         }
       } else if (signal.type === 'ice') {
-        if (parsed && pc.remoteDescription) {
-          await pc.addIceCandidate(new RTCIceCandidate(parsed));
+        if (parsed) {
+          if (pc.remoteDescription) {
+            await pc.addIceCandidate(new RTCIceCandidate(parsed));
+          } else {
+            bundle.pendingIceCandidates.push(parsed as RTCIceCandidateInit);
+          }
         }
       }
     } catch {

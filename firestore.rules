@@ -271,6 +271,26 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidSheetTemplate(data, campaignId) {
+      return data.keys().hasAll(['campaignId', 'gmUid', 'creatorUid', 'creatorName', 'name', 'systemName', 'description', 'blocks', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['campaignId', 'gmUid', 'creatorUid', 'creatorName', 'name', 'systemName', 'description', 'defaultDiceType', 'defaultCritMin', 'defaultFumbleMax', 'blocks', 'sharedWithCampaign', 'createdAt', 'updatedAt']) &&
+        isValidId(data.campaignId) && data.campaignId == campaignId &&
+        isValidId(data.gmUid) &&
+        isValidId(data.creatorUid) &&
+        data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.systemName is string && data.systemName.size() >= 1 && data.systemName.size() <= 80 &&
+        data.description is string && data.description.size() <= 500 &&
+        (!('defaultDiceType' in data) || (data.defaultDiceType is string && data.defaultDiceType.size() <= 24)) &&
+        (!('defaultCritMin' in data) || data.defaultCritMin == null || (data.defaultCritMin is number && data.defaultCritMin >= 1 && data.defaultCritMin <= 100)) &&
+        (!('defaultFumbleMax' in data) || data.defaultFumbleMax == null || (data.defaultFumbleMax is number && data.defaultFumbleMax >= 1 && data.defaultFumbleMax <= 100)) &&
+        (!('sharedWithCampaign' in data) || data.sharedWithCampaign is bool) &&
+        data.blocks is list && data.blocks.size() <= 100 &&
+        (data.blocks.size() == 0 || data.blocks[0] is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidNote(data, campaignId) {
       return data.keys().hasAll(['campaignId', 'gmUid', 'folder', 'title', 'content', 'visibility', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['campaignId', 'gmUid', 'folder', 'title', 'content', 'visibility', 'createdAt', 'updatedAt']) &&
@@ -708,6 +728,32 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'subtitle', 'bio', 'templateId', 'mode', 'avatarUrl', 'avatarMediaId', 'pdfUrl', 'pdfMediaId', 'pdfFileName', 'blocks', 'updatedAt']);
         allow delete: if isVerified() && isValidId(campaignId) && isValidId(sheetId) &&
           (existing().ownerUid == request.auth.uid || isCampaignGM(campaignId));
+      }
+
+      // Shareable Custom Sheet & System Templates
+      match /sheetTemplates/{templateId} {
+        allow get: if isVerified() && isValidId(campaignId) && isValidId(templateId) && isCampaignMember(campaignId);
+        allow list: if isVerified() && isValidId(campaignId) && isCampaignMember(campaignId);
+        allow create: if isVerified() &&
+          isValidId(campaignId) && isValidId(templateId) &&
+          isValidSheetTemplate(incoming(), campaignId) &&
+          incoming().creatorUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isCampaignMember(campaignId) &&
+          incoming().gmUid == get(/databases/$(database)/documents/campaigns/$(campaignId)).data.gmUid;
+        allow update: if isVerified() &&
+          isValidId(campaignId) && isValidId(templateId) &&
+          isValidSheetTemplate(incoming(), campaignId) &&
+          (existing().creatorUid == request.auth.uid || isCampaignGM(campaignId)) &&
+          incoming().campaignId == existing().campaignId &&
+          incoming().gmUid == existing().gmUid &&
+          incoming().creatorUid == existing().creatorUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['creatorName', 'name', 'systemName', 'description', 'defaultDiceType', 'defaultCritMin', 'defaultFumbleMax', 'blocks', 'sharedWithCampaign', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(campaignId) && isValidId(templateId) &&
+          (existing().creatorUid == request.auth.uid || isCampaignGM(campaignId));
       }
 
       // Campaign Notes

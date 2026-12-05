@@ -12,7 +12,14 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  logFirestoreError,
+  OperationType,
+  withTimeout,
+} from './firebase';
 import { DEFAULT_THEME, sanitizeTheme } from './themes';
 import { createBlankSheetBlocks, DEFAULT_WIKI_FOLDERS, STARTER_ASSETS } from './templates';
 import { sanitizePublicInvestigation } from './investigationEngine';
@@ -33,6 +40,7 @@ import {
   type ChatMessage,
   type ChatReplyRef,
   type ChatRosterEntry,
+  type CustomSheetTemplate,
   type DiceRoll,
   type FogStroke,
   type GridConfig,
@@ -386,27 +394,95 @@ export async function syncPlayerViewMode(
 }
 
 // -----------------------------------------------------------------------------
-// Subscriptions
+// Subscriptions (Resilient with automatic exponential backoff reconnect)
 // -----------------------------------------------------------------------------
+function resilientSubscribe(
+  attach: (onResetRetry: () => void, onFailure: (err: unknown) => void) => Unsubscribe,
+  operationType: OperationType,
+  path: string,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  let active = true;
+  let innerUnsub: Unsubscribe | null = null;
+  let retryTimer: number | null = null;
+  let attempt = 0;
+
+  const start = () => {
+    if (!active) return;
+    innerUnsub = attach(
+      () => {
+        attempt = 0;
+      },
+      (err) => {
+        if (!active) return;
+        logFirestoreError(err, operationType, path);
+        onError?.(err);
+        if (innerUnsub) {
+          try {
+            innerUnsub();
+          } catch {
+            // Ignore cleanup failure
+          }
+          innerUnsub = null;
+        }
+        if (attempt < 6) {
+          const delayMs = Math.min(10000, 1200 * Math.pow(1.8, attempt));
+          attempt += 1;
+          retryTimer = window.setTimeout(() => {
+            retryTimer = null;
+            start();
+          }, delayMs);
+        }
+      }
+    );
+  };
+
+  start();
+
+  return () => {
+    active = false;
+    if (retryTimer !== null) {
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    if (innerUnsub) {
+      try {
+        innerUnsub();
+      } catch {
+        // Ignore cleanup failure
+      }
+      innerUnsub = null;
+    }
+  };
+}
+
 export function subscribeOwnedCampaigns(
   uid: string,
   onData: (campaigns: Campaign[]) => void
 ): Unsubscribe {
   const path = 'campaigns';
   const q = query(collection(db, path), where('gmUid', '==', uid));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs
-        .map((d) => ({ id: d.id, ...(d.data() as Omit<Campaign, 'id'>) }))
-        .sort((a, b) => {
-          const ta = typeof a.updatedAt === 'number' ? a.updatedAt : a.updatedAt?.toMillis?.() || 0;
-          const tb = typeof b.updatedAt === 'number' ? b.updatedAt : b.updatedAt?.toMillis?.() || 0;
-          return tb - ta;
-        });
-      onData(list);
-    },
-    (err) => handleFirestoreError(err, OperationType.LIST, path)
+  return resilientSubscribe(
+    (reset, fail) =>
+      onSnapshot(
+        q,
+        (snap) => {
+          reset();
+          const list = snap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<Campaign, 'id'>) }))
+            .sort((a, b) => {
+              const ta =
+                typeof a.updatedAt === 'number' ? a.updatedAt : a.updatedAt?.toMillis?.() || 0;
+              const tb =
+                typeof b.updatedAt === 'number' ? b.updatedAt : b.updatedAt?.toMillis?.() || 0;
+              return tb - ta;
+            });
+          onData(list);
+        },
+        fail
+      ),
+    OperationType.LIST,
+    path
   );
 }
 
@@ -416,16 +492,22 @@ export function subscribeUserMemberships(
 ): Unsubscribe {
   const path = `users/${uid}/memberships`;
   const q = query(collection(db, 'users', uid, 'memberships'), where('uid', '==', uid));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<UserMembership, 'id'>),
-      }));
-      onData(list);
-    },
-    (err) => handleFirestoreError(err, OperationType.LIST, path)
+  return resilientSubscribe(
+    (reset, fail) =>
+      onSnapshot(
+        q,
+        (snap) => {
+          reset();
+          const list = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<UserMembership, 'id'>),
+          }));
+          onData(list);
+        },
+        fail
+      ),
+    OperationType.LIST,
+    path
   );
 }
 
@@ -434,34 +516,48 @@ export function subscribeCampaignDoc(
   onData: (campaign: Campaign | null) => void
 ): Unsubscribe {
   const path = `campaigns/${campaignId}`;
-  return onSnapshot(
-    doc(db, 'campaigns', campaignId),
-    (snap) => {
-      if (!snap.exists()) {
-        onData(null);
-        return;
-      }
-      onData({ id: snap.id, ...(snap.data() as Omit<Campaign, 'id'>) });
-    },
-    (err) => handleFirestoreError(err, OperationType.GET, path)
+  return resilientSubscribe(
+    (reset, fail) =>
+      onSnapshot(
+        doc(db, 'campaigns', campaignId),
+        (snap) => {
+          reset();
+          if (!snap.exists()) {
+            onData(null);
+            return;
+          }
+          onData({ id: snap.id, ...(snap.data() as Omit<Campaign, 'id'>) });
+        },
+        fail
+      ),
+    OperationType.GET,
+    path
   );
 }
 
 export function subscribeLiveState(
   campaignId: string,
-  onData: (state: LiveTableState | null) => void
+  onData: (state: LiveTableState | null) => void,
+  onError?: (err: unknown) => void
 ): Unsubscribe {
   const path = `campaigns/${campaignId}/live/state`;
-  return onSnapshot(
-    doc(db, 'campaigns', campaignId, 'live', 'state'),
-    (snap) => {
-      if (!snap.exists()) {
-        onData(null);
-        return;
-      }
-      onData(snap.data() as LiveTableState);
-    },
-    (err) => handleFirestoreError(err, OperationType.GET, path)
+  return resilientSubscribe(
+    (reset, fail) =>
+      onSnapshot(
+        doc(db, 'campaigns', campaignId, 'live', 'state'),
+        (snap) => {
+          reset();
+          if (!snap.exists()) {
+            onData(null);
+            return;
+          }
+          onData(snap.data() as LiveTableState);
+        },
+        fail
+      ),
+    OperationType.GET,
+    path,
+    onError
   );
 }
 
@@ -470,16 +566,22 @@ export function subscribeLiveWiki(
   onData: (wiki: LivePublicWiki | null) => void
 ): Unsubscribe {
   const path = `campaigns/${campaignId}/live/wiki`;
-  return onSnapshot(
-    doc(db, 'campaigns', campaignId, 'live', 'wiki'),
-    (snap) => {
-      if (!snap.exists()) {
-        onData(null);
-        return;
-      }
-      onData(snap.data() as LivePublicWiki);
-    },
-    (err) => handleFirestoreError(err, OperationType.GET, path)
+  return resilientSubscribe(
+    (reset, fail) =>
+      onSnapshot(
+        doc(db, 'campaigns', campaignId, 'live', 'wiki'),
+        (snap) => {
+          reset();
+          if (!snap.exists()) {
+            onData(null);
+            return;
+          }
+          onData(snap.data() as LivePublicWiki);
+        },
+        fail
+      ),
+    OperationType.GET,
+    path
   );
 }
 
@@ -490,15 +592,21 @@ export function subscribeGMScenes(
 ): Unsubscribe {
   const path = `campaigns/${campaignId}/scenes`;
   const q = query(collection(db, 'campaigns', campaignId, 'scenes'), where('gmUid', '==', gmUid));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs
-        .map((d) => ({ id: d.id, ...(d.data() as Omit<Scene, 'id'>) }))
-        .sort((a, b) => a.order - b.order);
-      onData(list);
-    },
-    (err) => handleFirestoreError(err, OperationType.LIST, path)
+  return resilientSubscribe(
+    (reset, fail) =>
+      onSnapshot(
+        q,
+        (snap) => {
+          reset();
+          const list = snap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<Scene, 'id'>) }))
+            .sort((a, b) => a.order - b.order);
+          onData(list);
+        },
+        fail
+      ),
+    OperationType.LIST,
+    path
   );
 }
 
@@ -509,13 +617,19 @@ export function subscribeGMHandouts(
 ): Unsubscribe {
   const path = `campaigns/${campaignId}/handouts`;
   const q = query(collection(db, 'campaigns', campaignId, 'handouts'), where('gmUid', '==', gmUid));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Handout, 'id'>) }));
-      onData(list);
-    },
-    (err) => handleFirestoreError(err, OperationType.LIST, path)
+  return resilientSubscribe(
+    (reset, fail) =>
+      onSnapshot(
+        q,
+        (snap) => {
+          reset();
+          const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Handout, 'id'>) }));
+          onData(list);
+        },
+        fail
+      ),
+    OperationType.LIST,
+    path
   );
 }
 
@@ -525,14 +639,23 @@ export function subscribePlayerPrivateHandouts(
   onData: (handouts: Handout[]) => void
 ): Unsubscribe {
   const path = `campaigns/${campaignId}/handouts`;
-  const q = query(collection(db, 'campaigns', campaignId, 'handouts'), where('targetUid', '==', playerUid));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Handout, 'id'>) }));
-      onData(list);
-    },
-    (err) => handleFirestoreError(err, OperationType.LIST, path)
+  const q = query(
+    collection(db, 'campaigns', campaignId, 'handouts'),
+    where('targetUid', '==', playerUid)
+  );
+  return resilientSubscribe(
+    (reset, fail) =>
+      onSnapshot(
+        q,
+        (snap) => {
+          reset();
+          const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Handout, 'id'>) }));
+          onData(list);
+        },
+        fail
+      ),
+    OperationType.LIST,
+    path
   );
 }
 
@@ -544,13 +667,22 @@ export function subscribeSheets(
 ): Unsubscribe {
   const path = `campaigns/${campaignId}/sheets`;
   const q = query(collection(db, 'campaigns', campaignId, 'sheets'), where(filterField, '==', uid));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CharacterSheet, 'id'>) }));
-      onData(list);
-    },
-    (err) => handleFirestoreError(err, OperationType.LIST, path)
+  return resilientSubscribe(
+    (reset, fail) =>
+      onSnapshot(
+        q,
+        (snap) => {
+          reset();
+          const list = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<CharacterSheet, 'id'>),
+          }));
+          onData(list);
+        },
+        fail
+      ),
+    OperationType.LIST,
+    path
   );
 }
 
@@ -561,13 +693,22 @@ export function subscribeGMNotes(
 ): Unsubscribe {
   const path = `campaigns/${campaignId}/notes`;
   const q = query(collection(db, 'campaigns', campaignId, 'notes'), where('gmUid', '==', gmUid));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CampaignNote, 'id'>) }));
-      onData(list);
-    },
-    (err) => handleFirestoreError(err, OperationType.LIST, path)
+  return resilientSubscribe(
+    (reset, fail) =>
+      onSnapshot(
+        q,
+        (snap) => {
+          reset();
+          const list = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<CampaignNote, 'id'>),
+          }));
+          onData(list);
+        },
+        fail
+      ),
+    OperationType.LIST,
+    path
   );
 }
 
@@ -579,19 +720,27 @@ export function subscribeRolls(
 ): Unsubscribe {
   const path = `campaigns/${campaignId}/rolls`;
   const q = query(collection(db, 'campaigns', campaignId, 'rolls'), where(filterField, '==', uid));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs
-        .map((d) => ({ id: d.id, ...(d.data() as Omit<DiceRoll, 'id'>) }))
-        .sort((a, b) => {
-          const ta = typeof a.createdAt === 'number' ? a.createdAt : a.createdAt?.toMillis?.() || 0;
-          const tb = typeof b.createdAt === 'number' ? b.createdAt : b.createdAt?.toMillis?.() || 0;
-          return tb - ta;
-        });
-      onData(list);
-    },
-    (err) => handleFirestoreError(err, OperationType.LIST, path)
+  return resilientSubscribe(
+    (reset, fail) =>
+      onSnapshot(
+        q,
+        (snap) => {
+          reset();
+          const list = snap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<DiceRoll, 'id'>) }))
+            .sort((a, b) => {
+              const ta =
+                typeof a.createdAt === 'number' ? a.createdAt : a.createdAt?.toMillis?.() || 0;
+              const tb =
+                typeof b.createdAt === 'number' ? b.createdAt : b.createdAt?.toMillis?.() || 0;
+              return tb - ta;
+            });
+          onData(list);
+        },
+        fail
+      ),
+    OperationType.LIST,
+    path
   );
 }
 
@@ -601,17 +750,26 @@ export function subscribeGMAudioTracks(
   onData: (tracks: AudioTrack[]) => void
 ): Unsubscribe {
   const path = `campaigns/${campaignId}/audioTracks`;
-  const q = query(collection(db, 'campaigns', campaignId, 'audioTracks'), where('gmUid', '==', gmUid));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs
-        .map((d) => ({ id: d.id, ...(d.data() as Omit<AudioTrack, 'id'>) }))
-        // Hide any legacy synth tracks from older campaigns
-        .filter((t) => (t.sourceType as string) !== 'synth');
-      onData(list);
-    },
-    (err) => handleFirestoreError(err, OperationType.LIST, path)
+  const q = query(
+    collection(db, 'campaigns', campaignId, 'audioTracks'),
+    where('gmUid', '==', gmUid)
+  );
+  return resilientSubscribe(
+    (reset, fail) =>
+      onSnapshot(
+        q,
+        (snap) => {
+          reset();
+          const list = snap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<AudioTrack, 'id'>) }))
+            // Hide any legacy synth tracks from older campaigns
+            .filter((t) => (t.sourceType as string) !== 'synth');
+          onData(list);
+        },
+        fail
+      ),
+    OperationType.LIST,
+    path
   );
 }
 
@@ -622,13 +780,52 @@ export function subscribeCampaignMembers(
 ): Unsubscribe {
   const path = `campaigns/${campaignId}/members`;
   const q = query(collection(db, 'campaigns', campaignId, 'members'), where('gmUid', '==', gmUid));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CampaignMember, 'id'>) }));
-      onData(list);
-    },
-    (err) => handleFirestoreError(err, OperationType.LIST, path)
+  return resilientSubscribe(
+    (reset, fail) =>
+      onSnapshot(
+        q,
+        (snap) => {
+          reset();
+          const list = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<CampaignMember, 'id'>),
+          }));
+          onData(list);
+        },
+        fail
+      ),
+    OperationType.LIST,
+    path
+  );
+}
+
+export function subscribeCampaignSheetTemplates(
+  campaignId: string,
+  onData: (templates: CustomSheetTemplate[]) => void
+): Unsubscribe {
+  const path = `campaigns/${campaignId}/sheetTemplates`;
+  const colRef = collection(db, 'campaigns', campaignId, 'sheetTemplates');
+  return resilientSubscribe(
+    (reset, fail) =>
+      onSnapshot(
+        colRef,
+        (snap) => {
+          reset();
+          const list = snap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<CustomSheetTemplate, 'id'>) }))
+            .sort((a, b) => {
+              const ta =
+                typeof a.updatedAt === 'number' ? a.updatedAt : a.updatedAt?.toMillis?.() || 0;
+              const tb =
+                typeof b.updatedAt === 'number' ? b.updatedAt : b.updatedAt?.toMillis?.() || 0;
+              return tb - ta;
+            });
+          onData(list);
+        },
+        fail
+      ),
+    OperationType.LIST,
+    path
   );
 }
 
@@ -904,8 +1101,15 @@ export async function joinCampaignByRoomCode(params: {
   const codePath = `roomCodes/${code}`;
   let snap;
   try {
-    snap = await getDoc(doc(db, 'roomCodes', code));
+    snap = await withTimeout(
+      getDoc(doc(db, 'roomCodes', code)),
+      12000,
+      'A conexão com o servidor demorou demais ao procurar a sala. Tente novamente.'
+    );
   } catch (err) {
+    if (err instanceof Error && err.message.includes('demorou demais')) {
+      throw err;
+    }
     handleFirestoreError(err, OperationType.GET, codePath);
   }
 
@@ -919,36 +1123,66 @@ export async function joinCampaignByRoomCode(params: {
 
   const memberRef = doc(db, 'campaigns', info.campaignId, 'members', params.uid);
   try {
-    const existingMember = await getDoc(memberRef);
+    const existingMember = await withTimeout(
+      getDoc(memberRef),
+      10000,
+      'Tempo esgotado ao verificar sua participação na mesa. Tente novamente.'
+    );
     if (!existingMember.exists()) {
-      await setDoc(memberRef, {
-        uid: params.uid,
-        gmUid: info.gmUid,
-        campaignId: info.campaignId,
-        displayName: safeName,
-        role,
-        joinedAt: serverTimestamp(),
-      });
+      try {
+        await withTimeout(
+          setDoc(memberRef, {
+            uid: params.uid,
+            gmUid: info.gmUid,
+            campaignId: info.campaignId,
+            displayName: safeName,
+            role,
+            joinedAt: serverTimestamp(),
+          }),
+          10000,
+          'Tempo esgotado ao registrar sua entrada na mesa. Tente novamente.'
+        );
+      } catch (createErr) {
+        // Fallback if doc already existed remotely (stale local cache) — update displayName only
+        await withTimeout(
+          updateDoc(memberRef, { displayName: safeName }),
+          8000,
+          'Tempo esgotado ao atualizar seu nome na mesa.'
+        ).catch(() => {
+          throw createErr;
+        });
+      }
+    } else if (existingMember.data()?.displayName !== safeName) {
+      await withTimeout(
+        updateDoc(memberRef, { displayName: safeName }),
+        8000
+      ).catch(() => {});
     }
   } catch (err) {
+    if (err instanceof Error && err.message.includes('Tempo esgotado')) {
+      throw err;
+    }
     handleFirestoreError(err, OperationType.WRITE, `campaigns/${info.campaignId}/members/${params.uid}`);
   }
 
   const userMemRef = doc(db, 'users', params.uid, 'memberships', info.campaignId);
   try {
-    const existingUserMem = await getDoc(userMemRef);
+    const existingUserMem = await withTimeout(getDoc(userMemRef), 8000);
     if (!existingUserMem.exists()) {
-      await setDoc(userMemRef, {
-        uid: params.uid,
-        campaignId: info.campaignId,
-        campaignTitle: clampStr(info.campaignTitle, FIELD_LIMITS.CAMPAIGN_TITLE) || 'Campanha',
-        roomCode: code,
-        role,
-        joinedAt: serverTimestamp(),
-      });
+      await withTimeout(
+        setDoc(userMemRef, {
+          uid: params.uid,
+          campaignId: info.campaignId,
+          campaignTitle: clampStr(info.campaignTitle, FIELD_LIMITS.CAMPAIGN_TITLE) || 'Campanha',
+          roomCode: code,
+          role,
+          joinedAt: serverTimestamp(),
+        }),
+        8000
+      );
     }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${params.uid}/memberships/${info.campaignId}`);
+  } catch {
+    // Non-fatal: player is already a valid campaign member and can enter the table immediately
   }
 
   return info;
@@ -1998,19 +2232,26 @@ export function subscribePrivateChatMessages(
   isGM: boolean,
   onData: (messages: ChatMessage[]) => void
 ): Unsubscribe {
+  const path = `campaigns/${campaignId}/chatMessages`;
   const colRef = collection(db, 'campaigns', campaignId, 'chatMessages');
 
   if (isGM) {
     const q = query(colRef, where('gmUid', '==', currentUid));
-    return onSnapshot(
-      q,
-      (snap) => {
-        const list = snap.docs
-          .map((d) => ({ id: d.id, ...(d.data() as Omit<ChatMessage, 'id'>) }))
-          .sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0));
-        onData(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, `campaigns/${campaignId}/chatMessages`)
+    return resilientSubscribe(
+      (reset, fail) =>
+        onSnapshot(
+          q,
+          (snap) => {
+            reset();
+            const list = snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<ChatMessage, 'id'>) }))
+              .sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0));
+            onData(list);
+          },
+          fail
+        ),
+      OperationType.LIST,
+      path
     );
   }
 
@@ -2027,22 +2268,34 @@ export function subscribePrivateChatMessages(
     onData(merged);
   };
 
-  const unsubSent = onSnapshot(
-    query(colRef, where('senderUid', '==', currentUid)),
-    (snap) => {
-      sentList = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ChatMessage, 'id'>) }));
-      emitMerged();
-    },
-    (err) => handleFirestoreError(err, OperationType.LIST, `campaigns/${campaignId}/chatMessages`)
+  const unsubSent = resilientSubscribe(
+    (reset, fail) =>
+      onSnapshot(
+        query(colRef, where('senderUid', '==', currentUid)),
+        (snap) => {
+          reset();
+          sentList = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ChatMessage, 'id'>) }));
+          emitMerged();
+        },
+        fail
+      ),
+    OperationType.LIST,
+    path
   );
 
-  const unsubRecv = onSnapshot(
-    query(colRef, where('recipientUid', '==', currentUid)),
-    (snap) => {
-      recvList = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ChatMessage, 'id'>) }));
-      emitMerged();
-    },
-    (err) => handleFirestoreError(err, OperationType.LIST, `campaigns/${campaignId}/chatMessages`)
+  const unsubRecv = resilientSubscribe(
+    (reset, fail) =>
+      onSnapshot(
+        query(colRef, where('recipientUid', '==', currentUid)),
+        (snap) => {
+          reset();
+          recvList = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ChatMessage, 'id'>) }));
+          emitMerged();
+        },
+        fail
+      ),
+    OperationType.LIST,
+    path
   );
 
   return () => {
@@ -2215,3 +2468,69 @@ export async function clearPlayerMapMarkers(
     handleFirestoreError(err, OperationType.UPDATE, `campaigns/${campaignId}/live/state`);
   }
 }
+
+// -----------------------------------------------------------------------------
+// Shareable Campaign Sheet & System Templates
+// -----------------------------------------------------------------------------
+export async function saveCampaignSheetTemplate(params: {
+  campaignId: string;
+  gmUid: string;
+  creatorUid: string;
+  creatorName: string;
+  id?: string;
+  name: string;
+  systemName: string;
+  description: string;
+  defaultDiceType?: string;
+  defaultCritMin?: number;
+  defaultFumbleMax?: number;
+  blocks: SheetBlock[];
+}): Promise<string> {
+  const templateId = params.id?.trim() || makeId('tpl');
+  const boundedBlocks = stripUndefinedDeep(params.blocks.slice(0, FIELD_LIMITS.MAX_BLOCKS));
+  const payload = stripUndefinedDeep({
+    campaignId: params.campaignId,
+    gmUid: params.gmUid,
+    creatorUid: params.creatorUid,
+    creatorName: clampStr(params.creatorName, FIELD_LIMITS.DISPLAY_NAME) || 'Mestre',
+    name: clampStr(params.name, FIELD_LIMITS.SHEET_NAME) || 'Modelo Personalizado',
+    systemName: clampStr(params.systemName, FIELD_LIMITS.CAMPAIGN_SYSTEM) || 'Sistema Próprio',
+    description: clampStr(params.description, FIELD_LIMITS.CAMPAIGN_DESC),
+    defaultDiceType: clampStr(params.defaultDiceType || 'd20', 24),
+    defaultCritMin:
+      typeof params.defaultCritMin === 'number' && Number.isFinite(params.defaultCritMin)
+        ? params.defaultCritMin
+        : null,
+    defaultFumbleMax:
+      typeof params.defaultFumbleMax === 'number' && Number.isFinite(params.defaultFumbleMax)
+        ? params.defaultFumbleMax
+        : null,
+    blocks: boundedBlocks,
+    sharedWithCampaign: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await setDoc(doc(db, 'campaigns', params.campaignId, 'sheetTemplates', templateId), payload);
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.WRITE,
+      `campaigns/${params.campaignId}/sheetTemplates/${templateId}`
+    );
+  }
+  return templateId;
+}
+
+export async function deleteCampaignSheetTemplate(campaignId: string, templateId: string) {
+  try {
+    await deleteDoc(doc(db, 'campaigns', campaignId, 'sheetTemplates', templateId));
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.DELETE,
+      `campaigns/${campaignId}/sheetTemplates/${templateId}`
+    );
+  }
+}
+

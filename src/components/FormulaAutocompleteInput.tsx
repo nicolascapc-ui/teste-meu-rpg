@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { CharacterSheet } from '../types/vtt';
+import { previewFormulaBonus } from '../lib/diceEngine';
 import {
   evaluateDerivedFormula,
   getSheetFormulaSuggestions,
-  resolveSheetPlaceholders,
   type FormulaSuggestion,
 } from '../lib/sheetIntelligence';
 
@@ -106,16 +106,43 @@ export function FormulaAutocompleteInput({
   };
 
   const livePreview = useMemo(() => {
-    if (!showPreview || !value.trim() || !sheet?.blocks?.length) return null;
+    if (!showPreview || !value.trim()) return null;
+    const blocks = sheet?.blocks || [];
     if (mode === 'derived') {
-      const computed = evaluateDerivedFormula(value, sheet.blocks);
+      const computed = evaluateDerivedFormula(value, blocks);
       if (computed === null) return null;
-      return `= ${computed}`;
+      const preview = previewFormulaBonus(value, blocks);
+      return {
+        headline: `= ${computed}`,
+        varsText:
+          preview.variables.length > 0
+            ? preview.variables
+                .map((v) => `${v.name} ${v.value >= 0 ? `+${v.value}` : v.value}`)
+                .join(' · ')
+            : '',
+        explanation: '',
+      };
     }
-    if (!value.includes('{')) return null;
-    const { resolved, substitutions } = resolveSheetPlaceholders(value, sheet.blocks);
-    if (substitutions.length === 0) return null;
-    return resolved;
+
+    const preview = previewFormulaBonus(value, blocks);
+    const hasUsefulInfo =
+      preview.variables.length > 0 ||
+      preview.plainExplanation.length > 0 ||
+      (preview.hasDice && preview.flatBonusTotal !== 0);
+    if (!hasUsefulInfo) return null;
+
+    const varsText =
+      preview.variables.length > 0
+        ? preview.variables
+            .map((v) => `${v.name} ${v.value >= 0 ? `+${v.value}` : v.value}`)
+            .join(' · ')
+        : '';
+
+    return {
+      headline: preview.simplifiedFormula || preview.resolvedFormula,
+      varsText,
+      explanation: preview.plainExplanation.slice(0, 2).join(' · '),
+    };
   }, [showPreview, value, sheet, mode]);
 
   return (
@@ -181,10 +208,21 @@ export function FormulaAutocompleteInput({
       />
 
       {livePreview && (
-        <div className="mt-1 flex items-center justify-between gap-2 text-[10px] font-mono vtt-muted px-0.5">
-          <span className="truncate">
-            Resolvido: <span className="vtt-accent font-semibold tabular-nums">{livePreview}</span>
-          </span>
+        <div className="mt-1 space-y-0.5 text-[10px] vtt-muted px-0.5">
+          <div className="flex items-center justify-between gap-2 font-mono">
+            <span className="truncate">
+              Prévia:{' '}
+              <span className="vtt-accent-text font-semibold tabular-nums">
+                {livePreview.headline}
+              </span>
+            </span>
+            {livePreview.varsText && (
+              <span className="truncate opacity-85 tabular-nums">{livePreview.varsText}</span>
+            )}
+          </div>
+          {livePreview.explanation && (
+            <p className="text-[10px] vtt-muted truncate">{livePreview.explanation}</p>
+          )}
         </div>
       )}
 

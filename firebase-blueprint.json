@@ -312,6 +312,28 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["campaignId", "gmUid", "fromUid", "toUid", "type", "payload", "timestampMs", "createdAt"]
+    },
+    "CustomSheetTemplate": {
+      "title": "CustomSheetTemplate",
+      "description": "Reusable and shareable custom RPG system / character sheet template with pre-configured attributes, derived bar formulas, and action rolls.",
+      "type": "object",
+      "properties": {
+        "campaignId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "gmUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "creatorUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "systemName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 500 },
+        "defaultDiceType": { "type": "string", "maxLength": 24 },
+        "defaultCritMin": { "type": "number" },
+        "defaultFumbleMax": { "type": "number" },
+        "blocks": { "type": "array", "description": "Pre-programmed modular sheet blocks (max 100)." },
+        "sharedWithCampaign": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["campaignId", "gmUid", "creatorUid", "creatorName", "name", "systemName", "description", "blocks", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -386,6 +408,10 @@
     "/campaigns/{campaignId}/callSignals/{signalId}": {
       "schema": { "$ref": "#/entities/WebRtcSignalDoc" },
       "description": "Ephemeral WebRTC SDP and ICE candidate signaling messages."
+    },
+    "/campaigns/{campaignId}/sheetTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/CustomSheetTemplate" },
+      "description": "Shareable custom RPG system and character sheet templates available to all members of the campaign."
     }
   }
 }

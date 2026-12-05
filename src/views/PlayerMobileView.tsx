@@ -19,6 +19,7 @@ import {
 import type {
   ActiveHandoutProjection,
   CharacterSheet,
+  CustomSheetTemplate,
   DiceRoll,
   Handout,
   InterludeIconId,
@@ -33,13 +34,16 @@ import { resolveMediaUrl } from '../lib/mediaStore';
 import {
   clearPlayerMapMarkers,
   createCharacterSheet,
+  deleteCampaignSheetTemplate,
   deleteCharacterSheet,
   joinCampaignByRoomCode,
   publishPlayerMapMarker,
   recordDiceRoll,
   removeInvestigationJournalEntry,
   removePlayerMapMarker,
+  saveCampaignSheetTemplate,
   saveInvestigationJournalEntry,
+  subscribeCampaignSheetTemplates,
   subscribeLiveState,
   subscribeLiveWiki,
   subscribePlayerPrivateHandouts,
@@ -100,10 +104,17 @@ export function PlayerMobileView({
   const [campaignId, setCampaignId] = useState(initialCampaignId || '');
   const [joinError, setJoinError] = useState('');
   const [joining, setJoining] = useState(Boolean(roomCode && !initialCampaignId));
+  const [joinAttemptNonce, setJoinAttemptNonce] = useState(0);
+  const [syncNonce, setSyncNonce] = useState(0);
+  const [syncStalled, setSyncStalled] = useState(false);
+  const [syncErrorHint, setSyncErrorHint] = useState('');
+  const [manualRoomCode, setManualRoomCode] = useState(roomCode || '');
+  const [manualJoining, setManualJoining] = useState(false);
 
   const [liveState, setLiveState] = useState<LiveTableState | null>(null);
   const [liveWiki, setLiveWiki] = useState<LivePublicWiki | null>(null);
   const [sheets, setSheets] = useState<CharacterSheet[]>([]);
+  const [sheetTemplates, setSheetTemplates] = useState<CustomSheetTemplate[]>([]);
   const [ownRolls, setOwnRolls] = useState<DiceRoll[]>([]);
   const [privateHandouts, setPrivateHandouts] = useState<Handout[]>([]);
   const [liveCallState, setLiveCallState] = useState<LiveCallState | null>(null);
@@ -163,21 +174,55 @@ export function PlayerMobileView({
     return () => {
       alive = false;
     };
-  }, [roomCode, campaignId, user.uid, user.displayName]);
+  }, [roomCode, campaignId, user.uid, user.displayName, joinAttemptNonce]);
 
-  // Live subscriptions once joined
+  // Live subscriptions once joined (resilient + auto-reconnect)
   useEffect(() => {
     if (!campaignId) return;
+    setSyncStalled(false);
+    setSyncErrorHint('');
     const unsubs = [
-      subscribeLiveState(campaignId, setLiveState),
+      subscribeLiveState(
+        campaignId,
+        (next) => {
+          setLiveState(next);
+          if (next) {
+            setSyncStalled(false);
+            setSyncErrorHint('');
+          }
+        },
+        (err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (msg.toLowerCase().includes('permission')) {
+            setSyncErrorHint(
+              'Sua conta ainda não foi registrada nesta mesa. Digite o código da sala de 6 dígitos para entrar.'
+            );
+          } else {
+            setSyncErrorHint('Reconectando à mesa em tempo real...');
+          }
+        }
+      ),
       subscribeLiveWiki(campaignId, setLiveWiki),
       subscribeSheets(campaignId, 'ownerUid', user.uid, setSheets),
+      subscribeCampaignSheetTemplates(campaignId, setSheetTemplates),
       subscribeRolls(campaignId, 'rollerUid', user.uid, setOwnRolls),
       subscribePlayerPrivateHandouts(campaignId, user.uid, setPrivateHandouts),
       subscribeLiveCallState(campaignId, setLiveCallState),
     ];
     return () => unsubs.forEach((u) => u());
-  }, [campaignId, user.uid]);
+  }, [campaignId, user.uid, syncNonce]);
+
+  // Watchdog: if joined a campaignId but liveState hasn't arrived in 6s, surface recovery banner
+  useEffect(() => {
+    if (!campaignId || liveState) {
+      setSyncStalled(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSyncStalled(true);
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [campaignId, liveState, syncNonce]);
 
   useEffect(() => {
     if (liveState?.theme) {
@@ -323,8 +368,15 @@ export function PlayerMobileView({
 
   if (joining) {
     return (
-      <div className="min-h-screen vtt-canvas flex items-center justify-center p-6 text-center">
+      <div className="min-h-screen vtt-canvas flex flex-col items-center justify-center p-6 text-center gap-4">
         <p className="text-sm font-typewriter">Entrando na sala {roomCode}...</p>
+        <button
+          type="button"
+          onClick={onExit}
+          className="px-4 py-2 text-xs border vtt-border vtt-surface"
+        >
+          Cancelar e voltar
+        </button>
       </div>
     );
   }
@@ -335,13 +387,24 @@ export function PlayerMobileView({
         <div className="max-w-sm w-full vtt-surface border p-6 space-y-4 text-center">
           <h1 className="text-lg font-bold font-typewriter">Não foi possível entrar</h1>
           <p className="text-xs vtt-muted">{joinError}</p>
-          <button
-            type="button"
-            onClick={onExit}
-            className="w-full py-2.5 text-xs font-semibold vtt-accent-btn"
-          >
-            Voltar ao início
-          </button>
+          <div className="flex flex-col gap-2">
+            {roomCode && (
+              <button
+                type="button"
+                onClick={() => setJoinAttemptNonce((n) => n + 1)}
+                className="w-full py-2.5 text-xs font-semibold vtt-accent-btn"
+              >
+                Tentar novamente
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onExit}
+              className="w-full py-2.5 text-xs font-semibold border vtt-border"
+            >
+              Voltar ao início
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -398,12 +461,79 @@ export function PlayerMobileView({
         </button>
       )}
 
+      {/* Connection Recovery Banner when live table sync is stalled or needs room code */}
+      {(syncStalled || syncErrorHint) && !liveState && (
+        <div className="w-full px-3 py-2.5 border-b vtt-border vtt-surface flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <p className="text-[11px] vtt-muted flex-1 min-w-[200px]">
+            {syncErrorHint ||
+              'A sincronização com a mesa está demorando mais que o normal.'}
+          </p>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <input
+              type="text"
+              value={manualRoomCode}
+              onChange={(e) => setManualRoomCode(e.target.value.toUpperCase().slice(0, 6))}
+              placeholder="Código (6)"
+              className="w-24 px-2 py-1 text-[11px] uppercase font-mono border vtt-border bg-transparent"
+            />
+            <button
+              type="button"
+              disabled={manualJoining || manualRoomCode.trim().length !== 6}
+              onClick={async () => {
+                setManualJoining(true);
+                try {
+                  const info = await joinCampaignByRoomCode({
+                    roomCode: manualRoomCode,
+                    uid: user.uid,
+                    displayName: user.displayName || 'Jogador',
+                  });
+                  setCampaignId(info.campaignId);
+                  setSyncNonce((n) => n + 1);
+                  setToast('Reconectado à mesa!');
+                } catch (err) {
+                  setToast(err instanceof Error ? err.message : 'Código inválido.');
+                } finally {
+                  setManualJoining(false);
+                }
+              }}
+              className="px-2.5 py-1 text-[11px] font-semibold border vtt-border whitespace-nowrap disabled:opacity-40"
+            >
+              {manualJoining ? 'Entrando...' : 'Validar código'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSyncNonce((n) => n + 1)}
+              className="px-2.5 py-1 text-[11px] font-semibold vtt-accent-btn whitespace-nowrap"
+            >
+              Recarregar conexão
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Main Content Area */}
       <main className="flex-1 min-h-0 overflow-hidden relative max-w-4xl w-full mx-auto">
         {tab === 'sheet' && (
           <CharacterSheetPanel
             uploadContext={uploadContext}
             sheets={sheets}
+            campaignTemplates={sheetTemplates}
+            currentUserUid={user.uid}
+            currentUserName={user.displayName || 'Jogador'}
+            canManageCampaignTemplates={Boolean(liveState && liveState.gmUid === user.uid)}
+            onSaveCampaignTemplate={
+              liveState
+                ? (tpl) =>
+                    saveCampaignSheetTemplate({
+                      campaignId,
+                      gmUid: liveState.gmUid,
+                      ...tpl,
+                    })
+                : undefined
+            }
+            onDeleteCampaignTemplate={(templateId) =>
+              deleteCampaignSheetTemplate(campaignId, templateId)
+            }
             onCreateSheet={async (payload) => {
               if (!liveState || !campaignId) return '';
               return createCharacterSheet({

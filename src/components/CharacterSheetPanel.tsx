@@ -2,11 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  BookmarkPlus,
   Camera,
+  Check,
   ChevronDown,
   ChevronRight,
   Copy,
   Dices,
+  Download,
   Eye,
   EyeOff,
   FileText,
@@ -18,29 +21,45 @@ import {
   Minus,
   Monitor,
   Plus,
+  Share2,
   SlidersHorizontal,
   Sparkles,
   Swords,
   Trash2,
   Upload,
+  Users,
   X,
   Zap,
 } from 'lucide-react';
-import type { CharacterSheet, SheetBlock, SheetBlockType } from '../types/vtt';
+import type {
+  CharacterSheet,
+  CustomSheetTemplate,
+  SheetBlock,
+  SheetBlockType,
+} from '../types/vtt';
 import {
   resolveMediaUrl,
   uploadMediaFile,
   type CampaignUploadContext,
 } from '../lib/mediaStore';
 import { parseSheetPdfInBrowser } from '../lib/clientPdfParser';
-import { buildAutoItemFormula } from '../lib/diceEngine';
+import { buildAutoItemFormula, previewFormulaBonus } from '../lib/diceEngine';
 import {
   analyzeSheetSystem,
   getSheetDefaultCritSettings,
   getSystemFieldSuggestions,
   recalculateDerivedBars,
 } from '../lib/sheetIntelligence';
+import {
+  buildSheetBlocksFromTemplate,
+  decodeTemplateImport,
+  deleteLocalCustomTemplate,
+  encodeTemplateShareCode,
+  loadLocalCustomTemplates,
+  saveLocalCustomTemplate,
+} from '../lib/customSheetTemplates';
 import { FormulaAutocompleteInput } from './FormulaAutocompleteInput';
+import { FormulaHelperPopover } from './FormulaHelperPopover';
 
 export interface CreateSheetPayload {
   name: string;
@@ -61,6 +80,17 @@ interface CharacterSheetPanelProps {
   sheets: CharacterSheet[];
   campaignSystem?: string;
   canDragToCanvas?: boolean;
+  campaignTemplates?: CustomSheetTemplate[];
+  currentUserUid?: string;
+  currentUserName?: string;
+  canManageCampaignTemplates?: boolean;
+  onSaveCampaignTemplate?: (
+    template: Omit<
+      CustomSheetTemplate,
+      'id' | 'campaignId' | 'gmUid' | 'createdAt' | 'updatedAt'
+    >
+  ) => Promise<string>;
+  onDeleteCampaignTemplate?: (templateId: string) => Promise<void>;
   onProjectToTv?: (sheet: CharacterSheet) => void;
   onCreateSheet: (payload: CreateSheetPayload) => Promise<string>;
   onUpdateSheet: (sheet: CharacterSheet) => Promise<void>;
@@ -192,6 +222,12 @@ export function CharacterSheetPanel({
   sheets,
   campaignSystem,
   canDragToCanvas = false,
+  campaignTemplates = [],
+  currentUserUid = '',
+  currentUserName = 'Mestre',
+  canManageCampaignTemplates = false,
+  onSaveCampaignTemplate,
+  onDeleteCampaignTemplate,
   onProjectToTv,
   onCreateSheet,
   onUpdateSheet,
@@ -210,6 +246,22 @@ export function CharacterSheetPanel({
   const [showSectionFilterBar, setShowSectionFilterBar] = useState(false);
   const [showQuickTools, setShowQuickTools] = useState(false);
   const [showAddBlockMenu, setShowAddBlockMenu] = useState(false);
+
+  // Shareable Custom System / Sheet Templates state
+  const [localTemplates, setLocalTemplates] = useState<CustomSheetTemplate[]>(() =>
+    loadLocalCustomTemplates()
+  );
+  const [showSaveTemplateBox, setShowSaveTemplateBox] = useState(false);
+  const [tplName, setTplName] = useState('');
+  const [tplSystem, setTplSystem] = useState('');
+  const [tplDescription, setTplDescription] = useState('');
+  const [tplShareWithCampaign, setTplShareWithCampaign] = useState(true);
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [showImportTemplateBox, setShowImportTemplateBox] = useState(false);
+  const [importTemplateText, setImportTemplateText] = useState('');
+  const [importShareWithCampaign, setImportShareWithCampaign] = useState(true);
+  const [copiedTemplateId, setCopiedTemplateId] = useState<string | null>(null);
+  const [creatingFromTemplateId, setCreatingFromTemplateId] = useState<string | null>(null);
 
   // Blank / Custom System sheet creator form
   const [newName, setNewName] = useState('');
@@ -379,6 +431,213 @@ export function CharacterSheetPanel({
     setShowNewDrawer(false);
     onNotify('Ficha duplicada como modelo.');
   }
+
+  function openSaveTemplateBox() {
+    if (!activeSheet) return;
+    setTplName((prev) => prev || `Modelo — ${activeSheet.templateId || activeSheet.name}`);
+    setTplSystem((prev) => prev || activeSheet.templateId || campaignSystem || 'Sistema Próprio');
+    setShowSaveTemplateBox((v) => !v);
+  }
+
+  function buildTemplatePayloadFromActive(): Omit<
+    CustomSheetTemplate,
+    'id' | 'campaignId' | 'gmUid' | 'createdAt' | 'updatedAt'
+  > | null {
+    if (!activeSheet) return null;
+    const defaultCrit = getSheetDefaultCritSettings(activeSheet, campaignSystem);
+    const firstAttrDice =
+      activeSheet.blocks.find((b) => b.type === 'attribute' && b.diceType)?.diceType || '1d20';
+    return {
+      creatorUid: currentUserUid || activeSheet.ownerUid,
+      creatorName: currentUserName || activeSheet.ownerName || 'Mestre',
+      name: (tplName.trim() || `Modelo — ${activeSheet.name}`).slice(0, 100),
+      systemName: (
+        tplSystem.trim() ||
+        activeSheet.templateId ||
+        campaignSystem ||
+        'Sistema Próprio'
+      ).slice(0, 80),
+      description: tplDescription.trim().slice(0, 400),
+      defaultDiceType: firstAttrDice,
+      defaultCritMin: defaultCrit.critMin,
+      defaultFumbleMax: defaultCrit.fumbleMax,
+      blocks: activeSheet.blocks.slice(0, 100),
+      sharedWithCampaign: Boolean(tplShareWithCampaign && onSaveCampaignTemplate),
+    };
+  }
+
+  async function handleSaveCurrentAsTemplate(e: React.FormEvent) {
+    e.preventDefault();
+    const payload = buildTemplatePayloadFromActive();
+    if (!payload) return;
+    setSavingTemplate(true);
+    try {
+      let savedId = `tpl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      if (tplShareWithCampaign && onSaveCampaignTemplate) {
+        savedId = await onSaveCampaignTemplate(payload);
+      }
+      const localRecord: CustomSheetTemplate = {
+        id: savedId,
+        ...payload,
+        updatedAt: Date.now(),
+      };
+      setLocalTemplates(saveLocalCustomTemplate(localRecord));
+      setShowSaveTemplateBox(false);
+      setTplName('');
+      setTplDescription('');
+      onNotify(
+        tplShareWithCampaign && onSaveCampaignTemplate
+          ? 'Modelo salvo e compartilhado com todos os jogadores da campanha!'
+          : 'Modelo salvo na sua biblioteca pessoal.'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Não foi possível salvar o modelo.');
+    } finally {
+      setSavingTemplate(false);
+    }
+  }
+
+  async function handleCopyTemplateCode(tpl: CustomSheetTemplate) {
+    try {
+      const code = encodeTemplateShareCode(tpl);
+      await navigator.clipboard.writeText(code);
+      setCopiedTemplateId(tpl.id);
+      window.setTimeout(() => {
+        setCopiedTemplateId((cur) => (cur === tpl.id ? null : cur));
+      }, 2200);
+      onNotify('Código FOLIO-TPL copiado! Envie para outro mestre ou campanha.');
+    } catch {
+      onNotify('Não foi possível copiar automaticamente. Tente baixar o arquivo .json.');
+    }
+  }
+
+  function handleDownloadTemplateJson(tpl: CustomSheetTemplate) {
+    const cleanJson = JSON.stringify(
+      {
+        v: 1,
+        name: tpl.name,
+        systemName: tpl.systemName,
+        description: tpl.description,
+        creatorName: tpl.creatorName,
+        defaultDiceType: tpl.defaultDiceType,
+        defaultCritMin: tpl.defaultCritMin,
+        defaultFumbleMax: tpl.defaultFumbleMax,
+        blocks: tpl.blocks,
+      },
+      null,
+      2
+    );
+    const blob = new Blob([cleanJson], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safeSlug = tpl.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '')
+      .slice(0, 48);
+    a.href = url;
+    a.download = `${safeSlug || 'modelo-ficha'}.folio-template.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    onNotify('Arquivo .json do modelo baixado.');
+  }
+
+  async function handleCreateSheetFromTemplate(tpl: CustomSheetTemplate) {
+    setCreatingFromTemplateId(tpl.id);
+    try {
+      const blocks = buildSheetBlocksFromTemplate(tpl);
+      const characterName = newName.trim() || `${tpl.name} — Personagem`;
+      const id = await onCreateSheet({
+        name: characterName.slice(0, 100),
+        subtitle: tpl.systemName || 'Sistema Personalizado',
+        systemName: tpl.systemName || 'Sistema Personalizado',
+        mode: 'modular',
+        blocks,
+      });
+      if (id) {
+        setSelectedId(id);
+        setNewName('');
+        setShowNewDrawer(false);
+        onNotify(`Ficha criada a partir do modelo "${tpl.name}"!`);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao criar ficha pelo modelo.');
+    } finally {
+      setCreatingFromTemplateId(null);
+    }
+  }
+
+  async function handlePublishLocalToCampaign(tpl: CustomSheetTemplate) {
+    if (!onSaveCampaignTemplate) return;
+    try {
+      await onSaveCampaignTemplate({
+        creatorUid: currentUserUid || tpl.creatorUid,
+        creatorName: currentUserName || tpl.creatorName || 'Mestre',
+        name: tpl.name,
+        systemName: tpl.systemName,
+        description: tpl.description,
+        defaultDiceType: tpl.defaultDiceType,
+        defaultCritMin: tpl.defaultCritMin,
+        defaultFumbleMax: tpl.defaultFumbleMax,
+        blocks: tpl.blocks,
+        sharedWithCampaign: true,
+      });
+      onNotify(`Modelo "${tpl.name}" compartilhado com toda a campanha!`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Não foi possível compartilhar o modelo.');
+    }
+  }
+
+  async function handleImportTemplateSubmit() {
+    if (!importTemplateText.trim()) return;
+    try {
+      const decoded = decodeTemplateImport(
+        importTemplateText,
+        currentUserUid || 'local',
+        currentUserName || 'Mestre'
+      );
+      if (importShareWithCampaign && onSaveCampaignTemplate) {
+        const remoteId = await onSaveCampaignTemplate({
+          creatorUid: currentUserUid || decoded.creatorUid,
+          creatorName: decoded.creatorName,
+          name: decoded.name,
+          systemName: decoded.systemName,
+          description: decoded.description,
+          defaultDiceType: decoded.defaultDiceType,
+          defaultCritMin: decoded.defaultCritMin,
+          defaultFumbleMax: decoded.defaultFumbleMax,
+          blocks: decoded.blocks,
+          sharedWithCampaign: true,
+        });
+        decoded.id = remoteId;
+        decoded.sharedWithCampaign = true;
+      }
+      setLocalTemplates(saveLocalCustomTemplate(decoded));
+      setImportTemplateText('');
+      setShowImportTemplateBox(false);
+      onNotify(`Modelo "${decoded.name}" importado! Clique em "Usar modelo" para criar sua ficha.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao importar modelo.');
+    }
+  }
+
+  async function handleImportTemplateJsonFile(file: File | undefined) {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setImportTemplateText(text);
+      setShowImportTemplateBox(true);
+    } catch {
+      onNotify('Não foi possível ler o arquivo selecionado.');
+    }
+  }
+
+  const dedupedLocalTemplates = useMemo(() => {
+    const campaignIds = new Set(campaignTemplates.map((t) => t.id));
+    return localTemplates.filter((t) => !campaignIds.has(t.id));
+  }, [campaignTemplates, localTemplates]);
 
   async function handleSmartPdfImport(file: File | undefined) {
     if (!file) return;
@@ -864,25 +1123,142 @@ export function CharacterSheetPanel({
               + Item / Atributo
             </button>
 
-            <button
-              type="button"
-              onClick={() => setShowSectionFilterBar((v) => !v)}
-              className={`px-2.5 py-1.5 text-[11px] border flex items-center gap-1 whitespace-nowrap ${
-                showSectionFilterBar
-                  ? 'vtt-subtle border-amber-500/60 font-semibold'
-                  : 'vtt-border vtt-canvas vtt-muted hover:opacity-100'
-              }`}
-              title="Escolher quais seções da ficha ficam visíveis"
-            >
-              <SlidersHorizontal className="w-3 h-3" />
-              Seções ({visibleGroups.length}/{groupedBlocks.length})
-              {showSectionFilterBar ? (
-                <ChevronDown className="w-3 h-3" />
-              ) : (
-                <ChevronRight className="w-3 h-3" />
-              )}
-            </button>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={openSaveTemplateBox}
+                className={`px-2.5 py-1.5 text-[11px] border flex items-center gap-1 whitespace-nowrap ${
+                  showSaveTemplateBox
+                    ? 'vtt-subtle border-amber-500/60 font-semibold'
+                    : 'vtt-border vtt-canvas vtt-muted hover:opacity-100'
+                }`}
+                title="Salvar esta ficha como modelo de sistema para jogadores ou outras campanhas"
+              >
+                <BookmarkPlus className="w-3 h-3" />
+                Salvar Modelo
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowSectionFilterBar((v) => !v)}
+                className={`px-2.5 py-1.5 text-[11px] border flex items-center gap-1 whitespace-nowrap ${
+                  showSectionFilterBar
+                    ? 'vtt-subtle border-amber-500/60 font-semibold'
+                    : 'vtt-border vtt-canvas vtt-muted hover:opacity-100'
+                }`}
+                title="Escolher quais seções da ficha ficam visíveis"
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+                Seções ({visibleGroups.length}/{groupedBlocks.length})
+                {showSectionFilterBar ? (
+                  <ChevronDown className="w-3 h-3" />
+                ) : (
+                  <ChevronRight className="w-3 h-3" />
+                )}
+              </button>
+            </div>
           </div>
+
+          {/* Save Active Sheet as Shareable System Template */}
+          {showSaveTemplateBox && (
+            <form
+              onSubmit={handleSaveCurrentAsTemplate}
+              className="p-3 border vtt-border vtt-canvas space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Share2 className="w-3.5 h-3.5 vtt-accent-text shrink-0" />
+                  <span className="text-xs font-bold">Salvar como Modelo de Sistema</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSaveTemplateBox(false)}
+                  className="p-0.5 vtt-muted hover:opacity-100"
+                  aria-label="Fechar"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <p className="text-[11px] vtt-muted leading-snug">
+                Salva todos os atributos, fórmulas e habilidades já programadas. Seus jogadores criam a ficha em 1 clique sem precisar configurar matemática.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  required
+                  value={tplName}
+                  onChange={(e) => setTplName(e.target.value)}
+                  maxLength={100}
+                  placeholder="Nome do modelo (ex: Ficha Base Ordem)"
+                  className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-surface"
+                />
+                <input
+                  type="text"
+                  value={tplSystem}
+                  onChange={(e) => setTplSystem(e.target.value)}
+                  maxLength={80}
+                  placeholder="Sistema (ex: Ordem Paranormal, D&D 5e)"
+                  className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-surface"
+                />
+              </div>
+              <input
+                type="text"
+                value={tplDescription}
+                onChange={(e) => setTplDescription(e.target.value)}
+                maxLength={300}
+                placeholder="Descrição curta opcional (ex: Já calcula PV, SAN e ataques com crítico)"
+                className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-surface"
+              />
+              {onSaveCampaignTemplate && (
+                <label className="flex items-center gap-2 text-[11px] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={tplShareWithCampaign}
+                    onChange={(e) => setTplShareWithCampaign(e.target.checked)}
+                    className="accent-amber-600"
+                  />
+                  <span>Compartilhar com todos os jogadores desta campanha</span>
+                </label>
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const draft = buildTemplatePayloadFromActive();
+                      if (!draft) return;
+                      void handleCopyTemplateCode({ id: 'draft', ...draft });
+                    }}
+                    className="px-2 py-1 text-[11px] border vtt-border vtt-surface flex items-center gap-1 whitespace-nowrap"
+                    title="Copiar código para colar em outra campanha"
+                  >
+                    <Copy className="w-3 h-3" />
+                    Copiar Código
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const draft = buildTemplatePayloadFromActive();
+                      if (!draft) return;
+                      handleDownloadTemplateJson({ id: 'draft', ...draft });
+                    }}
+                    className="px-2 py-1 text-[11px] border vtt-border vtt-surface flex items-center gap-1 whitespace-nowrap"
+                    title="Baixar arquivo .json para backup ou envio"
+                  >
+                    <Download className="w-3 h-3" />
+                    .JSON
+                  </button>
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingTemplate}
+                  className="px-3 py-1.5 text-xs font-semibold vtt-accent-btn disabled:opacity-50 whitespace-nowrap"
+                >
+                  {savingTemplate ? 'Salvando...' : 'Salvar Modelo'}
+                </button>
+              </div>
+            </form>
+          )}
 
           {/* Toggleable Section Visibility Pills */}
           {showSectionFilterBar && groupedBlocks.length > 0 && (
@@ -1259,6 +1635,14 @@ export function CharacterSheetPanel({
                           secondaryAttribute: block.secondaryAttribute,
                           bonus: block.bonus,
                         });
+                      const rollPreview =
+                        block.type === 'attribute' || block.type === 'item'
+                          ? previewFormulaBonus(autoItemFormula, activeSheet.blocks)
+                          : null;
+                      const dmgPreview =
+                        block.type === 'item' && block.damageFormula
+                          ? previewFormulaBonus(block.damageFormula, activeSheet.blocks)
+                          : null;
 
                       return (
                         <div key={block.id} className="border vtt-border p-3 space-y-2.5 vtt-canvas">
@@ -1412,9 +1796,20 @@ export function CharacterSheetPanel({
                               )}
                               {isItemExpanded && (
                                 <div className="pt-2 border-t vtt-border space-y-1.5">
-                                  <span className="text-[10px] font-semibold vtt-muted block">
-                                    Fórmula Automática do Máximo (ex: 12 + {'{Vigor}'} * 2)
-                                  </span>
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[10px] font-semibold vtt-muted">
+                                      Fórmula Automática do Máximo
+                                    </span>
+                                    <FormulaHelperPopover
+                                      value={block.maxFormula || ''}
+                                      onChange={(nextVal) =>
+                                        updateBlock(block.id, { maxFormula: nextVal })
+                                      }
+                                      sheet={activeSheet}
+                                      mode="derived"
+                                      compact
+                                    />
+                                  </div>
                                   <FormulaAutocompleteInput
                                     value={block.maxFormula || ''}
                                     onChange={(nextVal) =>
@@ -1423,7 +1818,7 @@ export function CharacterSheetPanel({
                                     sheet={activeSheet}
                                     campaignSystem={campaignSystem}
                                     mode="derived"
-                                    placeholder="Digite 'vig', 'con', 'pre' para vincular ao máximo..."
+                                    placeholder="Digite 'vig', 'con', 'pre' ou use o Assistente..."
                                     className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-surface font-mono"
                                   />
                                 </div>
@@ -1500,8 +1895,43 @@ export function CharacterSheetPanel({
                                 </button>
                               </div>
 
+                              {rollPreview &&
+                                (rollPreview.variables.length >= 2 || Boolean(block.formula)) && (
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] vtt-muted font-mono tabular-nums">
+                                    <span className="font-semibold text-stone-800 dark:text-stone-200">
+                                      Prévia: {rollPreview.simplifiedFormula}
+                                    </span>
+                                    {rollPreview.variables.length > 0 && (
+                                      <span className="opacity-85">
+                                        (
+                                        {rollPreview.variables
+                                          .map(
+                                            (v) =>
+                                              `${v.name} ${v.value >= 0 ? `+${v.value}` : v.value}`
+                                          )
+                                          .join(' · ')}
+                                        )
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+
                               {isItemExpanded && (
                                 <div className="space-y-2 pt-1.5 border-t vtt-border">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[10px] font-semibold vtt-muted">
+                                      Fórmula customizada
+                                    </span>
+                                    <FormulaHelperPopover
+                                      value={block.formula || autoItemFormula}
+                                      onChange={(nextVal) =>
+                                        updateBlock(block.id, { formula: nextVal })
+                                      }
+                                      sheet={activeSheet}
+                                      mode="roll"
+                                      compact
+                                    />
+                                  </div>
                                   <FormulaAutocompleteInput
                                     value={block.formula || autoItemFormula}
                                     onChange={(nextVal) =>
@@ -1510,7 +1940,7 @@ export function CharacterSheetPanel({
                                     sheet={activeSheet}
                                     campaignSystem={campaignSystem}
                                     mode="roll"
-                                    placeholder="Fórmula customizada (digite 'for', 'des', 'crit'...)..."
+                                    placeholder="Fórmula customizada (digite 'for', 'des', '4d6k3'...)..."
                                     className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-surface font-mono"
                                   />
                                   <div className="grid grid-cols-2 gap-1.5">
@@ -1579,8 +2009,8 @@ export function CharacterSheetPanel({
                                       {block.critMultiplier ? `/x${block.critMultiplier}` : ''}
                                     </span>
                                   )}
-                                  <span className="font-mono text-[10px]">
-                                    ({autoItemFormula})
+                                  <span className="font-mono text-[10px] tabular-nums">
+                                    ({rollPreview ? rollPreview.simplifiedFormula : autoItemFormula})
                                   </span>
                                 </div>
 
@@ -1625,6 +2055,45 @@ export function CharacterSheetPanel({
                                   )}
                                 </div>
                               </div>
+
+                              {rollPreview &&
+                                (rollPreview.variables.length >= 2 ||
+                                  (rollPreview.variables.length >= 1 &&
+                                    (block.bonus ?? 0) !== 0) ||
+                                  (dmgPreview && dmgPreview.variables.length > 0)) && (
+                                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] vtt-muted font-mono tabular-nums px-2 py-1 vtt-subtle/60 border vtt-border">
+                                    <span>
+                                      Soma:{' '}
+                                      <strong className="text-stone-900 dark:text-stone-100">
+                                        {rollPreview.simplifiedFormula}
+                                      </strong>
+                                      {rollPreview.variables.length > 0 && (
+                                        <>
+                                          {' '}
+                                          (
+                                          {rollPreview.variables
+                                            .map(
+                                              (v) =>
+                                                `${v.name} ${v.value >= 0 ? `+${v.value}` : v.value}`
+                                            )
+                                            .join(' + ')}
+                                          {block.bonus
+                                            ? ` ${block.bonus > 0 ? `+ ${block.bonus}` : `- ${Math.abs(block.bonus)}`}`
+                                            : ''}
+                                          )
+                                        </>
+                                      )}
+                                    </span>
+                                    {dmgPreview && dmgPreview.variables.length > 0 && (
+                                      <span>
+                                        · {block.damageLabel || 'Dano'}:{' '}
+                                        <strong className="text-stone-900 dark:text-stone-100">
+                                          {dmgPreview.simplifiedFormula}
+                                        </strong>
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
 
                               {block.text && !isItemExpanded && (
                                 <p className="text-[11px] vtt-muted leading-relaxed">
@@ -1772,9 +2241,20 @@ export function CharacterSheetPanel({
                                     </div>
 
                                     <div className="space-y-1">
-                                      <span className="text-[10px] vtt-muted block">
-                                        Fórmula de Ataque / Teste (autocompleta)
-                                      </span>
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[10px] vtt-muted">
+                                          Fórmula de Ataque / Teste
+                                        </span>
+                                        <FormulaHelperPopover
+                                          value={block.formula || autoItemFormula}
+                                          onChange={(nextVal) =>
+                                            updateBlock(block.id, { formula: nextVal })
+                                          }
+                                          sheet={activeSheet}
+                                          mode="roll"
+                                          compact
+                                        />
+                                      </div>
                                       <FormulaAutocompleteInput
                                         value={block.formula || autoItemFormula}
                                         onChange={(nextVal) =>
@@ -1783,22 +2263,38 @@ export function CharacterSheetPanel({
                                         sheet={activeSheet}
                                         campaignSystem={campaignSystem}
                                         mode="roll"
-                                        placeholder="Ex: 1d20 + {Força} crit:19"
+                                        placeholder="Ex: 1d20 + {Força} + {Proficiência} ou 2d20k1"
                                         className="w-full px-2 py-1.5 text-xs border vtt-border vtt-surface font-mono"
                                       />
                                     </div>
 
-                                    <FormulaAutocompleteInput
-                                      value={block.damageFormula || ''}
-                                      onChange={(nextVal) =>
-                                        updateBlock(block.id, { damageFormula: nextVal })
-                                      }
-                                      sheet={activeSheet}
-                                      campaignSystem={campaignSystem}
-                                      mode="roll"
-                                      placeholder="Ex: 1d8 + for"
-                                      className="w-full px-2 py-1.5 text-xs border vtt-border vtt-surface font-mono"
-                                    />
+                                    <div className="space-y-1">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[10px] vtt-muted">
+                                          Fórmula de Dano / Efeito
+                                        </span>
+                                        <FormulaHelperPopover
+                                          value={block.damageFormula || ''}
+                                          onChange={(nextVal) =>
+                                            updateBlock(block.id, { damageFormula: nextVal })
+                                          }
+                                          sheet={activeSheet}
+                                          mode="roll"
+                                          compact
+                                        />
+                                      </div>
+                                      <FormulaAutocompleteInput
+                                        value={block.damageFormula || ''}
+                                        onChange={(nextVal) =>
+                                          updateBlock(block.id, { damageFormula: nextVal })
+                                        }
+                                        sheet={activeSheet}
+                                        campaignSystem={campaignSystem}
+                                        mode="roll"
+                                        placeholder="Ex: 1d8 + {Força} [Cortante]"
+                                        className="w-full px-2 py-1.5 text-xs border vtt-border vtt-surface font-mono"
+                                      />
+                                    </div>
                                   </div>
 
                                   <input
@@ -2004,9 +2500,207 @@ export function CharacterSheetPanel({
         </button>
       </div>
 
-      {/* Universal Custom RPG Sheet Builder & PDF Importer Drawer */}
+      {/* Universal Custom RPG Sheet Builder, Shareable Templates & PDF Importer Drawer */}
       {showNewDrawer && (
         <div className="p-4 border-b vtt-border vtt-canvas space-y-4 overflow-y-auto max-h-[80vh]">
+          {/* Option 0: Shareable Campaign & Personal System Templates */}
+          <div className="border vtt-border vtt-surface p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 vtt-accent-text shrink-0" />
+                <p className="text-xs font-bold font-typewriter">
+                  Modelos Prontos da Mesa & Sistemas Salvos
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowImportTemplateBox((v) => !v)}
+                className="px-2 py-1 text-[11px] border vtt-border vtt-canvas flex items-center gap-1 whitespace-nowrap"
+              >
+                <Upload className="w-3 h-3" />
+                {showImportTemplateBox ? 'Fechar importação' : 'Importar código / .json'}
+              </button>
+            </div>
+
+            {showImportTemplateBox && (
+              <div className="p-2.5 border vtt-border vtt-canvas space-y-2">
+                <p className="text-[11px] vtt-muted leading-snug">
+                  Cole um código <span className="font-mono">FOLIO-TPL:...</span> recebido de outro mestre ou carregue um arquivo <span className="font-mono">.json</span>.
+                </p>
+                <textarea
+                  value={importTemplateText}
+                  onChange={(e) => setImportTemplateText(e.target.value)}
+                  rows={3}
+                  placeholder="Cole aqui o código FOLIO-TPL:... ou JSON do modelo"
+                  className="w-full px-2.5 py-1.5 text-[11px] font-mono border vtt-border vtt-surface resize-y"
+                />
+                {onSaveCampaignTemplate && (
+                  <label className="flex items-center gap-2 text-[11px] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={importShareWithCampaign}
+                      onChange={(e) => setImportShareWithCampaign(e.target.checked)}
+                      className="accent-amber-600"
+                    />
+                    <span>Também compartilhar com os jogadores desta campanha</span>
+                  </label>
+                )}
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <label className="px-2.5 py-1 text-[11px] border vtt-border vtt-surface cursor-pointer flex items-center gap-1 whitespace-nowrap">
+                    <FileUp className="w-3 h-3" />
+                    Carregar .json
+                    <input
+                      type="file"
+                      accept="application/json,.json"
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleImportTemplateJsonFile(e.target.files?.[0]);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={!importTemplateText.trim()}
+                    onClick={() => void handleImportTemplateSubmit()}
+                    className="px-3 py-1 text-xs font-semibold vtt-accent-btn disabled:opacity-50 whitespace-nowrap"
+                  >
+                    Importar Modelo
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {campaignTemplates.length === 0 && dedupedLocalTemplates.length === 0 ? (
+              <p className="text-[11px] vtt-muted leading-relaxed">
+                Nenhum modelo salvo ainda. Monte uma ficha completa com fórmulas e clique em <strong>Salvar Modelo</strong> para que todos os jogadores criem fichas prontas em 1 clique.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {campaignTemplates.map((tpl) => {
+                  const canDelete =
+                    Boolean(onDeleteCampaignTemplate) &&
+                    (canManageCampaignTemplates ||
+                      (Boolean(currentUserUid) && tpl.creatorUid === currentUserUid));
+                  return (
+                    <div
+                      key={tpl.id}
+                      className="p-2.5 border vtt-border vtt-canvas flex flex-col gap-1.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold truncate">{tpl.name}</p>
+                          <p className="text-[10px] vtt-muted truncate">
+                            Da campanha · {tpl.systemName} · por {tpl.creatorName} ·{' '}
+                            {tpl.blocks.length} blocos
+                          </p>
+                          {tpl.description && (
+                            <p className="text-[10px] vtt-muted mt-0.5 line-clamp-2">
+                              {tpl.description}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyTemplateCode(tpl)}
+                            className="p-1.5 border vtt-border vtt-surface vtt-muted hover:opacity-100"
+                            title="Copiar código para outra campanha"
+                          >
+                            {copiedTemplateId === tpl.id ? (
+                              <Check className="w-3 h-3 text-emerald-500" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                          </button>
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => void onDeleteCampaignTemplate?.(tpl.id)}
+                              className="p-1.5 border vtt-border vtt-surface vtt-muted hover:text-red-500"
+                              title="Remover modelo da campanha"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={creatingFromTemplateId === tpl.id}
+                            onClick={() => void handleCreateSheetFromTemplate(tpl)}
+                            className="px-2.5 py-1 text-[11px] font-semibold vtt-accent-btn disabled:opacity-50 whitespace-nowrap"
+                          >
+                            {creatingFromTemplateId === tpl.id ? 'Criando...' : 'Usar modelo'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {dedupedLocalTemplates.map((tpl) => (
+                  <div
+                    key={tpl.id}
+                    className="p-2.5 border vtt-border vtt-canvas flex flex-col gap-1.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold truncate">{tpl.name}</p>
+                        <p className="text-[10px] vtt-muted truncate">
+                          Biblioteca pessoal · {tpl.systemName} · {tpl.blocks.length} blocos
+                        </p>
+                        {tpl.description && (
+                          <p className="text-[10px] vtt-muted mt-0.5 line-clamp-2">
+                            {tpl.description}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {onSaveCampaignTemplate && (
+                          <button
+                            type="button"
+                            onClick={() => void handlePublishLocalToCampaign(tpl)}
+                            className="p-1.5 border vtt-border vtt-surface vtt-muted hover:opacity-100"
+                            title="Compartilhar este modelo com todos os jogadores desta campanha"
+                          >
+                            <Share2 className="w-3 h-3" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyTemplateCode(tpl)}
+                          className="p-1.5 border vtt-border vtt-surface vtt-muted hover:opacity-100"
+                          title="Copiar código para outra campanha"
+                        >
+                          {copiedTemplateId === tpl.id ? (
+                            <Check className="w-3 h-3 text-emerald-500" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLocalTemplates(deleteLocalCustomTemplate(tpl.id))}
+                          className="p-1.5 border vtt-border vtt-surface vtt-muted hover:text-red-500"
+                          title="Remover da biblioteca pessoal"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={creatingFromTemplateId === tpl.id}
+                          onClick={() => void handleCreateSheetFromTemplate(tpl)}
+                          className="px-2.5 py-1 text-[11px] font-semibold vtt-accent-btn disabled:opacity-50 whitespace-nowrap"
+                        >
+                          {creatingFromTemplateId === tpl.id ? 'Criando...' : 'Usar modelo'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Option 1: Smart Custom RPG System Sheet Builder */}
           <form onSubmit={handleCreateBlank} className="space-y-3 border vtt-border vtt-surface p-3.5">
             <p className="text-xs font-bold font-typewriter">

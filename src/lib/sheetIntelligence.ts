@@ -674,7 +674,7 @@ export function resolveSheetPlaceholders(
   substitutions: Array<{ token: string; name: string; value: number }>;
 } {
   const substitutions: Array<{ token: string; name: string; value: number }> = [];
-  const resolved = formula.replace(/\{([^}]+)\}/g, (full, rawKey: string) => {
+  const resolved = formula.replace(/@?\{([^}]+)\}/g, (full, rawKey: string) => {
     const found = lookupSheetValue(rawKey, blocks);
     if (!found) return '0';
     substitutions.push({
@@ -689,8 +689,9 @@ export function resolveSheetPlaceholders(
 
 /**
  * Safe mathematical expression evaluator (no eval / no Function) supporting:
- * numbers, +, -, *, /, parentheses, floor(), ceil(), round(), max(), min(), abs(),
- * and `{Attribute}` / `{Bar.max}` references.
+ * numbers, +, -, *, /, %, **, comparisons (> < >= <= = !=), parentheses,
+ * floor(), ceil(), round(), max(), min(), abs(), if(cond, a, b),
+ * and `{Attribute}` / `@{Attribute}` / `{Bar.max}` references.
  */
 export function evaluateDerivedFormula(
   formula: string,
@@ -701,7 +702,8 @@ export function evaluateDerivedFormula(
 
   type Token =
     | { type: 'num'; val: number }
-    | { type: 'op'; val: '+' | '-' | '*' | '/' }
+    | { type: 'op'; val: '+' | '-' | '*' | '/' | '%' | '**' }
+    | { type: 'cmp'; val: '>' | '<' | '>=' | '<=' | '=' | '!=' }
     | { type: 'lparen' }
     | { type: 'rparen' }
     | { type: 'comma' }
@@ -734,8 +736,24 @@ export function evaluateDerivedFormula(
       tokens.push({ type: 'ident', val: id.toLowerCase() });
       continue;
     }
-    if (ch === '+' || ch === '-' || ch === '*' || ch === '/') {
+    const two = src.slice(i, i + 2);
+    if (two === '**') {
+      tokens.push({ type: 'op', val: '**' });
+      i += 2;
+      continue;
+    }
+    if (two === '>=' || two === '<=' || two === '!=' || two === '==') {
+      tokens.push({ type: 'cmp', val: two === '==' ? '=' : (two as '>=' | '<=' | '!=') });
+      i += 2;
+      continue;
+    }
+    if (ch === '+' || ch === '-' || ch === '*' || ch === '/' || ch === '%') {
       tokens.push({ type: 'op', val: ch });
+      i++;
+      continue;
+    }
+    if (ch === '>' || ch === '<' || ch === '=') {
+      tokens.push({ type: 'cmp', val: ch });
       i++;
       continue;
     }
@@ -761,9 +779,27 @@ export function evaluateDerivedFormula(
   const peek = () => tokens[pos];
   const consume = () => tokens[pos++];
 
+  const parseComparison = (): number => {
+    let left = parseExpr();
+    while (peek()?.type === 'cmp') {
+      const op = (consume() as { type: 'cmp'; val: '>' | '<' | '>=' | '<=' | '=' | '!=' }).val;
+      const right = parseExpr();
+      if (op === '>') left = left > right ? 1 : 0;
+      else if (op === '<') left = left < right ? 1 : 0;
+      else if (op === '>=') left = left >= right ? 1 : 0;
+      else if (op === '<=') left = left <= right ? 1 : 0;
+      else if (op === '=') left = left === right ? 1 : 0;
+      else left = left !== right ? 1 : 0;
+    }
+    return left;
+  };
+
   const parseExpr = (): number => {
     let left = parseTerm();
-    while (peek()?.type === 'op' && (peek() as { val: string }).val.match(/[+-]/)) {
+    while (
+      peek()?.type === 'op' &&
+      ((peek() as { val: string }).val === '+' || (peek() as { val: string }).val === '-')
+    ) {
       const op = (consume() as { type: 'op'; val: '+' | '-' }).val;
       const right = parseTerm();
       left = op === '+' ? left + right : left - right;
@@ -772,17 +808,29 @@ export function evaluateDerivedFormula(
   };
 
   const parseTerm = (): number => {
-    let left = parseUnary();
-    while (peek()?.type === 'op' && (peek() as { val: string }).val.match(/[*/]/)) {
-      const op = (consume() as { type: 'op'; val: '*' | '/' }).val;
-      const right = parseUnary();
-      if (op === '/') {
-        left = right === 0 ? 0 : left / right;
-      } else {
-        left = left * right;
-      }
+    let left = parsePower();
+    while (
+      peek()?.type === 'op' &&
+      ((peek() as { val: string }).val === '*' ||
+        (peek() as { val: string }).val === '/' ||
+        (peek() as { val: string }).val === '%')
+    ) {
+      const op = (consume() as { type: 'op'; val: '*' | '/' | '%' }).val;
+      const right = parsePower();
+      if (op === '/') left = right === 0 ? 0 : left / right;
+      else if (op === '%') left = right === 0 ? 0 : left % right;
+      else left = left * right;
     }
     return left;
+  };
+
+  const parsePower = (): number => {
+    const base = parseUnary();
+    if (peek()?.type === 'op' && (peek() as { val: string }).val === '**') {
+      consume();
+      return Math.pow(base, parsePower());
+    }
+    return base;
   };
 
   const parseUnary = (): number => {
@@ -804,7 +852,7 @@ export function evaluateDerivedFormula(
     }
     if (t.type === 'lparen') {
       consume();
-      const val = parseExpr();
+      const val = parseComparison();
       if (peek()?.type === 'rparen') consume();
       return val;
     }
@@ -815,10 +863,10 @@ export function evaluateDerivedFormula(
         consume();
         const args: number[] = [];
         if (peek()?.type !== 'rparen') {
-          args.push(parseExpr());
+          args.push(parseComparison());
           while (peek()?.type === 'comma') {
             consume();
-            args.push(parseExpr());
+            args.push(parseComparison());
           }
         }
         if (peek()?.type === 'rparen') consume();
@@ -828,6 +876,7 @@ export function evaluateDerivedFormula(
         if (fn === 'abs') return Math.abs(args[0] ?? 0);
         if (fn === 'max') return args.length ? Math.max(...args) : 0;
         if (fn === 'min') return args.length ? Math.min(...args) : 0;
+        if (fn === 'if') return (args[0] ?? 0) !== 0 ? (args[1] ?? 0) : (args[2] ?? 0);
       }
       return NaN;
     }
@@ -835,7 +884,7 @@ export function evaluateDerivedFormula(
   };
 
   try {
-    const result = parseExpr();
+    const result = parseComparison();
     if (!Number.isFinite(result) || pos < tokens.length) return null;
     return Math.round(result);
   } catch {
@@ -853,20 +902,21 @@ export function extractAutocompleteFragment(
   const safeCursor = Math.max(0, Math.min(text.length, cursorPos));
   const before = text.slice(0, safeCursor);
 
-  // Check if user is inside `{...`
+  // Check if user is inside `{...` or `@{...`
   const openBraceIdx = before.lastIndexOf('{');
   const closeBraceIdx = before.lastIndexOf('}');
   if (openBraceIdx > closeBraceIdx) {
+    const startIdx = openBraceIdx > 0 && before[openBraceIdx - 1] === '@' ? openBraceIdx - 1 : openBraceIdx;
     return {
-      start: openBraceIdx,
+      start: startIdx,
       end: safeCursor,
       query: before.slice(openBraceIdx + 1),
       insideBraces: true,
     };
   }
 
-  // Otherwise grab the trailing word/token (letters, accents, dots, colons)
-  const wordMatch = before.match(/([a-zA-ZÀ-ÿ0-9_.:]+)$/);
+  // Otherwise grab the trailing word/token (letters, accents, dots, colons, @)
+  const wordMatch = before.match(/([@a-zA-ZÀ-ÿ0-9_.:!><=]+)$/);
   if (wordMatch) {
     const word = wordMatch[1];
     return {
@@ -960,7 +1010,7 @@ export function getSheetFormulaSuggestions(
     }
   }
 
-  // 2. Roll snippets & critical syntax (only in roll mode and when not inside `{...`)
+  // 2. Roll snippets, Quest Portal modifiers & functions (only in roll mode and when not inside `{...`)
   if (mode === 'roll' && !fragment.insideBraces) {
     const rollSnippets: Array<{
       keys: string[];
@@ -970,16 +1020,121 @@ export function getSheetFormulaSuggestions(
       category: 'formula' | 'critico';
     }> = [
       {
-        keys: ['crit', 'critico', '19', 'margem'],
+        keys: ['vantagem', 'adv', 'kh', 'k1', '2d20', 'maior'],
+        insertText: '2d20k1',
+        label: 'Vantagem (2d20k1)',
+        detail: 'Rola 2d20 e mantém o maior dado',
+        category: 'formula',
+      },
+      {
+        keys: ['desvantagem', 'dis', 'kl', 'kl1', '2d20', 'menor'],
+        insertText: '2d20kl1',
+        label: 'Desvantagem (2d20kl1)',
+        detail: 'Rola 2d20 e mantém o menor dado',
+        category: 'formula',
+      },
+      {
+        keys: ['4d6', 'k3', 'atributo', 'keep', 'manter'],
+        insertText: '4d6k3',
+        label: 'Manter 3 maiores (4d6k3)',
+        detail: 'Rola 4d6 e soma os 3 maiores resultados',
+        category: 'formula',
+      },
+      {
+        keys: ['drop', 'descartar', 'd1', 'dl', '4d6'],
+        insertText: '4d6d1',
+        label: 'Descartar menor (4d6d1)',
+        detail: 'Rola 4d6 e descarta o menor dado',
+        category: 'formula',
+      },
+      {
+        keys: ['dh', 'drop', 'descartar', 'maior'],
+        insertText: '4d6dh1',
+        label: 'Descartar maior (4d6dh1)',
+        detail: 'Rola 4d6 e descarta o maior dado',
+        category: 'formula',
+      },
+      {
+        keys: ['sucesso', 'sucessos', 'pool', 'd10', 'contar'],
+        insertText: '5d10>7',
+        label: 'Contar Sucessos (5d10>7)',
+        detail: 'Conta quantos dados tiraram 7 ou mais',
+        category: 'formula',
+      },
+      {
+        keys: ['falha', 'sucesso', 'f<', 'subtrair', 'pool'],
+        insertText: '5d10>7f<3',
+        label: 'Sucessos vs Falhas (5d10>7f<3)',
+        detail: 'Soma sucessos (7+) e subtrai falhas (1–3)',
+        category: 'formula',
+      },
+      {
+        keys: ['if', 'se', 'condicao', 'condicional'],
+        insertText: 'if(d20 > 10, d8, d4)',
+        label: 'Condicional if(cond, sim, não)',
+        detail: 'Se a condição passar, rola a 1ª opção; senão a 2ª',
+        category: 'formula',
+      },
+      {
+        keys: ['floor', 'metade', 'dividir', 'arredondar'],
+        insertText: 'floor(',
+        label: 'floor(...) — Arredonda p/ baixo',
+        detail: 'Ex: floor(1d10 / 2) divide e arredonda para baixo',
+        category: 'formula',
+      },
+      {
+        keys: ['ceil', 'arredondar', 'cima'],
+        insertText: 'ceil(',
+        label: 'ceil(...) — Arredonda p/ cima',
+        detail: 'Ex: ceil(1d10 / 2) arredonda para cima',
+        category: 'formula',
+      },
+      {
+        keys: ['round', 'arredondar'],
+        insertText: 'round(',
+        label: 'round(...) — Arredonda',
+        detail: 'Arredonda para o inteiro mais próximo',
+        category: 'formula',
+      },
+      {
+        keys: ['max', 'maior'],
+        insertText: 'max(',
+        label: 'max(a, b) — Maior valor',
+        detail: 'Escolhe o maior resultado entre dois valores',
+        category: 'formula',
+      },
+      {
+        keys: ['min', 'menor'],
+        insertText: 'min(',
+        label: 'min(a, b) — Menor valor',
+        detail: 'Escolhe o menor resultado entre dois valores',
+        category: 'formula',
+      },
+      {
+        keys: ['explodir', 'explode', '!', 'composto'],
+        insertText: '1d6!',
+        label: 'Dado Explosivo (1d6!)',
+        detail: 'Rola um dado extra ao tirar o valor máximo',
+        category: 'formula',
+      },
+      {
+        keys: ['rerrolar', 'reroll', 'ro', 'r1'],
+        insertText: '2d6r1',
+        label: 'Rerrolar 1s (2d6r1)',
+        detail: 'Rerrola automaticamente resultados 1 (use ro1 para só 1x)',
+        category: 'formula',
+      },
+      {
+        keys: ['crit', 'critico', 'cs', '19', 'margem'],
         insertText: 'crit:19',
-        label: 'Crítico 19–20',
+        label: 'Crítico 19–20 (crit:19)',
         detail: 'Define margem de acerto crítico a partir de 19',
         category: 'critico',
       },
       {
         keys: ['crit', 'critico', '18', 'margem'],
         insertText: 'crit:18',
-        label: 'Crítico 18–20',
+        label: 'Crítico 18–20 (crit:18)',
         detail: 'Define margem de acerto crítico a partir de 18',
         category: 'critico',
       },
@@ -991,25 +1146,11 @@ export function getSheetFormulaSuggestions(
         category: 'critico',
       },
       {
-        keys: ['fumble', 'falha', 'desastre'],
+        keys: ['fumble', 'cf', 'falha', 'desastre'],
         insertText: 'fumble:1',
         label: 'Falha Crítica 1',
         detail: 'Define limite de falha crítica (desastre)',
         category: 'critico',
-      },
-      {
-        keys: ['vantagem', 'adv', 'kh', '2d20'],
-        insertText: '2d20kh1',
-        label: 'Vantagem (2d20kh1)',
-        detail: 'Rola 2d20 e mantém o maior resultado natural',
-        category: 'formula',
-      },
-      {
-        keys: ['desvantagem', 'dis', 'kl', '2d20'],
-        insertText: '2d20kl1',
-        label: 'Desvantagem (2d20kl1)',
-        detail: 'Rola 2d20 e mantém o menor resultado natural',
-        category: 'formula',
       },
       {
         keys: ['1d20', 'd20', 'teste'],
@@ -1042,7 +1183,11 @@ export function getSheetFormulaSuggestions(
     const mathHelpers = [
       { insertText: 'floor(', label: 'floor(...)', detail: 'Arredonda para baixo' },
       { insertText: 'ceil(', label: 'ceil(...)', detail: 'Arredonda para cima' },
+      { insertText: 'round(', label: 'round(...)', detail: 'Arredonda para o inteiro mais próximo' },
       { insertText: 'max(', label: 'max(a, b)', detail: 'Maior entre dois valores' },
+      { insertText: 'min(', label: 'min(a, b)', detail: 'Menor entre dois valores' },
+      { insertText: 'abs(', label: 'abs(...)', detail: 'Valor absoluto (sempre positivo)' },
+      { insertText: 'if(', label: 'if(cond, sim, não)', detail: 'Escolhe valor conforme condição' },
     ];
     for (const m of mathHelpers) {
       if (!qNorm || m.label.toLowerCase().startsWith(qNorm)) {

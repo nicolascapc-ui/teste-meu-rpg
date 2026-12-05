@@ -900,6 +900,24 @@ export interface WebRtcSignalDoc {
   createdAt?: Timestamp | number;
 }
 
+export interface CustomSheetTemplate {
+  id: string;
+  campaignId?: string;
+  gmUid?: string;
+  creatorUid: string;
+  creatorName: string;
+  name: string;
+  systemName: string;
+  description: string;
+  defaultDiceType?: string;
+  defaultCritMin?: number;
+  defaultFumbleMax?: number;
+  blocks: SheetBlock[];
+  sharedWithCampaign?: boolean;
+  createdAt?: Timestamp | number;
+  updatedAt?: Timestamp | number;
+}
+
 export const FIELD_LIMITS = {
   CAMPAIGN_TITLE: 120,
   CAMPAIGN_SYSTEM: 80,
@@ -929,4 +947,5 @@ export const FIELD_LIMITS = {
   MAX_PUBLIC_NOTES: 80,
   MAX_PLAYER_MARKERS: 30,
 } as const;
+
 

@@ -62,6 +62,7 @@ import type {
   DiceRoll,
   DuelActionItem,
   DuelCursorAttackMode,
+  CustomSheetTemplate,
   FogStroke,
   GridConfig,
   Handout,
@@ -118,6 +119,7 @@ import {
   createNote,
   createScene,
   deleteAudioTrack,
+  deleteCampaignSheetTemplate,
   deleteCharacterSheet,
   deleteHandout,
   deleteNote,
@@ -126,10 +128,12 @@ import {
   recordDiceRoll,
   removeInvestigationJournalEntry,
   removePlayerMapMarker,
+  saveCampaignSheetTemplate,
   saveInvestigationJournalEntry,
   sendHandoutToPlayer,
   subscribeCampaignDoc,
   subscribeCampaignMembers,
+  subscribeCampaignSheetTemplates,
   subscribeGMAudioTracks,
   subscribeGMHandouts,
   subscribeGMNotes,
@@ -215,6 +219,7 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
   const [scenes, setScenes] = useState<Scene[]>([]);
   const [handouts, setHandouts] = useState<Handout[]>([]);
   const [sheets, setSheets] = useState<CharacterSheet[]>([]);
+  const [sheetTemplates, setSheetTemplates] = useState<CustomSheetTemplate[]>([]);
   const [notes, setNotes] = useState<CampaignNote[]>([]);
   const [rolls, setRolls] = useState<DiceRoll[]>([]);
   const [audioTracks, setAudioTracks] = useState<AudioTrack[]>([]);
@@ -542,6 +547,7 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
       subscribeGMScenes(campaignId, user.uid, setScenes),
       subscribeGMHandouts(campaignId, user.uid, setHandouts),
       subscribeSheets(campaignId, 'gmUid', user.uid, setSheets),
+      subscribeCampaignSheetTemplates(campaignId, setSheetTemplates),
       subscribeGMNotes(campaignId, user.uid, setNotes),
       subscribeRolls(campaignId, 'gmUid', user.uid, setRolls),
       subscribeGMAudioTracks(campaignId, user.uid, setAudioTracks),
@@ -3827,6 +3833,20 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
                 sheets={sheets}
                 campaignSystem={campaign.system}
                 canDragToCanvas
+                campaignTemplates={sheetTemplates}
+                currentUserUid={user.uid}
+                currentUserName={user.displayName || campaign.gmName || 'Mestre'}
+                canManageCampaignTemplates
+                onSaveCampaignTemplate={(tpl) =>
+                  saveCampaignSheetTemplate({
+                    campaignId: campaign.id,
+                    gmUid: campaign.gmUid,
+                    ...tpl,
+                  })
+                }
+                onDeleteCampaignTemplate={(templateId) =>
+                  deleteCampaignSheetTemplate(campaign.id, templateId)
+                }
                 onProjectToTv={(sheet) => void handleProjectSheetToTv(sheet)}
                 onCreateSheet={(payload) =>
                   createCharacterSheet({
