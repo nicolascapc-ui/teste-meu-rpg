@@ -496,13 +496,18 @@ export function VoiceCallPanel({
           {!engineSnap.joined ? (
             <div className="flex items-center gap-1.5 shrink-0">
               {engineSnap.connecting ? (
-                <button
-                  type="button"
-                  onClick={() => voiceCallEngine.cancelJoining()}
-                  className="px-3 py-1.5 rounded border border-red-500/40 text-red-400 hover:bg-red-500/10 text-xs font-semibold whitespace-nowrap shrink-0"
-                >
-                  Cancelar conexão...
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] vtt-muted whitespace-nowrap">
+                    {engineSnap.connectingStep || 'Conectando...'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => voiceCallEngine.cancelJoining()}
+                    className="px-2.5 py-1.5 rounded border border-red-500/40 text-red-400 hover:bg-red-500/10 text-xs font-semibold whitespace-nowrap shrink-0"
+                  >
+                    Cancelar
+                  </button>
+                </div>
               ) : (
                 <>
                   <button

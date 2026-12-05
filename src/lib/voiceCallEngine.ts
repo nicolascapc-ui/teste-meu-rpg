@@ -5,7 +5,6 @@ import {
   getDoc,
   onSnapshot,
   query,
-  runTransaction,
   serverTimestamp,
   setDoc,
   where,
@@ -111,6 +110,7 @@ export interface SpatialPeerTelemetry {
 export interface EngineSnapshot {
   joined: boolean;
   connecting: boolean;
+  connectingStep: string;
   campaignId: string;
   currentUid: string;
   currentChannelId: string;
@@ -523,50 +523,50 @@ function normalizeLiveCallDocData(
 export async function updateLiveCallStateDoc(
   campaignId: string,
   gmUid: string,
-  updater: (prev: LiveCallState) => Omit<LiveCallState, 'updatedAt'>
+  updater: (prev: LiveCallState) => Omit<LiveCallState, 'updatedAt'>,
+  cachedHint?: LiveCallState | null
 ) {
   const path = `campaigns/${campaignId}/live/call`;
   const ref = doc(db, 'campaigns', campaignId, 'live', 'call');
+  const fallbackBase =
+    cachedHint && cachedHint.campaignId === campaignId
+      ? normalizeLiveCallDocData(campaignId, cachedHint.gmUid || gmUid, cachedHint)
+      : normalizeLiveCallDocData(campaignId, gmUid, undefined);
+
+  let current = fallbackBase;
+  try {
+    const snap = await withTimeout(
+      getDoc(ref),
+      3500,
+      'Leitura inicial da sala demorou demais.'
+    );
+    if (snap.exists()) {
+      current = normalizeLiveCallDocData(
+        campaignId,
+        gmUid,
+        snap.data() as Partial<LiveCallState>
+      );
+    }
+  } catch {
+    // Use cached or default state if read times out transiently
+    current = fallbackBase;
+  }
+
+  const effectiveGmUid = current.gmUid || gmUid;
+  const next = updater(current);
+  const payload = buildSanitizedCallPayload(campaignId, effectiveGmUid, next);
+
   try {
     await withTimeout(
-      runTransaction(db, async (tx) => {
-        const snap = await tx.get(ref);
-        const current = normalizeLiveCallDocData(
-          campaignId,
-          gmUid,
-          snap.exists() ? (snap.data() as Partial<LiveCallState>) : undefined
-        );
-        const next = updater(current);
-        const payload = buildSanitizedCallPayload(campaignId, gmUid, next);
-        tx.set(ref, payload);
-      }),
-      10000,
-      'Tempo limite excedido ao sincronizar a call com a mesa. Tente novamente.'
+      setDoc(ref, payload),
+      6500,
+      'Tempo limite excedido ao salvar sua entrada na call. Tente novamente.'
     );
   } catch (err) {
     if (err instanceof Error && err.message.includes('Tempo limite excedido')) {
       throw err;
     }
-    // Safe fallback if transaction aborted under transient offline conditions
-    try {
-      const current = await withTimeout(
-        ensureDefaultLiveCallDoc(campaignId, gmUid),
-        8000,
-        'Tempo limite excedido ao sincronizar a call.'
-      );
-      const next = updater(current);
-      const payload = buildSanitizedCallPayload(campaignId, gmUid, next);
-      await withTimeout(
-        setDoc(ref, payload),
-        8000,
-        'Tempo limite excedido ao salvar o estado da call.'
-      );
-    } catch (fallbackErr) {
-      if (fallbackErr instanceof Error && fallbackErr.message.includes('Tempo limite excedido')) {
-        throw fallbackErr;
-      }
-      handleFirestoreError(fallbackErr, OperationType.WRITE, path);
-    }
+    handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 
@@ -644,6 +644,7 @@ class VoiceCallController {
   private state: EngineSnapshot = {
     joined: false,
     connecting: false,
+    connectingStep: '',
     campaignId: '',
     currentUid: '',
     currentChannelId: 'main_table',
@@ -897,10 +898,12 @@ class VoiceCallController {
   }
 
   private joinAttemptId = 0;
+  private connectingStartedAtMs = 0;
 
   public cancelJoining() {
     if (!this.state.connecting) return;
     this.joinAttemptId += 1;
+    this.connectingStartedAtMs = 0;
     if (this.rawMicStream) {
       this.rawMicStream.getTracks().forEach((t) => t.stop());
       this.rawMicStream = null;
@@ -910,6 +913,7 @@ class VoiceCallController {
       this.rawCamStream = null;
     }
     this.state.connecting = false;
+    this.state.connectingStep = '';
     this.state.errorMessage = 'Conexão cancelada.';
     this.emit();
   }
@@ -924,13 +928,21 @@ class VoiceCallController {
     withCamera?: boolean;
     listenOnly?: boolean;
   }) {
-    if (this.state.joined || this.state.connecting) return;
+    if (this.state.joined) return;
+    // Allow automatic recovery if a previous attempt was stuck connecting for > 12s
+    if (this.state.connecting && Date.now() - this.connectingStartedAtMs < 12000) {
+      return;
+    }
 
     const myAttempt = ++this.joinAttemptId;
+    this.connectingStartedAtMs = Date.now();
     this.gmUid = params.gmUid;
     this.displayName = params.displayName;
     this.role = params.role;
     this.state.connecting = true;
+    this.state.connectingStep = params.listenOnly
+      ? 'Preparando áudio...'
+      : 'Acessando microfone...';
     this.state.campaignId = params.campaignId;
     this.state.currentUid = params.userUid;
     this.state.currentChannelId = params.initialChannelId || 'main_table';
@@ -946,42 +958,56 @@ class VoiceCallController {
       }
 
       if (params.withCamera) {
-        await this.setCameraEnabled(true);
+        this.state.connectingStep = 'Ligando câmera 360p...';
+        this.emit();
+        try {
+          await this.setCameraEnabled(true);
+        } catch {
+          // Non-fatal: continue entering voice even if camera fails
+        }
         if (myAttempt !== this.joinAttemptId) return;
       } else {
         this.rebuildLocalStreamEntry();
       }
 
-      // Register participant atomically in Firestore live/call doc with 10s timeout
-      await updateLiveCallStateDoc(params.campaignId, params.gmUid, (prev) => {
-        const others = prev.participants.filter((p) => p.uid !== params.userUid);
-        const existing = prev.participants.find((p) => p.uid === params.userUid);
-        const me: CallParticipantState = sanitizeCallParticipant({
-          uid: params.userUid || '',
-          displayName: params.displayName || 'Participante',
-          role: params.role || 'player',
-          channelId: this.state.currentChannelId || 'main_table',
-          muted: Boolean(this.state.muted),
-          cameraEnabled: Boolean(this.state.cameraEnabled),
-          isSpeaking: false,
-          voicePreset: this.state.voiceMod.preset || 'natural',
-          spatialX:
-            existing?.spatialX ??
-            (params.role === 'gm' ? 0.5 : 0.35 + Math.random() * 0.3),
-          spatialY:
-            existing?.spatialY ??
-            (params.role === 'gm' ? 0.2 : 0.55 + Math.random() * 0.25),
-          linkedTokenId:
-            existing?.linkedTokenId || this.state.spatialLocalListenerTokenId || '',
-          showWebcamOnToken: existing?.showWebcamOnToken ?? false,
-          pinnedToTabletop: existing?.pinnedToTabletop ?? false,
-          updatedAtMs: Date.now(),
-        });
-        return {
-          ...prev,
-          participants: [...others, me],
-        };
-      });
+      this.state.connectingStep = 'Entrando na sala da mesa...';
+      this.emit();
+
+      // Register participant in Firestore live/call doc (fast single-write, no slow transaction lock)
+      await updateLiveCallStateDoc(
+        params.campaignId,
+        params.gmUid,
+        (prev) => {
+          const others = prev.participants.filter((p) => p.uid !== params.userUid);
+          const existing = prev.participants.find((p) => p.uid === params.userUid);
+          const me: CallParticipantState = sanitizeCallParticipant({
+            uid: params.userUid || '',
+            displayName: params.displayName || 'Participante',
+            role: params.role || 'player',
+            channelId: this.state.currentChannelId || 'main_table',
+            muted: Boolean(this.state.muted),
+            cameraEnabled: Boolean(this.state.cameraEnabled),
+            isSpeaking: false,
+            voicePreset: this.state.voiceMod.preset || 'natural',
+            spatialX:
+              existing?.spatialX ??
+              (params.role === 'gm' ? 0.5 : 0.35 + Math.random() * 0.3),
+            spatialY:
+              existing?.spatialY ??
+              (params.role === 'gm' ? 0.2 : 0.55 + Math.random() * 0.25),
+            linkedTokenId:
+              existing?.linkedTokenId || this.state.spatialLocalListenerTokenId || '',
+            showWebcamOnToken: existing?.showWebcamOnToken ?? false,
+            pinnedToTabletop: existing?.pinnedToTabletop ?? false,
+            updatedAtMs: Date.now(),
+          });
+          return {
+            ...prev,
+            participants: [...others, me],
+          };
+        },
+        this.liveCallState
+      );
 
       if (myAttempt !== this.joinAttemptId) return;
 
@@ -990,6 +1016,8 @@ class VoiceCallController {
 
       this.state.joined = true;
       this.state.connecting = false;
+      this.state.connectingStep = '';
+      this.connectingStartedAtMs = 0;
       this.emit();
 
       if (this.liveCallState) {
@@ -1002,6 +1030,8 @@ class VoiceCallController {
         this.rawMicStream = null;
       }
       this.state.connecting = false;
+      this.state.connectingStep = '';
+      this.connectingStartedAtMs = 0;
       this.state.errorMessage =
         err instanceof Error
           ? err.message
@@ -1084,9 +1114,9 @@ class VoiceCallController {
     if (!this.audioCtx) {
       this.audioCtx = new AudioCtx();
     }
+    // Kick off resume() without awaiting BEFORE getUserMedia so the browser user-gesture token never expires
     if (this.audioCtx.state === 'suspended') {
-      // Never block forever if autoplay policy pauses resume()
-      await withTimeout(this.audioCtx.resume(), 2500).catch(() => {});
+      void this.audioCtx.resume().catch(() => {});
     }
 
     if (this.rawMicStream) {
@@ -1384,16 +1414,20 @@ class VoiceCallController {
         height: { ideal: 360, max: 480 },
         frameRate: { ideal: 18, max: 24 },
         ...(this.state.videoInputId && this.state.videoInputId !== 'default'
-          ? { deviceId: { exact: this.state.videoInputId } }
+          ? { deviceId: { ideal: this.state.videoInputId } }
           : {}),
       };
       if (this.rawCamStream) {
         this.rawCamStream.getTracks().forEach((t) => t.stop());
       }
-      this.rawCamStream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: videoConstraints,
-      });
+      this.rawCamStream = await withTimeout(
+        navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: videoConstraints,
+        }),
+        8000,
+        'A câmera demorou demais para responder. Verifique as permissões.'
+      );
       const videoTrack = this.rawCamStream.getVideoTracks()[0] || null;
       if (this.outboundStream && videoTrack) {
         this.outboundStream.getVideoTracks().forEach((t) => this.outboundStream?.removeTrack(t));
@@ -1606,12 +1640,17 @@ class VoiceCallController {
       return;
     }
     const myUid = this.state.currentUid;
-    await updateLiveCallStateDoc(this.state.campaignId, this.gmUid, (prev) => ({
-      ...prev,
-      participants: prev.participants.map((p) =>
-        p.uid === myUid ? { ...p, ...patch, updatedAtMs: Date.now() } : p
-      ),
-    }));
+    await updateLiveCallStateDoc(
+      this.state.campaignId,
+      this.gmUid,
+      (prev) => ({
+        ...prev,
+        participants: prev.participants.map((p) =>
+          p.uid === myUid ? { ...p, ...patch, updatedAtMs: Date.now() } : p
+        ),
+      }),
+      this.liveCallState
+    );
   }
 
   private startVadLoop() {

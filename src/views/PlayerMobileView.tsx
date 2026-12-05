@@ -626,17 +626,33 @@ export function PlayerMobileView({
           />
         )}
 
-        {tab === 'call' && liveState && campaignId && (
+        {tab === 'call' && campaignId && (
           <div className="h-full overflow-y-auto p-3.5">
-            <VoiceCallPanel
-              campaignId={campaignId}
-              gmUid={liveState.gmUid}
-              currentUid={user.uid}
-              currentUserName={sheets[0]?.name || user.displayName || 'Jogador'}
-              role="player"
-              liveCallState={liveCallState}
-              sceneTokens={liveState.activeScene?.tokens || []}
-            />
+            {liveState ? (
+              <VoiceCallPanel
+                campaignId={campaignId}
+                gmUid={liveState.gmUid}
+                currentUid={user.uid}
+                currentUserName={sheets[0]?.name || user.displayName || 'Jogador'}
+                role="player"
+                liveCallState={liveCallState}
+                sceneTokens={liveState.activeScene?.tokens || []}
+              />
+            ) : (
+              <div className="p-4 border vtt-border vtt-surface space-y-2 text-center">
+                <p className="text-xs font-semibold">Sincronizando mesa para abrir a call...</p>
+                <p className="text-[11px] vtt-muted">
+                  Aguarde um instante ou clique abaixo para recarregar a conexão.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSyncNonce((n) => n + 1)}
+                  className="px-3 py-1.5 text-xs font-semibold vtt-accent-btn"
+                >
+                  Recarregar conexão
+                </button>
+              </div>
+            )}
           </div>
         )}
 
