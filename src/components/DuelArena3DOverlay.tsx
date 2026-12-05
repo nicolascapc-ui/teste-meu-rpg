@@ -1419,22 +1419,33 @@ export function DuelArena3DOverlay({
   // Resolve Media URLs for 3D Background, Tokens, and Auto-Cropped Full-Body Combat PNG Sprites
   useEffect(() => {
     let active = true;
+    setBgResolvedUrl('');
+    setPlayerImgUrl('');
+    setNpcImgUrl('');
+    setPlayerCombatSpriteUrl('');
+    setNpcCombatSpriteUrl('');
     if (!renderedDuel) return;
-    void resolveMediaUrl(renderedDuel.bgMediaId, renderedDuel.bgUrl, campaignId).then((u) => {
-      if (active) setBgResolvedUrl(u);
-    });
-    void resolveMediaUrl(
-      renderedDuel.player.mediaId,
-      renderedDuel.player.imageUrl,
-      campaignId
-    ).then((u) => {
-      if (active) setPlayerImgUrl(u);
-    });
-    void resolveMediaUrl(renderedDuel.npc.mediaId, renderedDuel.npc.imageUrl, campaignId).then(
-      (u) => {
-        if (active) setNpcImgUrl(u);
-      }
-    );
+    if (renderedDuel.bgMediaId || renderedDuel.bgUrl) {
+      void resolveMediaUrl(renderedDuel.bgMediaId, renderedDuel.bgUrl, campaignId).then((u) => {
+        if (active) setBgResolvedUrl(u);
+      });
+    }
+    if (renderedDuel.player.mediaId || renderedDuel.player.imageUrl) {
+      void resolveMediaUrl(
+        renderedDuel.player.mediaId,
+        renderedDuel.player.imageUrl,
+        campaignId
+      ).then((u) => {
+        if (active) setPlayerImgUrl(u);
+      });
+    }
+    if (renderedDuel.npc.mediaId || renderedDuel.npc.imageUrl) {
+      void resolveMediaUrl(renderedDuel.npc.mediaId, renderedDuel.npc.imageUrl, campaignId).then(
+        (u) => {
+          if (active) setNpcImgUrl(u);
+        }
+      );
+    }
 
     // Resolve and auto-trim full-body combat PNGs so they tightly fill 100% of their standee bounds
     const resolveCombatSprite = async (

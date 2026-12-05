@@ -50,6 +50,7 @@ import type {
 } from '../types/vtt';
 import {
   resolveMediaUrl,
+  retryResolveMediaUrl,
   uploadMediaFile,
   type CampaignUploadContext,
 } from '../lib/mediaStore';
@@ -394,7 +395,11 @@ export function TabletopCanvas({
   >([]);
 
   const [bgUrl, setBgUrl] = useState('');
+  const [bgLoading, setBgLoading] = useState(false);
+  const [bgRetryNonce, setBgRetryNonce] = useState(0);
   const [mediaError, setMediaError] = useState(false);
+  const bgRetriedForKeyRef = useRef<string>('');
+  const tokenRetriedKeysRef = useRef<Set<string>>(new Set());
   const [outerSize, setOuterSize] = useState({ width: 1200, height: 675 });
   // Intrinsic aspect ratio of the background image/video so walls/tokens lock 1:1 across GM & TV screens
   const [mediaAspect, setMediaAspect] = useState<number>(16 / 9);
@@ -682,40 +687,89 @@ export function TabletopCanvas({
   useEffect(() => {
     let active = true;
     setMediaError(false);
-    if (!scene) {
-      setBgUrl('');
+    setBgUrl('');
+    bgRetriedForKeyRef.current = '';
+    if (!scene || (!scene.mediaId && !scene.imageUrl)) {
+      setBgLoading(false);
       setMediaAspect(16 / 9);
       return;
     }
-    void resolveMediaUrl(scene.mediaId, scene.imageUrl, campaignId).then((url) => {
-      if (active) setBgUrl(url);
-    });
+    setBgLoading(true);
+    const loadBg = async () => {
+      const url =
+        bgRetryNonce > 0
+          ? await retryResolveMediaUrl(scene.mediaId, scene.imageUrl, campaignId)
+          : await resolveMediaUrl(scene.mediaId, scene.imageUrl, campaignId);
+      if (!active) return;
+      if (url) {
+        setBgUrl(url);
+        setBgLoading(false);
+      } else {
+        setBgUrl('');
+        setBgLoading(false);
+        setMediaError(true);
+      }
+    };
+    void loadBg();
     return () => {
       active = false;
     };
-  }, [scene?.id, scene?.mediaId, scene?.imageUrl, campaignId]);
+  }, [scene?.id, scene?.mediaId, scene?.imageUrl, campaignId, bgRetryNonce]);
+
+  // Stable media signature so moving tokens or updating HP NEVER cancels in-flight cloud image downloads
+  const tokenMediaItems = useMemo(
+    () =>
+      localTokens
+        .filter((t) => Boolean(t.mediaId || t.imageUrl))
+        .map((t) => ({
+          id: t.id,
+          mediaId: t.mediaId || '',
+          imageUrl: t.imageUrl || '',
+        })),
+    [localTokens]
+  );
+
+  const tokenMediaSignature = useMemo(
+    () => tokenMediaItems.map((t) => `${t.id}\u0001${t.mediaId}\u0001${t.imageUrl}`).join('\u0002'),
+    [tokenMediaItems]
+  );
 
   useEffect(() => {
     let active = true;
-    const tokens = localTokens;
-    Promise.all(
-      tokens.map(async (t) => {
-        if (!t.mediaId && !t.imageUrl) return [t.id, ''] as const;
-        const url = await resolveMediaUrl(t.mediaId, t.imageUrl, campaignId);
-        return [t.id, url] as const;
-      })
-    ).then((entries) => {
-      if (!active) return;
-      const next: Record<string, string> = {};
-      for (const [id, url] of entries) {
-        if (url) next[id] = url;
+    const validIds = new Set(tokenMediaItems.map((t) => t.id));
+    setTokenImgUrls((prev) => {
+      let changed = false;
+      const cleaned: Record<string, string> = {};
+      for (const [id, url] of Object.entries(prev)) {
+        if (validIds.has(id)) {
+          cleaned[id] = url;
+        } else {
+          changed = true;
+        }
       }
-      setTokenImgUrls(next);
+      return changed ? cleaned : prev;
     });
+
+    tokenMediaItems.forEach((item) => {
+      void resolveMediaUrl(item.mediaId, item.imageUrl, campaignId).then((url) => {
+        if (!active) return;
+        setTokenImgUrls((prev) => {
+          if (prev[item.id] === url) return prev;
+          if (!url) {
+            if (!(item.id in prev)) return prev;
+            const next = { ...prev };
+            delete next[item.id];
+            return next;
+          }
+          return { ...prev, [item.id]: url };
+        });
+      });
+    });
+
     return () => {
       active = false;
     };
-  }, [localTokens, campaignId]);
+  }, [tokenMediaSignature, campaignId]);
 
   useEffect(() => {
     const el = outerStageRef.current;
@@ -2450,7 +2504,7 @@ export function TabletopCanvas({
         {bgUrl && !mediaError ? (
           resolvedMediaKind === 'video' ? (
             <video
-              key={bgUrl}
+              key={`${scene.id}:${bgUrl}`}
               src={bgUrl}
               autoPlay
               loop
@@ -2462,11 +2516,30 @@ export function TabletopCanvas({
                   setMediaAspect(v.videoWidth / v.videoHeight);
                 }
               }}
-              onError={() => setMediaError(true)}
+              onError={() => {
+                const retryKey = `${scene.id}:${scene.mediaId || ''}:${scene.imageUrl || ''}`;
+                if (bgRetriedForKeyRef.current !== retryKey) {
+                  bgRetriedForKeyRef.current = retryKey;
+                  setBgLoading(true);
+                  void retryResolveMediaUrl(scene.mediaId, scene.imageUrl, campaignId, bgUrl).then(
+                    (freshUrl) => {
+                      setBgLoading(false);
+                      if (freshUrl && freshUrl !== bgUrl) {
+                        setBgUrl(freshUrl);
+                      } else {
+                        setMediaError(true);
+                      }
+                    }
+                  );
+                } else {
+                  setMediaError(true);
+                }
+              }}
               className="w-full h-full object-fill pointer-events-none"
             />
           ) : (
             <img
+              key={`${scene.id}:${bgUrl}`}
               src={bgUrl}
               alt={scene.name}
               referrerPolicy="no-referrer"
@@ -2477,14 +2550,49 @@ export function TabletopCanvas({
                   setMediaAspect(img.naturalWidth / img.naturalHeight);
                 }
               }}
-              onError={() => setMediaError(true)}
+              onError={() => {
+                const retryKey = `${scene.id}:${scene.mediaId || ''}:${scene.imageUrl || ''}`;
+                if (bgRetriedForKeyRef.current !== retryKey) {
+                  bgRetriedForKeyRef.current = retryKey;
+                  setBgLoading(true);
+                  void retryResolveMediaUrl(scene.mediaId, scene.imageUrl, campaignId, bgUrl).then(
+                    (freshUrl) => {
+                      setBgLoading(false);
+                      if (freshUrl && freshUrl !== bgUrl) {
+                        setBgUrl(freshUrl);
+                      } else {
+                        setMediaError(true);
+                      }
+                    }
+                  );
+                } else {
+                  setMediaError(true);
+                }
+              }}
               className="w-full h-full object-fill pointer-events-none"
             />
           )
+        ) : bgLoading ? (
+          <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-stone-300 bg-black/50">
+            <div className="w-7 h-7 rounded-full border-2 border-stone-500 border-t-amber-400 animate-spin" />
+            <span className="text-xs font-typewriter">Carregando cenário "{scene.name}"...</span>
+          </div>
         ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-stone-400">
+          <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-stone-400 p-4 text-center">
             <ImageIcon className="w-10 h-10 opacity-50" />
             <span className="text-sm font-typewriter">{scene.name}</span>
+            {(scene.mediaId || scene.imageUrl) && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setBgRetryNonce((n) => n + 1);
+                }}
+                className="pointer-events-auto px-3 py-1.5 text-xs font-semibold border border-stone-500/60 bg-stone-900/80 text-stone-100 hover:bg-stone-800"
+              >
+                Recarregar imagem
+              </button>
+            )}
           </div>
         )}
 
@@ -2864,10 +2972,40 @@ export function TabletopCanvas({
                         <TokenWebcamVideo stream={participantStream} />
                       ) : imgSrc ? (
                         <img
+                          key={`${token.id}:${imgSrc}`}
                           src={imgSrc}
                           alt={token.name}
                           referrerPolicy="no-referrer"
                           draggable={false}
+                          onError={() => {
+                            const retryKey = `${token.id}:${token.mediaId || ''}:${token.imageUrl || ''}`;
+                            if (!tokenRetriedKeysRef.current.has(retryKey)) {
+                              tokenRetriedKeysRef.current.add(retryKey);
+                              void retryResolveMediaUrl(
+                                token.mediaId,
+                                token.imageUrl,
+                                campaignId,
+                                imgSrc
+                              ).then((freshUrl) => {
+                                setTokenImgUrls((prev) => {
+                                  const next = { ...prev };
+                                  if (freshUrl && freshUrl !== imgSrc) {
+                                    next[token.id] = freshUrl;
+                                  } else {
+                                    delete next[token.id];
+                                  }
+                                  return next;
+                                });
+                              });
+                            } else {
+                              setTokenImgUrls((prev) => {
+                                if (!(token.id in prev)) return prev;
+                                const next = { ...prev };
+                                delete next[token.id];
+                                return next;
+                              });
+                            }
+                          }}
                           className={`w-full h-full ${
                             isPngSilhouette ? 'object-contain' : 'object-cover'
                           } pointer-events-none`}

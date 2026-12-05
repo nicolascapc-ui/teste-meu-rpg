@@ -66,9 +66,9 @@ export function SecondScreenView({ campaignId }: SecondScreenViewProps) {
 
   useEffect(() => {
     let alive = true;
+    setInterludeBgUrl('');
     const cfg = liveState?.interludeConfig;
     if (!cfg?.mediaId && !cfg?.imageUrl) {
-      setInterludeBgUrl('');
       return;
     }
     void resolveMediaUrl(cfg.mediaId, cfg.imageUrl, campaignId).then((url) => {

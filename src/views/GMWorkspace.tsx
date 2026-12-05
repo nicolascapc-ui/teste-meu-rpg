@@ -83,7 +83,11 @@ import type {
 import { applyCampaignTheme, DEFAULT_THEME, getSceneEffects, sanitizeTheme } from '../lib/themes';
 import { audioEngine } from '../lib/audioEngine';
 import { evaluateDiceFormula, isDiceFormula, type RollMode } from '../lib/diceEngine';
-import { resolveMediaUrl, uploadMediaFile } from '../lib/mediaStore';
+import {
+  ensureMediaInCampaignCloud,
+  resolveMediaUrl,
+  uploadMediaFile,
+} from '../lib/mediaStore';
 import { detectTacticalMapWalls } from '../lib/tacticalWallDetector';
 import {
   findSheetForToken,
@@ -1214,6 +1218,32 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
+  function ensureSceneMediaInCloud(scene: Scene) {
+    const ids = new Set<string>();
+    if (scene.mediaId && scene.mediaId.startsWith('cld_')) {
+      ids.add(scene.mediaId);
+    }
+    for (const tok of scene.tokens || []) {
+      if (tok.mediaId && tok.mediaId.startsWith('cld_')) ids.add(tok.mediaId);
+      if (tok.combatSpriteMediaId && tok.combatSpriteMediaId.startsWith('cld_')) {
+        ids.add(tok.combatSpriteMediaId);
+      }
+    }
+    ids.forEach((mediaId) => {
+      void ensureMediaInCampaignCloud(mediaId, uploadContext);
+    });
+  }
+
+  // Auto-backfill any local GM-cached media for the currently live scene so players never hit missing cloud assets
+  useEffect(() => {
+    const liveSceneId = liveState?.activeScene?.id || campaign?.activeSceneId;
+    if (!liveSceneId) return;
+    const liveSceneObj = scenes.find((s) => s.id === liveSceneId);
+    if (liveSceneObj) {
+      ensureSceneMediaInCloud(liveSceneObj);
+    }
+  }, [liveState?.activeScene?.id, campaign?.activeSceneId, scenes.length]);
+
   async function handleSelectScene(scene: Scene, forceProjectToPlayers = false) {
     if (!campaign) return;
     setGmPreviewSceneId(scene.id);
@@ -1239,6 +1269,8 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
       }
       return;
     }
+
+    ensureSceneMediaInCloud(scene);
 
     await activateScene(
       campaign.id,
@@ -1631,6 +1663,9 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
       const latest = pendingTokensRef.current;
       pendingTokensRef.current = null;
       if (!latest) return;
+      if (latest.syncToPlayers) {
+        ensureSceneMediaInCloud({ ...latest.scene, tokens: latest.tokens });
+      }
       void updateSceneTokens(
         campId,
         latest.scene,
@@ -3752,15 +3787,25 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
                     linkedMusicId: updates.linkedMusicId,
                     linkedAmbienceId: updates.linkedAmbienceId,
                   });
-                  // If editing the currently live scene, immediately reflect changes on TV without losing any active duel
-                  if (campaign.activeSceneId === scene.id) {
+                  // If editing the currently live scene, immediately reflect changes on TV & Players without losing active modes
+                  if (
+                    campaign.activeSceneId === scene.id ||
+                    liveStateRef.current?.activeScene?.id === scene.id
+                  ) {
                     const updatedScene: Scene = { ...scene, ...updates };
+                    ensureSceneMediaInCloud(updatedScene);
+                    const savedLiveInvForScene =
+                      Object.values(investigationsByIdRef.current).find(
+                        (inv) => inv.sceneId === updatedScene.id && inv.isLiveToPlayers
+                      ) || null;
                     await activateScene(
                       campaign.id,
                       updatedScene,
                       liveStateRef.current,
                       duelsBySceneRef.current[updatedScene.id] || null,
-                      loadSceneDuelConfig(campaign.id, updatedScene)
+                      loadSceneDuelConfig(campaign.id, updatedScene),
+                      savedLiveInvForScene,
+                      tacticalCombatBySceneRef.current[updatedScene.id] || null
                     );
                   }
                 }}

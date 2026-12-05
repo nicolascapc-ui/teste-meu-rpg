@@ -136,7 +136,9 @@ export const InvestigationSceneOverlay: React.FC<InvestigationSceneOverlayProps>
   // Resolve background mediaId -> URL
   useEffect(() => {
     let active = true;
-    resolveMediaUrl(investigation.bgMediaId, investigation.bgImageUrl, campaignId).then((url) => {
+    setResolvedBgUrl('');
+    if (!investigation.bgMediaId && !investigation.bgImageUrl) return;
+    void resolveMediaUrl(investigation.bgMediaId, investigation.bgImageUrl, campaignId).then((url) => {
       if (active) setResolvedBgUrl(url || '');
     });
     return () => {
@@ -161,11 +163,11 @@ export const InvestigationSceneOverlay: React.FC<InvestigationSceneOverlayProps>
   const activeZoomSource = isInteractivePlayerView ? inspectedHotspot : selectedHotspot;
   useEffect(() => {
     let active = true;
+    setResolvedZoomUrl('');
     if (!activeZoomSource?.zoomMediaId && !activeZoomSource?.zoomImageUrl) {
-      setResolvedZoomUrl('');
       return;
     }
-    resolveMediaUrl(activeZoomSource.zoomMediaId, activeZoomSource.zoomImageUrl, campaignId).then(
+    void resolveMediaUrl(activeZoomSource.zoomMediaId, activeZoomSource.zoomImageUrl, campaignId).then(
       (url) => {
         if (active) setResolvedZoomUrl(url || '');
       }

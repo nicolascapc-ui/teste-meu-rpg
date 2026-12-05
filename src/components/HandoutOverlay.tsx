@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FileText, Package, RotateCcw, Shield, User, X } from 'lucide-react';
 import type { ActiveHandoutProjection } from '../types/vtt';
-import { resolveMediaUrl } from '../lib/mediaStore';
+import { resolveMediaUrl, retryResolveMediaUrl } from '../lib/mediaStore';
 
 interface HandoutOverlayProps {
   campaignId?: string;
@@ -34,19 +34,25 @@ export function HandoutOverlay({
   const [resolvedSpriteUrl, setResolvedSpriteUrl] = useState('');
   const [imgFailed, setImgFailed] = useState(false);
   const [spriteFailed, setSpriteFailed] = useState(false);
+  const imgRetriedRef = useRef<string>('');
+  const spriteRetriedRef = useRef<string>('');
 
   useEffect(() => {
     let active = true;
     setImgFailed(false);
     setSpriteFailed(false);
+    setResolvedUrl('');
+    setResolvedSpriteUrl('');
+    imgRetriedRef.current = '';
+    spriteRetriedRef.current = '';
     if (!handout) {
-      setResolvedUrl('');
-      setResolvedSpriteUrl('');
       return;
     }
-    void resolveMediaUrl(handout.mediaId, handout.imageUrl, campaignId).then((url) => {
-      if (active) setResolvedUrl(url);
-    });
+    if (handout.mediaId || handout.imageUrl) {
+      void resolveMediaUrl(handout.mediaId, handout.imageUrl, campaignId).then((url) => {
+        if (active) setResolvedUrl(url);
+      });
+    }
     if (handout.combatSpriteMediaId || handout.combatSpriteUrl) {
       void resolveMediaUrl(
         handout.combatSpriteMediaId || '',
@@ -55,13 +61,65 @@ export function HandoutOverlay({
       ).then((url) => {
         if (active) setResolvedSpriteUrl(url);
       });
-    } else {
-      setResolvedSpriteUrl('');
     }
     return () => {
       active = false;
     };
-  }, [handout, campaignId]);
+  }, [
+    handout?.id,
+    handout?.mediaId,
+    handout?.imageUrl,
+    handout?.combatSpriteMediaId,
+    handout?.combatSpriteUrl,
+    campaignId,
+  ]);
+
+  const handleMainImageError = () => {
+    if (!handout) {
+      setImgFailed(true);
+      return;
+    }
+    const key = `${handout.id}:${handout.mediaId || ''}:${handout.imageUrl || ''}`;
+    if (imgRetriedRef.current !== key) {
+      imgRetriedRef.current = key;
+      void retryResolveMediaUrl(handout.mediaId, handout.imageUrl, campaignId, resolvedUrl).then(
+        (fresh) => {
+          if (fresh && fresh !== resolvedUrl) {
+            setResolvedUrl(fresh);
+          } else {
+            setImgFailed(true);
+          }
+        }
+      );
+    } else {
+      setImgFailed(true);
+    }
+  };
+
+  const handleSpriteImageError = () => {
+    if (!handout) {
+      setSpriteFailed(true);
+      return;
+    }
+    const key = `${handout.id}:${handout.combatSpriteMediaId || ''}:${handout.combatSpriteUrl || ''}`;
+    if (spriteRetriedRef.current !== key) {
+      spriteRetriedRef.current = key;
+      void retryResolveMediaUrl(
+        handout.combatSpriteMediaId,
+        handout.combatSpriteUrl,
+        campaignId,
+        resolvedSpriteUrl
+      ).then((fresh) => {
+        if (fresh && fresh !== resolvedSpriteUrl) {
+          setResolvedSpriteUrl(fresh);
+        } else {
+          setSpriteFailed(true);
+        }
+      });
+    } else {
+      setSpriteFailed(true);
+    }
+  };
 
   if (!handout) return null;
 
@@ -223,10 +281,11 @@ export function HandoutOverlay({
                 {visualUrl && !visualFailed ? (
                   hasFullBodySprite ? (
                     <img
+                      key={`${handout.id}:sprite:${visualUrl}`}
                       src={visualUrl}
                       alt={handout.title}
                       referrerPolicy="no-referrer"
-                      onError={() => setSpriteFailed(true)}
+                      onError={handleSpriteImageError}
                       className="max-h-[64vh] lg:max-h-[74vh] w-auto object-contain select-none"
                       style={{
                         filter: `drop-shadow(0 18px 32px rgba(0,0,0,0.85)) drop-shadow(0 0 24px color-mix(in srgb, ${accent} 45%, transparent))`,
@@ -243,10 +302,11 @@ export function HandoutOverlay({
                       }}
                     >
                       <img
+                        key={`${handout.id}:item:${visualUrl}`}
                         src={visualUrl}
                         alt={handout.title}
                         referrerPolicy="no-referrer"
-                        onError={() => setImgFailed(true)}
+                        onError={handleMainImageError}
                         className="max-w-full max-h-full object-contain"
                       />
                       <div
@@ -269,10 +329,11 @@ export function HandoutOverlay({
                       }}
                     >
                       <img
+                        key={`${handout.id}:portrait:${visualUrl}`}
                         src={visualUrl}
                         alt={handout.title}
                         referrerPolicy="no-referrer"
-                        onError={() => setImgFailed(true)}
+                        onError={handleMainImageError}
                         className="w-full max-h-[58vh] lg:max-h-[66vh] object-cover object-top"
                       />
                       <div
@@ -406,14 +467,15 @@ export function HandoutOverlay({
           {resolvedUrl && !imgFailed ? (
             <div className="w-full lg:flex-1 flex items-center justify-center bg-black/5">
               <img
+                key={`${handout.id}:doc:${resolvedUrl}`}
                 src={resolvedUrl}
                 alt={handout.title}
                 referrerPolicy="no-referrer"
-                onError={() => setImgFailed(true)}
+                onError={handleMainImageError}
                 className="max-h-[68vh] w-auto object-contain"
               />
             </div>
-          ) : handout.imageUrl ? (
+          ) : handout.imageUrl || handout.mediaId ? (
             <div className="w-full lg:w-72 h-56 vtt-subtle border flex flex-col items-center justify-center gap-2 p-4 text-center">
               <FileText className="w-8 h-8 vtt-muted" />
               <span className="text-xs vtt-muted">{handout.title}</span>

@@ -197,6 +197,72 @@ async function startServer() {
     return null;
   }
 
+  // Safe SSRF-hardened fallback proxy for external images blocked by hotlinking/CORS on player devices
+  app.get('/api/proxy-image', async (req, res) => {
+    try {
+      const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+      if (!rawUrl || rawUrl.length > 1024) {
+        res.status(400).json({ error: 'URL inválida.' });
+        return;
+      }
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        res.status(400).json({ error: 'Formato de URL inválido.' });
+        return;
+      }
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        res.status(400).json({ error: 'Protocolo não permitido.' });
+        return;
+      }
+      if (!isSafeExternalHostname(parsed.hostname)) {
+        res.status(400).json({ error: 'Endereço não permitido.' });
+        return;
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const upstream = await fetch(parsed.toString(), {
+          redirect: 'follow',
+          signal: controller.signal,
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (compatible; FolioVTT/1.0)',
+            Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+          },
+        });
+        if (!upstream.ok) {
+          res.status(502).json({ error: 'Não foi possível carregar a imagem externa.' });
+          return;
+        }
+        const finalUrl = new URL(upstream.url || parsed.toString());
+        if (!isSafeExternalHostname(finalUrl.hostname)) {
+          res.status(400).json({ error: 'Redirecionamento não permitido.' });
+          return;
+        }
+        const contentType = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        if (!contentType.startsWith('image/')) {
+          res.status(415).json({ error: 'O link não aponta para uma imagem.' });
+          return;
+        }
+        const arrayBuf = await upstream.arrayBuffer();
+        if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > 10 * 1024 * 1024) {
+          res.status(413).json({ error: 'Imagem externa muito grande.' });
+          return;
+        }
+        res.setHeader('Content-Type', contentType);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.send(Buffer.from(arrayBuf));
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      res.status(502).json({ error: 'Falha ao buscar imagem externa.' });
+    }
+  });
+
   // Validate external audio/video/YouTube links safely (SSRF-hardened) and fetch clean metadata
   app.post('/api/resolve-media-link', express.json({ limit: '32kb' }), async (req, res) => {
     try {

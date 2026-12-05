@@ -131,9 +131,9 @@ export function PlayerMobileView({
 
   useEffect(() => {
     let alive = true;
+    setInterludeBgUrl('');
     const cfg = liveState?.interludeConfig;
     if (!campaignId || (!cfg?.mediaId && !cfg?.imageUrl)) {
-      setInterludeBgUrl('');
       return;
     }
     void resolveMediaUrl(cfg.mediaId, cfg.imageUrl, campaignId).then((url) => {
