@@ -78,11 +78,11 @@ export async function optimizeImageFile(
     };
   }
 
-  const maxEdge = profile === 'token' ? 400 : profile === 'handout' ? 1400 : 1600;
-  const targetMaxBytes = profile === 'token' ? 140 * 1024 : 340 * 1024;
+  const maxEdge = profile === 'token' ? 360 : profile === 'handout' ? 1280 : 1440;
+  const targetMaxBytes = profile === 'token' ? 110 * 1024 : 310 * 1024;
 
   // Skip already tiny images
-  if (originalBytes <= (profile === 'token' ? 85 * 1024 : 220 * 1024)) {
+  if (originalBytes <= (profile === 'token' ? 75 * 1024 : 180 * 1024)) {
     return {
       file,
       wasCompressed: false,
@@ -100,40 +100,53 @@ export async function optimizeImageFile(
       return { file, wasCompressed: false, originalBytes, finalBytes: originalBytes, mediaKind: 'image' };
     }
 
-    const scale = Math.min(1, maxEdge / Math.max(srcW, srcH));
-    const dstW = Math.max(1, Math.round(srcW * scale));
-    const dstH = Math.max(1, Math.round(srcH * scale));
+    const renderScaled = async (edgeCap: number, qualities: number[]) => {
+      const scale = Math.min(1, edgeCap / Math.max(srcW, srcH));
+      const dstW = Math.max(1, Math.round(srcW * scale));
+      const dstH = Math.max(1, Math.round(srcH * scale));
 
-    const canvas = document.createElement('canvas');
-    canvas.width = dstW;
-    canvas.height = dstH;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      return { file, wasCompressed: false, originalBytes, finalBytes: originalBytes, mediaKind: 'image' };
-    }
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, 0, 0, dstW, dstH);
+      const canvas = document.createElement('canvas');
+      canvas.width = dstW;
+      canvas.height = dstH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, dstW, dstH);
 
-    // Prefer WebP (supports alpha transparency & superior compression), fallback to JPEG
-    let blob = await canvasToBlob(canvas, 'image/webp', 0.8);
-    let outMime = 'image/webp';
-    let outExt = '.webp';
+      let outMime = 'image/webp';
+      let outExt = '.webp';
+      let bestBlob = await canvasToBlob(canvas, 'image/webp', qualities[0]);
+      if (!bestBlob || bestBlob.type !== 'image/webp') {
+        outMime = 'image/jpeg';
+        outExt = '.jpg';
+        bestBlob = await canvasToBlob(canvas, 'image/jpeg', qualities[0]);
+      }
+      if (!bestBlob) return null;
 
-    if (!blob || blob.type !== 'image/webp') {
-      blob = await canvasToBlob(canvas, 'image/jpeg', 0.8);
-      outMime = 'image/jpeg';
-      outExt = '.jpg';
-    }
+      for (let i = 1; i < qualities.length && bestBlob.size > targetMaxBytes; i++) {
+        const candidate = await canvasToBlob(canvas, outMime, qualities[i]);
+        if (candidate && candidate.size < bestBlob.size) {
+          bestBlob = candidate;
+        }
+      }
+      return { blob: bestBlob, outMime, outExt };
+    };
 
-    if (blob && blob.size > targetMaxBytes) {
-      const tighter = await canvasToBlob(canvas, outMime, 0.65);
-      if (tighter && tighter.size < blob.size) {
-        blob = tighter;
+    let result = await renderScaled(maxEdge, [0.78, 0.64, 0.52]);
+    // If a very detailed high-res scene/handout still exceeds single-chunk size (~340 KB), gently step down resolution once
+    if (result && result.blob.size > 340 * 1024 && profile !== 'token') {
+      const smaller = await renderScaled(1120, [0.68, 0.54]);
+      if (smaller && smaller.blob.size < result.blob.size) {
+        result = smaller;
       }
     }
 
-    if (!blob || blob.size >= originalBytes * 0.94) {
+    const blob = result?.blob || null;
+    const outMime = result?.outMime || 'image/webp';
+    const outExt = result?.outExt || '.webp';
+
+    if (!blob || blob.size >= originalBytes * 0.96) {
       return {
         file,
         wasCompressed: false,
