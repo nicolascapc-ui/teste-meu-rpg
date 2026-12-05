@@ -1,4 +1,5 @@
 import type { RollOutcome, SheetBlock } from '../types/vtt';
+import { lookupSheetValue } from './sheetIntelligence';
 
 export type RollMode = 'normal' | 'advantage' | 'disadvantage';
 
@@ -9,14 +10,12 @@ export interface DiceEvaluation {
   summary: string;
   breakdown: string;
   outcome: RollOutcome;
-}
-
-function normalizeKey(str: string): string {
-  return str
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim()
-    .toLowerCase();
+  naturalTotal?: number;
+  naturalRolls?: number[];
+  modifierTotal?: number;
+  critThreshold?: number;
+  fumbleThreshold?: number;
+  critMultiplier?: number;
 }
 
 export function buildAutoItemFormula(params: {
@@ -62,29 +61,36 @@ export function buildAutoItemFormula(params: {
   return `${dice}${attr1Part}${attr2Part}${bonusPart}`;
 }
 
-export function resolveSheetFormula(formula: string, blocks: SheetBlock[] = []): string {
-  if (!formula.includes('{')) return formula.trim();
-
-  const lookup = new Map<string, number>();
-  for (const b of blocks) {
-    const key = normalizeKey(b.label);
-    if ((b.type === 'attribute' || b.type === 'item') && typeof b.value === 'number') {
-      lookup.set(key, b.value);
-    } else if (b.type === 'bar' && typeof b.current === 'number') {
-      lookup.set(key, b.current);
-    } else if (b.type === 'counter' && typeof b.count === 'number') {
-      lookup.set(key, b.count);
-    }
+export function resolveSheetFormulaWithNotes(
+  formula: string,
+  blocks: SheetBlock[] = []
+): {
+  resolved: string;
+  namedRefs: Array<{ name: string; value: number }>;
+} {
+  if (!formula.includes('{')) {
+    return { resolved: formula.trim(), namedRefs: [] };
   }
 
-  return formula
+  const namedRefs: Array<{ name: string; value: number }> = [];
+  const resolved = formula
     .replace(/\{([^}]+)\}/g, (_match, rawName: string) => {
-      const val = lookup.get(normalizeKey(rawName));
-      return typeof val === 'number' ? String(val) : '0';
+      const found = lookupSheetValue(rawName, blocks);
+      if (found) {
+        namedRefs.push({ name: found.resolvedName, value: found.value });
+        return String(found.value);
+      }
+      return '0';
     })
     .replace(/\+\s*-/g, '- ')
     .replace(/-\s*-/g, '+ ')
     .trim();
+
+  return { resolved, namedRefs };
+}
+
+export function resolveSheetFormula(formula: string, blocks: SheetBlock[] = []): string {
+  return resolveSheetFormulaWithNotes(formula, blocks).resolved;
 }
 
 function rollDie(sides: number): number {
@@ -116,13 +122,61 @@ function rollDiceGroup(
   }
 
   let kept = [...all];
-  if (typeof options.keepHighest === 'number' && options.keepHighest > 0 && options.keepHighest < all.length) {
+  if (
+    typeof options.keepHighest === 'number' &&
+    options.keepHighest > 0 &&
+    options.keepHighest < all.length
+  ) {
     kept = [...all].sort((a, b) => b - a).slice(0, options.keepHighest);
-  } else if (typeof options.keepLowest === 'number' && options.keepLowest > 0 && options.keepLowest < all.length) {
+  } else if (
+    typeof options.keepLowest === 'number' &&
+    options.keepLowest > 0 &&
+    options.keepLowest < all.length
+  ) {
     kept = [...all].sort((a, b) => a - b).slice(0, options.keepLowest);
   }
 
   return { all, kept, exploded };
+}
+
+/**
+ * Extracts inline critical / fumble / multiplier modifiers like `crit:19`, `cs>=18`, `fumble:2`, `x3`.
+ */
+function parseInlineRollDirectives(input: string): {
+  cleaned: string;
+  inlineCritMin?: number;
+  inlineFumbleMax?: number;
+  inlineCritMultiplier?: number;
+} {
+  let cleaned = input;
+  let inlineCritMin: number | undefined;
+  let inlineFumbleMax: number | undefined;
+  let inlineCritMultiplier: number | undefined;
+
+  cleaned = cleaned.replace(/\b(?:crit|cs)\s*(?:>=|:|=)?\s*(\d{1,3})\b/gi, (_m, n) => {
+    const val = Number(n);
+    if (Number.isFinite(val) && val >= 1 && val <= 100) inlineCritMin = val;
+    return '';
+  });
+
+  cleaned = cleaned.replace(/\b(?:fumble|cf|falha)\s*(?:<=|:|=)?\s*(\d{1,3})\b/gi, (_m, n) => {
+    const val = Number(n);
+    if (Number.isFinite(val) && val >= 1 && val <= 100) inlineFumbleMax = val;
+    return '';
+  });
+
+  cleaned = cleaned.replace(/(?:\s|^)\/?x([234])\b/gi, (_m, n) => {
+    const val = Number(n);
+    if (Number.isFinite(val) && val >= 2 && val <= 4) inlineCritMultiplier = val;
+    return '';
+  });
+
+  return {
+    cleaned: cleaned.replace(/\s+/g, ' ').trim(),
+    inlineCritMin,
+    inlineFumbleMax,
+    inlineCritMultiplier,
+  };
 }
 
 export function isDiceFormula(input: string): boolean {
@@ -138,11 +192,31 @@ export function evaluateDiceFormula(
     blocks?: SheetBlock[];
     mode?: RollMode;
     forceExplode?: boolean;
+    critMin?: number;
+    critMultiplier?: number;
+    fumbleMax?: number;
+    extraBonus?: number;
   } = {}
 ): DiceEvaluation {
   const trimmed = rawInput.trim().replace(/^\/(roll|r)\s+/i, '');
-  const resolved = resolveSheetFormula(trimmed, options.blocks || []);
+  const { cleaned, inlineCritMin, inlineFumbleMax, inlineCritMultiplier } =
+    parseInlineRollDirectives(trimmed);
+
+  const extraBonus = Number(options.extraBonus || 0);
+  const formulaWithBonus =
+    extraBonus !== 0
+      ? `${cleaned} ${extraBonus > 0 ? `+ ${extraBonus}` : `- ${Math.abs(extraBonus)}`}`
+      : cleaned;
+
+  const { resolved, namedRefs } = resolveSheetFormulaWithNotes(
+    formulaWithBonus,
+    options.blocks || []
+  );
   const compact = resolved.replace(/\s+/g, '');
+
+  const effectiveCritMin = inlineCritMin ?? options.critMin;
+  const effectiveFumbleMax = inlineFumbleMax ?? options.fumbleMax;
+  const effectiveCritMult = inlineCritMultiplier ?? options.critMultiplier;
 
   // 1. Target d100 comparison: e.g. 1d100<=65 or d100<=40
   const d100Match = compact.match(/^(\d*)d100(<=|<)(-?\d+)$/i);
@@ -154,21 +228,33 @@ export function evaluateDiceFormula(
 
     if (options.mode === 'advantage' || options.mode === 'disadvantage') {
       const alt = rollDie(100);
-      const chosen = options.mode === 'advantage' ? Math.min(roll, alt) : Math.max(roll, alt);
+      const chosen =
+        options.mode === 'advantage' ? Math.min(roll, alt) : Math.max(roll, alt);
       modeNote = `${options.mode === 'advantage' ? 'Vantagem' : 'Desvantagem'} [${roll}, ${alt}] -> `;
       roll = chosen;
     }
 
     const passed = strictLess ? roll < target : roll <= target;
+    const critLimit =
+      typeof effectiveCritMin === 'number' && effectiveCritMin >= 1 && effectiveCritMin <= 20
+        ? effectiveCritMin
+        : 1;
+    const fumbleLimit =
+      typeof effectiveFumbleMax === 'number' && effectiveFumbleMax >= 90
+        ? effectiveFumbleMax
+        : target < 50
+          ? 96
+          : 100;
+
     let outcome: RollOutcome = passed ? 'success' : 'failure';
     let label = passed ? 'Sucesso' : 'Falha';
 
-    if (roll === 1) {
+    if (roll <= critLimit) {
       outcome = 'crit';
-      label = 'Sucesso Crítico (01)';
-    } else if (roll === 100 || (target < 50 && roll >= 96)) {
+      label = `CRÍTICO (Natural ${roll})`;
+    } else if (roll >= fumbleLimit) {
       outcome = 'fumble';
-      label = 'Desastre';
+      label = `FALHA CRÍTICA (Natural ${roll})`;
     } else if (passed && roll <= Math.max(1, Math.floor(target / 5))) {
       outcome = 'crit';
       label = 'Sucesso Extremo';
@@ -178,11 +264,16 @@ export function evaluateDiceFormula(
     }
 
     return {
-      formula: trimmed,
-      resolvedFormula: resolved,
+      formula: trimmed.slice(0, 120),
+      resolvedFormula: resolved.slice(0, 120),
       total: roll,
-      summary: `${roll} / alvo ${target} · ${label}`,
-      breakdown: `${modeNote}d100 = [${roll}] vs <= ${target}`,
+      naturalTotal: roll,
+      naturalRolls: [roll],
+      modifierTotal: 0,
+      critThreshold: critLimit,
+      fumbleThreshold: fumbleLimit,
+      summary: `Natural ${roll} / Alvo ${target} · ${label}`.slice(0, 240),
+      breakdown: `${modeNote}Dado d100 = [${roll}] vs <= ${target}`.slice(0, 400),
       outcome,
     };
   }
@@ -198,9 +289,12 @@ export function evaluateDiceFormula(
     const threshold = Number(poolMatch[5]);
 
     const { all, exploded } = rollDiceGroup(count, sides, { explode });
-    const successes = all.filter((v) => (op === '>=' ? v >= threshold : v > threshold)).length;
+    const successes = all.filter((v) =>
+      op === '>=' ? v >= threshold : v > threshold
+    ).length;
     const ones = all.filter((v) => v === 1).length;
-    const crits = all.filter((v) => v === sides).length;
+    const critFloor = effectiveCritMin ?? sides;
+    const crits = all.filter((v) => v >= critFloor).length;
 
     let outcome: RollOutcome = successes > 0 ? 'success' : 'failure';
     let note = `${successes} sucesso${successes === 1 ? '' : 's'}`;
@@ -210,23 +304,26 @@ export function evaluateDiceFormula(
       note = `Falha Crítica (${ones}x "1")`;
     } else if (crits >= 2 && successes > 0) {
       outcome = 'crit';
-      note = `${successes} sucessos · Crítico (${crits}x ${sides})`;
+      note = `${successes} sucessos · CRÍTICO (${crits}x ${critFloor}+)`;
     }
 
     const explodeNote = exploded.length > 0 ? ` · ${exploded.length} explosões` : '';
 
     return {
-      formula: trimmed,
-      resolvedFormula: resolved,
+      formula: trimmed.slice(0, 120),
+      resolvedFormula: resolved.slice(0, 120),
       total: successes,
-      summary: `${note}${explodeNote}`,
-      breakdown: `[${all.join(', ')}] (alvo ${op}${threshold})`,
+      naturalTotal: successes,
+      naturalRolls: all,
+      modifierTotal: 0,
+      critThreshold: critFloor,
+      summary: `${note}${explodeNote}`.slice(0, 240),
+      breakdown: `Naturais [${all.join(', ')}] · Alvo ${op}${threshold}`.slice(0, 400),
       outcome,
     };
   }
 
   // 3. Standard additive/subtractive dice expression (with !, khN, klN, advantage/disadvantage)
-  // Handle <=0 dice in pool_d20 (e.g. 0d20kh1 or -1d20kh1 -> roll 2d20kl1)
   let expr = compact.replace(/^(0|-\d+)d20kh1/i, '2d20kl1');
   if (
     (options.mode === 'advantage' || options.mode === 'disadvantage') &&
@@ -237,9 +334,15 @@ export function evaluateDiceFormula(
 
   const tokenRegex = /([+-]?)(\d*d\d+!?(?:k[hl]\d+)?|\d+)/gi;
   const parts: string[] = [];
+  const naturalRolls: number[] = [];
+  let naturalTotal = 0;
+  let modifierTotal = 0;
   let total = 0;
   let outcome: RollOutcome = 'normal';
   let matchedAnything = false;
+  let primaryD20Natural: number | null = null;
+  let primaryDieSides: number | null = null;
+  let primaryNaturalSingle: number | null = null;
 
   let match: RegExpExecArray | null;
   while ((match = tokenRegex.exec(expr)) !== null) {
@@ -264,11 +367,21 @@ export function evaluateDiceFormula(
 
       const subtotal = kept.reduce((acc, v) => acc + v, 0);
       total += sign * subtotal;
+      naturalTotal += sign * subtotal;
+      naturalRolls.push(...kept);
 
-      if (sides === 20 && kept.length === 1) {
-        if (kept[0] === 20) outcome = 'crit';
-        else if (kept[0] === 1) outcome = 'fumble';
-      } else if (exploded.length > 0 && outcome === 'normal') {
+      if (primaryDieSides === null) {
+        primaryDieSides = sides;
+        if (kept.length === 1) {
+          primaryNaturalSingle = kept[0];
+        }
+      }
+
+      if (sides === 20 && kept.length === 1 && primaryD20Natural === null) {
+        primaryD20Natural = kept[0];
+      }
+
+      if (exploded.length > 0 && outcome === 'normal') {
         outcome = 'crit';
       }
 
@@ -277,13 +390,14 @@ export function evaluateDiceFormula(
       const expTag = exploded.length > 0 ? '!' : '';
       const detail =
         kept.length !== all.length
-          ? `[${all.join(', ')} -> ${kept.join(', ')}]${keepTag}`
-          : `[${all.join(', ')}]${expTag}`;
+          ? `Dado [${all.join(', ')} -> ${kept.join(', ')}]${keepTag}`
+          : `Dado [${all.join(', ')}]${expTag}`;
       parts.push(`${prefix}${detail}`);
     } else {
       const num = Number(token);
       if (!Number.isNaN(num)) {
         total += sign * num;
+        modifierTotal += sign * num;
         const prefix = parts.length === 0 ? (sign < 0 ? '-' : '') : sign < 0 ? ' - ' : ' + ';
         parts.push(`${prefix}${num}`);
       }
@@ -292,24 +406,107 @@ export function evaluateDiceFormula(
 
   if (!matchedAnything) {
     return {
-      formula: trimmed,
-      resolvedFormula: trimmed,
+      formula: trimmed.slice(0, 120),
+      resolvedFormula: trimmed.slice(0, 120),
       total: 0,
-      summary: trimmed,
+      summary: trimmed.slice(0, 240),
       breakdown: '',
       outcome: 'chat',
     };
   }
 
+  // Evaluate Critical / Fumble against custom or system thresholds
+  let appliedCritMin: number | undefined;
+  let appliedFumbleMax: number | undefined;
+
+  if (primaryD20Natural !== null) {
+    appliedCritMin =
+      typeof effectiveCritMin === 'number' && effectiveCritMin >= 2 && effectiveCritMin <= 20
+        ? effectiveCritMin
+        : 20;
+    appliedFumbleMax =
+      typeof effectiveFumbleMax === 'number' && effectiveFumbleMax >= 1 && effectiveFumbleMax < appliedCritMin
+        ? effectiveFumbleMax
+        : 1;
+    if (primaryD20Natural >= appliedCritMin) {
+      outcome = 'crit';
+    } else if (primaryD20Natural <= appliedFumbleMax) {
+      outcome = 'fumble';
+    }
+  } else if (
+    primaryNaturalSingle !== null &&
+    primaryDieSides !== null &&
+    typeof effectiveCritMin === 'number' &&
+    effectiveCritMin <= primaryDieSides
+  ) {
+    appliedCritMin = effectiveCritMin;
+    appliedFumbleMax = effectiveFumbleMax ?? 1;
+    if (primaryNaturalSingle >= appliedCritMin) {
+      outcome = 'crit';
+    } else if (primaryNaturalSingle <= appliedFumbleMax) {
+      outcome = 'fumble';
+    }
+  }
+
+  // Build crisp Natural + Bonus/Debuff = Total summary
+  const natPart = `Natural ${naturalTotal}`;
+  const modPart =
+    modifierTotal > 0
+      ? ` + Bônus +${modifierTotal}`
+      : modifierTotal < 0
+        ? ` - Debuff ${Math.abs(modifierTotal)}`
+        : '';
+
+  const critRangeText =
+    appliedCritMin !== undefined
+      ? appliedCritMin < (primaryDieSides || 20)
+        ? `${appliedCritMin}–${primaryDieSides || 20}`
+        : `${appliedCritMin}`
+      : '';
+  const multText = effectiveCritMult && effectiveCritMult > 1 ? `/x${effectiveCritMult}` : '';
+
   const outcomeSuffix =
-    outcome === 'crit' ? ' · Crítico' : outcome === 'fumble' ? ' · Desastre' : '';
+    outcome === 'crit'
+      ? ` · CRÍTICO${critRangeText ? ` (${critRangeText}${multText})` : ''}`
+      : outcome === 'fumble'
+        ? ` · FALHA CRÍTICA`
+        : '';
+
+  const summary = `${natPart}${modPart} = ${total}${outcomeSuffix}`.slice(0, 240);
+
+  // Enrich breakdown with named sheet attributes + extra bonus + crit margin
+  const namedPart =
+    namedRefs.length > 0
+      ? ` · Ficha: ${namedRefs
+          .map((r) => `${r.name} (${r.value >= 0 ? `+${r.value}` : r.value})`)
+          .join(', ')}`
+      : '';
+  const extraPart =
+    extraBonus !== 0
+      ? ` · Mod. Manual (${extraBonus > 0 ? `+${extraBonus}` : extraBonus})`
+      : '';
+  const marginPart =
+    critRangeText && (appliedCritMin !== 20 || effectiveCritMult)
+      ? ` · Margem Crít: ${critRangeText}${multText}`
+      : '';
+
+  const breakdown = `${parts.join('')} = ${total}${namedPart}${extraPart}${marginPart}`.slice(
+    0,
+    400
+  );
 
   return {
-    formula: trimmed,
-    resolvedFormula: resolved,
+    formula: trimmed.slice(0, 120),
+    resolvedFormula: resolved.slice(0, 120),
     total,
-    summary: `Total ${total}${outcomeSuffix}`,
-    breakdown: parts.join(''),
+    summary,
+    breakdown,
     outcome,
+    naturalTotal,
+    naturalRolls,
+    modifierTotal,
+    critThreshold: appliedCritMin,
+    fumbleThreshold: appliedFumbleMax,
+    critMultiplier: effectiveCritMult,
   };
 }

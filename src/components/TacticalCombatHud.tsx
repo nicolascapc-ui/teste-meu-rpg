@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -11,51 +11,55 @@ import {
   Link2,
   Minimize2,
   Minus,
+  Music,
   Play,
   Plus,
+  RotateCcw,
   ShieldAlert,
   SkipForward,
   Sparkles,
   Swords,
   Trash2,
+  Upload,
   Users,
+  Volume2,
   Wand2,
   X,
 } from 'lucide-react';
 import type {
   ActiveTacticalCombatant,
   ActiveTacticalCombatState,
+  AudioTrack,
   CharacterSheet,
+  DuelAttackSfxMap,
   DuelCursorAttackMode,
   SceneToken,
   TacticalCombatPostFxPreset,
 } from '../types/vtt';
+import {
+  loadCampaignAttackSfx,
+  playCombatCursorSfx,
+  saveCampaignAttackSfx,
+} from '../lib/duelEngine';
+import { uploadMediaFile } from '../lib/mediaStore';
 
-export const DEFAULT_TACTICAL_ATTACK_SFX: Record<
-  Exclude<DuelCursorAttackMode, 'none'>,
-  string
-> = {
-  blade:
-    '/assets/aistudio/fruit_ninja_slicing_fruit_sound_effect_4__mp3cut.net__d36c150f.mp3',
-  blunt:
-    '/assets/aistudio/More_Punch_Sound_Effects__mp3cut.net__f1610e00.mp3',
-  shot:
-    '/assets/aistudio/Desert_Eagle_Single_Shot_Gunshot_Sound_Effect_4__mp3cut.net__fef90a08.mp3',
-  arcane:
-    '/assets/aistudio/magic_spell_hit_-_sound_effect__mp3cut.net__d31a681a.mp3',
-};
-
-export function playTacticalAttackSfx(mode: Exclude<DuelCursorAttackMode, 'none'>) {
-  if (typeof window === 'undefined') return;
-  try {
-    const url = DEFAULT_TACTICAL_ATTACK_SFX[mode];
-    if (!url) return;
-    const audio = new Audio(url);
-    audio.volume = 0.72;
-    void audio.play().catch(() => {});
-  } catch {
-    // Ignore audio playback restriction
+export function playTacticalAttackSfx(
+  mode: Exclude<DuelCursorAttackMode, 'none'>,
+  opts?: {
+    campaignId?: string;
+    attackSfxMap?: DuelAttackSfxMap;
+    url?: string;
+    mediaId?: string;
   }
+) {
+  if (typeof window === 'undefined') return;
+  const campaignSfx = opts?.campaignId ? loadCampaignAttackSfx(opts.campaignId) : {};
+  const entry = opts?.attackSfxMap?.[mode] || campaignSfx[mode];
+  playCombatCursorSfx(mode, {
+    url: opts?.url || entry?.url,
+    mediaId: opts?.mediaId || entry?.mediaId,
+    campaignId: opts?.campaignId,
+  });
 }
 
 export function createInitialTacticalCombatState(
@@ -109,9 +113,15 @@ export function createInitialTacticalCombatState(
 }
 
 interface TacticalCombatGmPopupProps {
+  campaignId?: string;
+  gmUid?: string;
+  uploaderUid?: string;
   sceneId: string;
   tokens: SceneToken[];
   sheets: CharacterSheet[];
+  audioTracks?: AudioTrack[];
+  duelMusicTrackId?: string;
+  duelAttackSfxMap?: DuelAttackSfxMap;
   selectedTokenId: string | null;
   combatState: ActiveTacticalCombatState | null;
   cursorAttackMode: DuelCursorAttackMode;
@@ -119,6 +129,8 @@ interface TacticalCombatGmPopupProps {
   onChangeCursorAttackMode: (mode: DuelCursorAttackMode) => void;
   onChangeMouseAttackDamage: (dmg: number) => void;
   onUpdateCombatState: (next: ActiveTacticalCombatState | null) => void;
+  onChangeCombatMusic?: (trackId: string) => void;
+  onUpdateAttackSfxMap?: (nextMap: DuelAttackSfxMap) => void;
   onClosePopup: () => void;
 }
 
@@ -134,9 +146,15 @@ const POST_FX_OPTIONS: Array<{
 ];
 
 export function TacticalCombatGmPopup({
+  campaignId = '',
+  gmUid = '',
+  uploaderUid = '',
   sceneId,
   tokens,
   sheets,
+  audioTracks = [],
+  duelMusicTrackId = '',
+  duelAttackSfxMap,
   selectedTokenId,
   combatState,
   cursorAttackMode,
@@ -144,12 +162,73 @@ export function TacticalCombatGmPopup({
   onChangeCursorAttackMode,
   onChangeMouseAttackDamage,
   onUpdateCombatState,
+  onChangeCombatMusic,
+  onUpdateAttackSfxMap,
   onClosePopup,
 }: TacticalCombatGmPopupProps) {
   const [minimized, setMinimized] = useState(false);
   const [customName, setCustomName] = useState('');
   const [customRole, setCustomRole] = useState<'player' | 'npc'>('player');
   const [linkSelectedToken, setLinkSelectedToken] = useState(true);
+  const [uploadingSfxKind, setUploadingSfxKind] = useState<string | null>(null);
+  const [localSfxMap, setLocalSfxMap] = useState<DuelAttackSfxMap>(() => ({
+    ...(campaignId ? loadCampaignAttackSfx(campaignId) : {}),
+    ...(duelAttackSfxMap || {}),
+    ...(combatState?.attackSfxMap || {}),
+  }));
+
+  useEffect(() => {
+    setLocalSfxMap({
+      ...(campaignId ? loadCampaignAttackSfx(campaignId) : {}),
+      ...(duelAttackSfxMap || {}),
+      ...(combatState?.attackSfxMap || {}),
+    });
+  }, [campaignId, duelAttackSfxMap, combatState?.attackSfxMap]);
+
+  const musicTracks = audioTracks.filter((t) => t.layer === 'music');
+  const effectiveMusicTrackId = combatState?.musicTrackId ?? duelMusicTrackId ?? '';
+
+  async function handleUploadCustomAttackSfx(
+    kind: Exclude<DuelCursorAttackMode, 'none'>,
+    file: File
+  ) {
+    if (!campaignId || !gmUid || !uploaderUid) return;
+    setUploadingSfxKind(kind);
+    try {
+      const uploaded = await uploadMediaFile(file, {
+        campaignId,
+        gmUid,
+        uploaderUid,
+      });
+      const nextMap: DuelAttackSfxMap = {
+        ...localSfxMap,
+        [kind]: {
+          url: uploaded.url || '',
+          mediaId: uploaded.mediaId,
+          fileName: file.name,
+        },
+      };
+      setLocalSfxMap(nextMap);
+      saveCampaignAttackSfx(campaignId, nextMap);
+      onUpdateAttackSfxMap?.(nextMap);
+      const base = ensureState();
+      onUpdateCombatState({ ...base, attackSfxMap: nextMap });
+    } catch {
+      // Ignore upload error silently
+    } finally {
+      setUploadingSfxKind(null);
+    }
+  }
+
+  function handleResetAttackSfx(kind: Exclude<DuelCursorAttackMode, 'none'>) {
+    const nextMap: DuelAttackSfxMap = { ...localSfxMap };
+    delete nextMap[kind];
+    setLocalSfxMap(nextMap);
+    if (campaignId) saveCampaignAttackSfx(campaignId, nextMap);
+    onUpdateAttackSfxMap?.(nextMap);
+    const base = ensureState();
+    onUpdateCombatState({ ...base, attackSfxMap: nextMap });
+  }
 
   const selectedToken = tokens.find((t) => t.id === selectedTokenId) || null;
   const isEnabled = Boolean(combatState?.enabled);
@@ -893,6 +972,135 @@ export function TacticalCombatGmPopup({
             </div>
           </div>
         </details>
+
+        {/* EXPANDABLE SECTOR 4: Per-Scene Combat Music & Synchronized Duel Attack SFX */}
+        <details className="group border vtt-border vtt-canvas">
+          <summary className="px-2.5 py-2 cursor-pointer list-none flex items-center justify-between gap-2 vtt-subtle/60 hover:vtt-subtle">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Music className="w-3.5 h-3.5 vtt-accent-text shrink-0" />
+              <span className="text-xs font-bold font-typewriter truncate">
+                Música de Combate & Sons de Ataque
+              </span>
+            </div>
+            <ChevronDown className="w-3.5 h-3.5 vtt-muted transition-transform group-open:rotate-180 shrink-0" />
+          </summary>
+
+          <div className="p-2.5 space-y-3 border-t vtt-border">
+            {/* Per-Scene Combat Music Selector */}
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-semibold">
+                Música de Combate desta Cena
+              </label>
+              <select
+                value={effectiveMusicTrackId}
+                onChange={(e) => {
+                  const nextTrackId = e.target.value;
+                  const base = ensureState();
+                  onUpdateCombatState({
+                    ...base,
+                    musicTrackId: nextTrackId,
+                  });
+                  onChangeCombatMusic?.(nextTrackId);
+                }}
+                className="w-full px-2 py-1.5 text-xs border vtt-border vtt-surface"
+              >
+                <option value="">Sem música de combate própria</option>
+                {musicTracks.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[10px] vtt-muted leading-snug">
+                {musicTracks.length > 0
+                  ? 'Toca automaticamente ao iniciar o combate nesta cena (se a troca automática de áudio estiver ligada) e retorna à música da cena ao encerrar.'
+                  : 'Adicione faixas na aba Áudio para escolhê-las como trilha de combate desta cena.'}
+              </p>
+            </div>
+
+            {/* Attack SFX synced with Duel Mode */}
+            <div className="space-y-1.5 pt-2 border-t vtt-border">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold">
+                  Sons de Ataque (Mesmos do Duelo)
+                </span>
+                <span className="text-[10px] vtt-muted">Sincronizado</span>
+              </div>
+
+              <div className="space-y-1.5">
+                {(
+                  [
+                    ['blade', 'Corte / Lâmina'],
+                    ['blunt', 'Impacto / Soco'],
+                    ['shot', 'Tiro / Disparo'],
+                    ['arcane', 'Magia / Arcano'],
+                  ] as const
+                ).map(([kind, label]) => {
+                  const custom = localSfxMap[kind];
+                  const isBusy = uploadingSfxKind === kind;
+                  return (
+                    <div
+                      key={kind}
+                      className="flex items-center justify-between gap-1.5 px-2 py-1.5 border vtt-border vtt-surface text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-medium truncate">{label}</p>
+                        <p className="text-[10px] vtt-muted truncate">
+                          {custom?.fileName || (custom ? 'Áudio customizado' : 'Padrão do duelo')}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            playTacticalAttackSfx(kind, {
+                              campaignId,
+                              attackSfxMap: localSfxMap,
+                            })
+                          }
+                          title="Testar som de ataque"
+                          className="p-1 border vtt-border hover:vtt-subtle"
+                        >
+                          <Volume2 className="w-3 h-3" />
+                        </button>
+                        {campaignId && gmUid && uploaderUid && (
+                          <label
+                            title="Enviar áudio personalizado (também atualiza no Duelo)"
+                            className={`p-1 border vtt-border hover:vtt-subtle cursor-pointer ${
+                              isBusy ? 'opacity-50 pointer-events-none' : ''
+                            }`}
+                          >
+                            <Upload className="w-3 h-3" />
+                            <input
+                              type="file"
+                              accept="audio/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) void handleUploadCustomAttackSfx(kind, file);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                        )}
+                        {custom && (
+                          <button
+                            type="button"
+                            onClick={() => handleResetAttackSfx(kind)}
+                            title="Voltar ao som padrão"
+                            className="p-1 border vtt-border hover:vtt-subtle text-rose-400"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </details>
       </div>
     </aside>
   );
@@ -900,12 +1108,14 @@ export function TacticalCombatGmPopup({
 
 interface TacticalCombatPlayerOverlayProps {
   combatState: ActiveTacticalCombatState | null | undefined;
+  campaignId?: string;
   currentUid?: string;
   isGM?: boolean;
 }
 
 export function TacticalCombatPlayerOverlay({
   combatState,
+  campaignId,
   currentUid,
   isGM = false,
 }: TacticalCombatPlayerOverlayProps) {
@@ -915,6 +1125,26 @@ export function TacticalCombatPlayerOverlay({
     round: number;
     color: string;
   } | null>(null);
+  const lastSlashIdRef = useRef<string>('');
+
+  // Replay tactical slash SFX on Player & Second Screen devices using the exact same Duel SFX!
+  useEffect(() => {
+    if (isGM) return;
+    const eff = combatState?.lastSlashEffect;
+    if (!eff || !eff.id || eff.id === lastSlashIdRef.current) return;
+    // Ignore stale slash effects older than 4s (e.g. on initial page load)
+    if (Date.now() - eff.timestampMs > 4000) {
+      lastSlashIdRef.current = eff.id;
+      return;
+    }
+    lastSlashIdRef.current = eff.id;
+    playTacticalAttackSfx(eff.kind, {
+      campaignId,
+      attackSfxMap: combatState?.attackSfxMap,
+      url: eff.sfxUrl,
+      mediaId: eff.sfxMediaId,
+    });
+  }, [combatState?.lastSlashEffect, combatState?.attackSfxMap, campaignId, isGM]);
 
   useEffect(() => {
     if (!combatState?.enabled || !combatState.activeCombatantId) {

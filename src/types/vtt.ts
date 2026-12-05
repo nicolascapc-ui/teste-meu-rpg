@@ -266,6 +266,12 @@ export interface SheetBlock {
   bonus?: number; // Numeric flat bonus
   damageFormula?: string; // Optional secondary roll (e.g. '1d8 + {Força}')
   damageLabel?: string; // e.g. 'Dano' or 'Efeito'
+  // Critical / Fumble & Derived Automation fields
+  critMin?: number; // e.g. 19 means 19-20 on d20 is critical
+  critMultiplier?: number; // e.g. 2 (x2), 3 (x3)
+  fumbleMax?: number; // e.g. 1 (default) or 2
+  maxFormula?: string; // e.g. '10 + {Vigor} * 2' for auto-calculated resource bar max
+  derivedHint?: string; // e.g. 'Escala com Vigor'
 }
 
 export interface CharacterSheet {
@@ -572,6 +578,8 @@ export interface TacticalCombatSlashEffect {
   kind: 'blade' | 'blunt' | 'shot' | 'arcane';
   damageApplied: number;
   slashPoints?: Array<{ x: number; y: number }>;
+  sfxUrl?: string;
+  sfxMediaId?: string;
 }
 
 export type TacticalCombatPostFxPreset =
@@ -593,6 +601,8 @@ export interface ActiveTacticalCombatState {
   tiltAngleDeg: number; // 0 .. 45 (default 22)
   standupTokens3d: boolean;
   combatPostFx: TacticalCombatPostFxPreset;
+  musicTrackId?: string;
+  attackSfxMap?: DuelAttackSfxMap;
   combatants: ActiveTacticalCombatant[];
   lastSlashEffect?: TacticalCombatSlashEffect | null;
 }

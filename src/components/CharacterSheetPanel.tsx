@@ -34,6 +34,13 @@ import {
 } from '../lib/mediaStore';
 import { parseSheetPdfInBrowser } from '../lib/clientPdfParser';
 import { buildAutoItemFormula } from '../lib/diceEngine';
+import {
+  analyzeSheetSystem,
+  getSheetDefaultCritSettings,
+  getSystemFieldSuggestions,
+  recalculateDerivedBars,
+} from '../lib/sheetIntelligence';
+import { FormulaAutocompleteInput } from './FormulaAutocompleteInput';
 
 export interface CreateSheetPayload {
   name: string;
@@ -52,6 +59,7 @@ export interface CreateSheetPayload {
 interface CharacterSheetPanelProps {
   uploadContext: CampaignUploadContext;
   sheets: CharacterSheet[];
+  campaignSystem?: string;
   canDragToCanvas?: boolean;
   onProjectToTv?: (sheet: CharacterSheet) => void;
   onCreateSheet: (payload: CreateSheetPayload) => Promise<string>;
@@ -62,6 +70,9 @@ interface CharacterSheetPanelProps {
     label: string;
     formula: string;
     blocks: SheetBlock[];
+    critMin?: number;
+    critMultiplier?: number;
+    fumbleMax?: number;
   }) => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -179,6 +190,7 @@ function buildStarterBlocksForPreset(
 export function CharacterSheetPanel({
   uploadContext,
   sheets,
+  campaignSystem,
   canDragToCanvas = false,
   onProjectToTv,
   onCreateSheet,
@@ -214,6 +226,8 @@ export function CharacterSheetPanel({
   const [itemAttr2, setItemAttr2] = useState('');
   const [itemDice, setItemDice] = useState<string>('1d20');
   const [itemBonus, setItemBonus] = useState<number>(0);
+  const [itemCritMin, setItemCritMin] = useState<number>(20);
+  const [itemCritMult, setItemCritMult] = useState<number>(2);
   const [itemDamage, setItemDamage] = useState('');
   const [itemNotes, setItemNotes] = useState('');
   const [expandedItemConfigId, setExpandedItemConfigId] = useState<string | null>(null);
@@ -409,9 +423,33 @@ export function CharacterSheetPanel({
     void onUpdateSheet(next);
   }
 
+  const systemProfile = useMemo(
+    () => analyzeSheetSystem(activeSheet, campaignSystem),
+    [activeSheet, campaignSystem]
+  );
+
+  const sheetDefaultCrit = useMemo(
+    () => getSheetDefaultCritSettings(activeSheet, campaignSystem),
+    [activeSheet, campaignSystem]
+  );
+
+  const quickAttrSuggestions = useMemo(
+    () =>
+      getSystemFieldSuggestions(quickAttrName, activeSheet, 'attribute', campaignSystem).slice(
+        0,
+        5
+      ),
+    [quickAttrName, activeSheet, campaignSystem]
+  );
+
+  const missingBarSuggestions = useMemo(
+    () => getSystemFieldSuggestions('', activeSheet, 'bar', campaignSystem).slice(0, 4),
+    [activeSheet, campaignSystem]
+  );
+
   function updateBlock(blockId: string, patch: Partial<SheetBlock>) {
     if (!activeSheet) return;
-    const blocks = activeSheet.blocks.map((b) => {
+    const mapped = activeSheet.blocks.map((b) => {
       if (b.id !== blockId) return b;
       const merged = { ...b, ...patch };
       // Automatically keep item/attribute formula in sync when attribute link, diceType, or bonus changes
@@ -433,6 +471,11 @@ export function CharacterSheetPanel({
       }
       return merged;
     });
+    // Auto-recalculate any resource bar linked via maxFormula whenever attributes or formulas change
+    const blocks =
+      'value' in patch || 'maxFormula' in patch || 'label' in patch
+        ? recalculateDerivedBars(mapped)
+        : mapped;
     patchSheet({ ...activeSheet, blocks });
   }
 
@@ -441,7 +484,7 @@ export function CharacterSheetPanel({
     if (!activeSheet || !quickAttrName.trim()) return;
     const label = quickAttrName.trim();
     const existingAttr = sheetAttributes[0];
-    const dicePreset = existingAttr?.diceType || '1d20';
+    const dicePreset = existingAttr?.diceType || systemProfile.baseDie || '1d20';
     const newBlock: SheetBlock = {
       id: `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
       type: 'attribute',
@@ -454,9 +497,32 @@ export function CharacterSheetPanel({
         linkedAttribute: label,
       }),
     };
-    patchSheet({ ...activeSheet, blocks: [...activeSheet.blocks, newBlock] });
+    const nextBlocks = recalculateDerivedBars([...activeSheet.blocks, newBlock]);
+    patchSheet({ ...activeSheet, blocks: nextBlocks });
     setQuickAttrName('');
     onNotify(`Atributo "${label}" adicionado.`);
+  }
+
+  function handleAddRecommendedBar(rec: {
+    name: string;
+    maxFormula?: string;
+    derivedHint?: string;
+  }) {
+    if (!activeSheet) return;
+    const newBar: SheetBlock = {
+      id: `bar_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+      type: 'bar',
+      section: 'Recursos',
+      label: rec.name,
+      current: 10,
+      max: 10,
+      barColor: /san|mana|esfor/i.test(rec.name) ? '#34517a' : '#8f2d2d',
+      maxFormula: rec.maxFormula,
+      derivedHint: rec.derivedHint,
+    };
+    const nextBlocks = recalculateDerivedBars([...activeSheet.blocks, newBar]);
+    patchSheet({ ...activeSheet, blocks: nextBlocks });
+    onNotify(`Recurso "${rec.name}" adicionado com cálculo automático.`);
   }
 
   function handleCreateCustomItem(e: React.FormEvent) {
@@ -478,6 +544,8 @@ export function CharacterSheetPanel({
       secondaryAttribute: itemAttr2,
       diceType: itemDice,
       bonus: itemBonus,
+      critMin: itemCritMin,
+      critMultiplier: itemCritMult,
       formula,
       damageLabel: 'Dano',
       damageFormula: itemDamage.trim(),
@@ -486,6 +554,8 @@ export function CharacterSheetPanel({
     patchSheet({ ...activeSheet, blocks: [...activeSheet.blocks, newBlock] });
     setItemName('');
     setItemBonus(0);
+    setItemCritMin(sheetDefaultCrit.critMin);
+    setItemCritMult(2);
     setItemDamage('');
     setItemNotes('');
     setShowItemCreator(false);
@@ -990,11 +1060,43 @@ export function CharacterSheetPanel({
                         </div>
                       )}
                     </div>
-                    <input
-                      type="text"
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="space-y-1">
+                        <span className="text-[11px] font-semibold block">Margem de Crítico</span>
+                        <select
+                          value={itemCritMin}
+                          onChange={(e) => setItemCritMin(Number(e.target.value))}
+                          className="w-full px-2 py-1.5 text-xs border vtt-border vtt-canvas"
+                        >
+                          <option value={20}>20 (Padrão)</option>
+                          <option value={19}>19–20</option>
+                          <option value={18}>18–20</option>
+                          <option value={17}>17–20</option>
+                          <option value={16}>16–20</option>
+                          <option value={15}>15–20</option>
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[11px] font-semibold block">Multiplicador</span>
+                        <select
+                          value={itemCritMult}
+                          onChange={(e) => setItemCritMult(Number(e.target.value))}
+                          className="w-full px-2 py-1.5 text-xs border vtt-border vtt-canvas"
+                        >
+                          <option value={2}>x2</option>
+                          <option value={3}>x3</option>
+                          <option value={4}>x4</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <FormulaAutocompleteInput
                       value={itemDamage}
-                      onChange={(e) => setItemDamage(e.target.value)}
-                      placeholder="Ex: 1d8 + {Força} ou 2d6"
+                      onChange={setItemDamage}
+                      sheet={activeSheet}
+                      campaignSystem={campaignSystem}
+                      mode="roll"
+                      placeholder="Ex: 1d8 + for (digite para autocompletar)"
                       className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-canvas font-mono"
                     />
                   </div>
@@ -1017,30 +1119,105 @@ export function CharacterSheetPanel({
                 </form>
               )}
 
-              {/* Quick 1-Line Add Attribute Form */}
-              <form onSubmit={handleQuickAddAttribute} className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  value={quickAttrName}
-                  onChange={(e) => setQuickAttrName(e.target.value)}
-                  placeholder="Novo atributo rápido (ex: Destreza, Luta)..."
-                  className="flex-1 min-w-0 px-2.5 py-1.5 text-xs border vtt-border vtt-surface"
-                />
-                <input
-                  type="number"
-                  value={quickAttrVal}
-                  onChange={(e) => setQuickAttrVal(Number(e.target.value))}
-                  className="w-14 px-2 py-1.5 text-xs text-center tabular-nums border vtt-border vtt-surface"
-                  title="Valor do atributo"
-                />
-                <button
-                  type="submit"
-                  disabled={!quickAttrName.trim()}
-                  className="px-2.5 py-1.5 text-xs font-semibold border vtt-border vtt-surface hover:vtt-subtle disabled:opacity-40 whitespace-nowrap shrink-0"
-                >
-                  + Atributo
-                </button>
-              </form>
+              {/* Quick 1-Line Add Attribute Form with System Autocomplete */}
+              <div className="space-y-1.5">
+                <form onSubmit={handleQuickAddAttribute} className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={quickAttrName}
+                    onChange={(e) => setQuickAttrName(e.target.value)}
+                    placeholder="Novo atributo rápido (digite 'for', 'vig', 'des'...)..."
+                    className="flex-1 min-w-0 px-2.5 py-1.5 text-xs border vtt-border vtt-surface"
+                  />
+                  <input
+                    type="number"
+                    value={quickAttrVal}
+                    onChange={(e) => setQuickAttrVal(Number(e.target.value))}
+                    className="w-14 px-2 py-1.5 text-xs text-center tabular-nums border vtt-border vtt-surface"
+                    title="Valor do atributo"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!quickAttrName.trim()}
+                    className="px-2.5 py-1.5 text-xs font-semibold border vtt-border vtt-surface hover:vtt-subtle disabled:opacity-40 whitespace-nowrap shrink-0"
+                  >
+                    + Atributo
+                  </button>
+                </form>
+
+                {quickAttrName.trim().length > 0 && quickAttrSuggestions.length > 0 && (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[10px] vtt-muted">Sugestões ({systemProfile.name}):</span>
+                    {quickAttrSuggestions.map((sug) => (
+                      <button
+                        key={sug.name}
+                        type="button"
+                        onClick={() => setQuickAttrName(sug.name)}
+                        className="px-2 py-0.5 text-[10px] border vtt-border vtt-canvas hover:vtt-subtle"
+                      >
+                        {sug.name} <span className="vtt-muted">({sug.abbr})</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* System Intelligence Summary (Detected Rules & Auto-Derived Resources) */}
+              <details className="border vtt-border vtt-canvas">
+                <summary className="px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer list-none flex items-center justify-between gap-2 hover:vtt-subtle">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 vtt-accent-text" />
+                    Sistema Detectado: {systemProfile.name}
+                  </span>
+                  <span className="text-[10px] vtt-muted font-mono">
+                    {systemProfile.baseDie} · Crít {sheetDefaultCrit.critMin}+
+                  </span>
+                </summary>
+                <div className="p-2.5 border-t vtt-border space-y-2 text-[11px]">
+                  <p className="vtt-muted leading-snug">
+                    Digite abreviações como <code className="font-mono vtt-accent-text">for</code>,{' '}
+                    <code className="font-mono vtt-accent-text">vig</code> ou{' '}
+                    <code className="font-mono vtt-accent-text">des</code> em qualquer fórmula de
+                    rolagem ou barra para autocompletar com os valores da ficha.
+                  </p>
+                  {systemProfile.derivedRules.length > 0 && (
+                    <div className="space-y-1">
+                      <span className="text-[10px] font-mono uppercase vtt-muted">
+                        Relações do Sistema
+                      </span>
+                      {systemProfile.derivedRules.map((rule) => (
+                        <div
+                          key={rule.resourceName}
+                          className="flex items-center justify-between gap-2 px-2 py-1 border vtt-border vtt-surface"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-semibold">{rule.resourceName}</span>
+                            <span className="vtt-muted"> · {rule.explanation}</span>
+                          </div>
+                          <code className="text-[10px] font-mono vtt-accent-text shrink-0">
+                            {rule.suggestedFormula}
+                          </code>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {missingBarSuggestions.length > 0 && (
+                    <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                      <span className="text-[10px] vtt-muted">Adicionar recurso automático:</span>
+                      {missingBarSuggestions.map((barRec) => (
+                        <button
+                          key={barRec.name}
+                          type="button"
+                          onClick={() => handleAddRecommendedBar(barRec)}
+                          className="px-2 py-0.5 text-[10px] font-medium border vtt-border vtt-surface hover:vtt-subtle"
+                        >
+                          + {barRec.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </details>
             </div>
           )}
         </div>
@@ -1094,7 +1271,9 @@ export function CharacterSheetPanel({
                               className="flex-1 text-xs font-bold bg-transparent border-b border-transparent focus:border-current min-w-0"
                             />
                             <div className="flex items-center gap-0.5 shrink-0">
-                              {(block.type === 'item' || block.type === 'attribute') && (
+                              {(block.type === 'item' ||
+                                block.type === 'attribute' ||
+                                block.type === 'bar') && (
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -1105,7 +1284,11 @@ export function CharacterSheetPanel({
                                   className={`p-1 ${
                                     isItemExpanded ? 'vtt-accent-text' : 'vtt-muted hover:opacity-100'
                                   }`}
-                                  title="Configurar atributo e dados desta rolagem"
+                                  title={
+                                    block.type === 'bar'
+                                      ? 'Automatizar fórmula do valor máximo desta barra'
+                                      : 'Configurar atributo, fórmula e crítico desta rolagem'
+                                  }
                                 >
                                   <SlidersHorizontal className="w-3 h-3" />
                                 </button>
@@ -1220,6 +1403,31 @@ export function CharacterSheetPanel({
                                   +5
                                 </button>
                               </div>
+                              {(block.derivedHint || block.maxFormula) && !isItemExpanded && (
+                                <p className="text-[10px] vtt-muted truncate">
+                                  {block.maxFormula
+                                    ? `Máx automático: ${block.maxFormula}`
+                                    : block.derivedHint}
+                                </p>
+                              )}
+                              {isItemExpanded && (
+                                <div className="pt-2 border-t vtt-border space-y-1.5">
+                                  <span className="text-[10px] font-semibold vtt-muted block">
+                                    Fórmula Automática do Máximo (ex: 12 + {'{Vigor}'} * 2)
+                                  </span>
+                                  <FormulaAutocompleteInput
+                                    value={block.maxFormula || ''}
+                                    onChange={(nextVal) =>
+                                      updateBlock(block.id, { maxFormula: nextVal })
+                                    }
+                                    sheet={activeSheet}
+                                    campaignSystem={campaignSystem}
+                                    mode="derived"
+                                    placeholder="Digite 'vig', 'con', 'pre' para vincular ao máximo..."
+                                    className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-surface font-mono"
+                                  />
+                                </div>
+                              )}
                             </div>
                           )}
 
@@ -1280,6 +1488,9 @@ export function CharacterSheetPanel({
                                       label: block.label,
                                       formula: autoItemFormula,
                                       blocks: activeSheet.blocks,
+                                      critMin: block.critMin ?? sheetDefaultCrit.critMin,
+                                      critMultiplier: block.critMultiplier ?? sheetDefaultCrit.critMultiplier,
+                                      fumbleMax: block.fumbleMax ?? sheetDefaultCrit.fumbleMax,
                                     })
                                   }
                                   className="px-3 py-2 text-xs font-semibold vtt-accent-btn flex items-center gap-1.5 whitespace-nowrap shrink-0"
@@ -1290,15 +1501,51 @@ export function CharacterSheetPanel({
                               </div>
 
                               {isItemExpanded && (
-                                <input
-                                  type="text"
-                                  value={block.formula || autoItemFormula}
-                                  onChange={(e) =>
-                                    updateBlock(block.id, { formula: e.target.value })
-                                  }
-                                  placeholder="Fórmula customizada (ex: 1d20 + {Força})"
-                                  className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-surface font-mono"
-                                />
+                                <div className="space-y-2 pt-1.5 border-t vtt-border">
+                                  <FormulaAutocompleteInput
+                                    value={block.formula || autoItemFormula}
+                                    onChange={(nextVal) =>
+                                      updateBlock(block.id, { formula: nextVal })
+                                    }
+                                    sheet={activeSheet}
+                                    campaignSystem={campaignSystem}
+                                    mode="roll"
+                                    placeholder="Fórmula customizada (digite 'for', 'des', 'crit'...)..."
+                                    className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-surface font-mono"
+                                  />
+                                  <div className="grid grid-cols-2 gap-1.5">
+                                    <label className="space-y-0.5">
+                                      <span className="text-[10px] vtt-muted">Margem de Crítico</span>
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        max={100}
+                                        value={block.critMin ?? sheetDefaultCrit.critMin}
+                                        onChange={(e) =>
+                                          updateBlock(block.id, {
+                                            critMin: Number(e.target.value) || undefined,
+                                          })
+                                        }
+                                        className="w-full px-2 py-1 text-xs border vtt-border vtt-surface text-center tabular-nums"
+                                      />
+                                    </label>
+                                    <label className="space-y-0.5">
+                                      <span className="text-[10px] vtt-muted">Falha Crítica (até)</span>
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        max={100}
+                                        value={block.fumbleMax ?? sheetDefaultCrit.fumbleMax}
+                                        onChange={(e) =>
+                                          updateBlock(block.id, {
+                                            fumbleMax: Number(e.target.value) || undefined,
+                                          })
+                                        }
+                                        className="w-full px-2 py-1 text-xs border vtt-border vtt-surface text-center tabular-nums"
+                                      />
+                                    </label>
+                                  </div>
+                                </div>
                               )}
                             </div>
                           )}
@@ -1325,6 +1572,13 @@ export function CharacterSheetPanel({
                                       </strong>
                                     </span>
                                   ) : null}
+                                  {(block.critMin || block.critMultiplier) && (
+                                    <span className="font-mono text-[10px] vtt-accent-text">
+                                      · Crít {block.critMin ?? 20}
+                                      {(block.critMin ?? 20) < 20 ? '–20' : ''}
+                                      {block.critMultiplier ? `/x${block.critMultiplier}` : ''}
+                                    </span>
+                                  )}
                                   <span className="font-mono text-[10px]">
                                     ({autoItemFormula})
                                   </span>
@@ -1339,6 +1593,10 @@ export function CharacterSheetPanel({
                                         label: block.label,
                                         formula: autoItemFormula,
                                         blocks: activeSheet.blocks,
+                                        critMin: block.critMin ?? sheetDefaultCrit.critMin,
+                                        critMultiplier:
+                                          block.critMultiplier ?? sheetDefaultCrit.critMultiplier,
+                                        fumbleMax: block.fumbleMax ?? sheetDefaultCrit.fumbleMax,
                                       })
                                     }
                                     className="px-3 py-1.5 text-xs font-semibold vtt-accent-btn flex items-center gap-1.5 whitespace-nowrap"
@@ -1356,6 +1614,7 @@ export function CharacterSheetPanel({
                                           label: `${block.label} (${block.damageLabel || 'Dano'})`,
                                           formula: block.damageFormula || '1d6',
                                           blocks: activeSheet.blocks,
+                                          critMultiplier: block.critMultiplier,
                                         })
                                       }
                                       className="px-2.5 py-1.5 text-xs font-semibold border vtt-border vtt-surface hover:vtt-subtle flex items-center gap-1 whitespace-nowrap"
@@ -1474,13 +1733,70 @@ export function CharacterSheetPanel({
                                         </div>
                                       )}
                                     </div>
-                                    <input
-                                      type="text"
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                      <label className="space-y-0.5">
+                                        <span className="text-[10px] vtt-muted">Margem Crítico</span>
+                                        <select
+                                          value={block.critMin ?? sheetDefaultCrit.critMin}
+                                          onChange={(e) =>
+                                            updateBlock(block.id, {
+                                              critMin: Number(e.target.value),
+                                            })
+                                          }
+                                          className="w-full px-2 py-1 text-xs border vtt-border vtt-surface"
+                                        >
+                                          <option value={20}>20 (Padrão)</option>
+                                          <option value={19}>19–20</option>
+                                          <option value={18}>18–20</option>
+                                          <option value={17}>17–20</option>
+                                          <option value={16}>16–20</option>
+                                          <option value={15}>15–20</option>
+                                        </select>
+                                      </label>
+                                      <label className="space-y-0.5">
+                                        <span className="text-[10px] vtt-muted">Multiplicador</span>
+                                        <select
+                                          value={block.critMultiplier ?? 2}
+                                          onChange={(e) =>
+                                            updateBlock(block.id, {
+                                              critMultiplier: Number(e.target.value),
+                                            })
+                                          }
+                                          className="w-full px-2 py-1 text-xs border vtt-border vtt-surface"
+                                        >
+                                          <option value={2}>x2</option>
+                                          <option value={3}>x3</option>
+                                          <option value={4}>x4</option>
+                                        </select>
+                                      </label>
+                                    </div>
+
+                                    <div className="space-y-1">
+                                      <span className="text-[10px] vtt-muted block">
+                                        Fórmula de Ataque / Teste (autocompleta)
+                                      </span>
+                                      <FormulaAutocompleteInput
+                                        value={block.formula || autoItemFormula}
+                                        onChange={(nextVal) =>
+                                          updateBlock(block.id, { formula: nextVal })
+                                        }
+                                        sheet={activeSheet}
+                                        campaignSystem={campaignSystem}
+                                        mode="roll"
+                                        placeholder="Ex: 1d20 + {Força} crit:19"
+                                        className="w-full px-2 py-1.5 text-xs border vtt-border vtt-surface font-mono"
+                                      />
+                                    </div>
+
+                                    <FormulaAutocompleteInput
                                       value={block.damageFormula || ''}
-                                      onChange={(e) =>
-                                        updateBlock(block.id, { damageFormula: e.target.value })
+                                      onChange={(nextVal) =>
+                                        updateBlock(block.id, { damageFormula: nextVal })
                                       }
-                                      placeholder="Ex: 1d8 + {Força}"
+                                      sheet={activeSheet}
+                                      campaignSystem={campaignSystem}
+                                      mode="roll"
+                                      placeholder="Ex: 1d8 + for"
                                       className="w-full px-2 py-1.5 text-xs border vtt-border vtt-surface font-mono"
                                     />
                                   </div>

@@ -748,14 +748,49 @@ function buildBlocksFromData(
         const norm = normalizeStr(label);
         if (norm && !usedKeys.has(`attr:${norm}`)) {
           usedKeys.add(`attr:${norm}`);
-          blocks.push({
-            id: nextId(),
-            type: 'attribute',
-            section: 'Combate',
-            label,
-            value: 0,
-            formula: diceLine[2].replace(/\s+/g, ' '),
-          });
+          const critMatch =
+            /(?:crit(?:ico)?\s*[:=]?\s*)?(\d{1,2})\s*(?:[-–]\s*20)?\s*(?:\/\s*x(\d))?/i.exec(
+              line
+            );
+          const multOnlyMatch = /\bx([234])\b/i.exec(line);
+          const parsedCritMin =
+            critMatch && Number(critMatch[1]) >= 15 && Number(critMatch[1]) <= 20
+              ? Number(critMatch[1])
+              : undefined;
+          const parsedCritMult = critMatch?.[2]
+            ? Number(critMatch[2])
+            : multOnlyMatch
+              ? Number(multOnlyMatch[1])
+              : undefined;
+          const rawDiceExpr = diceLine[2].replace(/\s+/g, ' ').trim();
+          const looksLikeAttackOrDamage =
+            /d(4|6|8|10|12)\b/i.test(rawDiceExpr) || Boolean(parsedCritMin || parsedCritMult);
+
+          if (looksLikeAttackOrDamage) {
+            const baseDie = system.id === 'coc' ? '1d100' : system.id === 'cyberpunk' ? '1d10' : '1d20';
+            blocks.push({
+              id: nextId(),
+              type: 'item',
+              section: 'Combate',
+              label,
+              diceType: baseDie,
+              formula: baseDie,
+              damageLabel: 'Dano',
+              damageFormula: rawDiceExpr,
+              critMin: parsedCritMin,
+              critMultiplier: parsedCritMult,
+            });
+          } else {
+            blocks.push({
+              id: nextId(),
+              type: 'attribute',
+              section: 'Combate',
+              label,
+              value: 0,
+              diceType: system.id === 'coc' ? '1d100' : '1d20',
+              formula: rawDiceExpr,
+            });
+          }
           continue;
         }
       }
@@ -780,6 +815,19 @@ function buildBlocksFromData(
           if (usedKeys.has(`bar:${norm}`)) continue;
           usedKeys.add(`bar:${norm}`);
           const max = Math.max(1, num);
+          const derivedHint = /vida|pv|hp|vital/.test(norm)
+            ? system.id === 'ordem'
+              ? 'Escala com Vigor'
+              : system.id === 'coc'
+                ? 'Escala com Constituição e Tamanho'
+                : 'Escala com Constituição'
+            : /san|sanidade/.test(norm)
+              ? system.id === 'coc'
+                ? 'Baseada no Poder'
+                : 'Escala com Presença / Vontade'
+              : /esforco|pe|mana|pm/.test(norm)
+                ? 'Escala com atributo mental / Presença'
+                : undefined;
           blocks.push({
             id: nextId(),
             type: 'bar',
@@ -788,6 +836,7 @@ function buildBlocksFromData(
             current: max,
             max,
             barColor: chooseBarColor(norm),
+            ...(derivedHint ? { derivedHint } : {}),
           });
         } else if (COUNTER_KEYWORDS.test(norm)) {
           if (usedKeys.has(`cnt:${norm}`)) continue;
@@ -810,12 +859,21 @@ function buildBlocksFromData(
           if (system.useDndAbilityMod && primary && num >= 3 && num <= 30) {
             value = Math.floor((num - 10) / 2);
           }
+          const inferredDice =
+            system.id === 'coc'
+              ? '1d100'
+              : system.id === 'cyberpunk' || system.id === 'vtm'
+                ? '1d10'
+                : system.id === 'savage'
+                  ? '1d6'
+                  : '1d20';
           blocks.push({
             id: nextId(),
             type: 'attribute',
             section: primary ? 'Atributos' : combat ? 'Combate' : 'Perícias',
             label,
             value,
+            diceType: inferredDice,
             formula: system.defaultFormula(label, primary),
           });
         }

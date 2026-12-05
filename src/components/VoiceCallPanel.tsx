@@ -3,8 +3,10 @@ import {
   Camera,
   CameraOff,
   ChevronDown,
+  Compass,
   Ear,
   Headphones,
+  Link2,
   Lock,
   Mic,
   MicOff,
@@ -109,6 +111,10 @@ export function VoiceCallPanel({
   const [newChannelAmbience, setNewChannelAmbience] =
     useState<VoiceSubgroupAmbience>('none');
   const [draggingSpatialUid, setDraggingSpatialUid] = useState<string | null>(null);
+  const [optimisticSpatial, setOptimisticSpatial] = useState<boolean | null>(null);
+  const [optimisticSyncTokens, setOptimisticSyncTokens] = useState<boolean | null>(null);
+  const [spatialError, setSpatialError] = useState<string | null>(null);
+  const [spatialBusy, setSpatialBusy] = useState(false);
   const radarRef = useRef<HTMLDivElement | null>(null);
 
   const isGM = role === 'gm';
@@ -118,13 +124,50 @@ export function VoiceCallPanel({
   const participants = liveCallState?.participants || [];
   const activeWhisper = liveCallState?.activeWhisper || null;
 
+  const myParticipant = participants.find((p) => p.uid === currentUid);
+  const spatialEnabled =
+    optimisticSpatial !== null
+      ? optimisticSpatial
+      : Boolean(liveCallState?.spatialAudioEnabled);
+  const syncSpatialWithTokens =
+    optimisticSyncTokens !== null
+      ? optimisticSyncTokens
+      : liveCallState
+        ? Boolean(liveCallState.syncSpatialWithTokens)
+        : true;
+  const effectiveSpatialForMe =
+    engineSnap.spatialLocalOverride !== null
+      ? engineSnap.spatialLocalOverride
+      : spatialEnabled;
+
+  // Clear optimistic overrides once Firestore confirms
+  useEffect(() => {
+    if (
+      optimisticSpatial !== null &&
+      liveCallState &&
+      Boolean(liveCallState.spatialAudioEnabled) === optimisticSpatial
+    ) {
+      setOptimisticSpatial(null);
+    }
+  }, [liveCallState?.spatialAudioEnabled, optimisticSpatial, liveCallState]);
+
+  useEffect(() => {
+    if (
+      optimisticSyncTokens !== null &&
+      liveCallState &&
+      Boolean(liveCallState.syncSpatialWithTokens) === optimisticSyncTokens
+    ) {
+      setOptimisticSyncTokens(null);
+    }
+  }, [liveCallState?.syncSpatialWithTokens, optimisticSyncTokens, liveCallState]);
+
   useEffect(() => {
     return voiceCallEngine.subscribe(setEngineSnap);
   }, []);
 
   useEffect(() => {
-    voiceCallEngine.syncExternalContext(liveCallState, sceneTokens);
-  }, [liveCallState, sceneTokens]);
+    voiceCallEngine.syncExternalContext(liveCallState, sceneTokens, currentUid);
+  }, [liveCallState, sceneTokens, currentUid]);
 
   useEffect(() => {
     let mounted = true;
@@ -242,22 +285,138 @@ export function VoiceCallPanel({
 
   const handleLinkTokenToParticipant = async (
     participantUid: string,
-    tokenId: string
+    tokenId: string,
+    enableWebcam = true
   ) => {
-    await updateLiveCallStateDoc(campaignId, gmUid, (prev) => ({
-      ...prev,
-      participants: prev.participants.map((p) =>
-        p.uid === participantUid
-          ? {
-              ...p,
-              linkedTokenId: tokenId || '',
-              showWebcamOnToken: Boolean(tokenId),
-            }
-          : p
-      ),
-    }));
-    if (tokenId && onBindTokenWebcam) {
-      onBindTokenWebcam(tokenId, participantUid, true);
+    if (participantUid === currentUid) {
+      voiceCallEngine.setSpatialLocalListenerToken(tokenId || '');
+    }
+    try {
+      setSpatialError(null);
+      await updateLiveCallStateDoc(campaignId, gmUid, (prev) => ({
+        ...prev,
+        participants: prev.participants.map((p) =>
+          p.uid === participantUid
+            ? {
+                ...p,
+                linkedTokenId: tokenId || '',
+                showWebcamOnToken: enableWebcam
+                  ? Boolean(tokenId)
+                  : p.showWebcamOnToken && Boolean(tokenId),
+              }
+            : p
+        ),
+      }));
+      if (enableWebcam && tokenId && onBindTokenWebcam) {
+        onBindTokenWebcam(tokenId, participantUid, true);
+      }
+    } catch (err) {
+      setSpatialError(
+        err instanceof Error ? err.message : 'Não foi possível vincular o token.'
+      );
+    }
+  };
+
+  const handleToggleSpatialAudio = async () => {
+    if (!isGM) {
+      // Players can toggle local 3D spatial listening directly
+      voiceCallEngine.setSpatialLocalOverride(!effectiveSpatialForMe);
+      return;
+    }
+    const nextVal = !spatialEnabled;
+    setOptimisticSpatial(nextVal);
+    setSpatialError(null);
+    setSpatialBusy(true);
+    voiceCallEngine.setSpatialLocalOverride(null);
+    try {
+      await updateLiveCallStateDoc(campaignId, gmUid, (prev) => ({
+        ...prev,
+        spatialAudioEnabled: nextVal,
+        // Ensure token sync stays active when turning spatial audio ON for the first time
+        syncSpatialWithTokens:
+          nextVal && prev.syncSpatialWithTokens === undefined
+            ? true
+            : prev.syncSpatialWithTokens,
+      }));
+    } catch (err) {
+      setOptimisticSpatial(null);
+      // Still enable locally so the GM never gets blocked even if offline/rules lag
+      voiceCallEngine.setSpatialLocalOverride(nextVal);
+      setSpatialError(
+        err instanceof Error
+          ? `Ativado localmente (erro ao sincronizar sala: ${err.message})`
+          : 'Ativado localmente.'
+      );
+    } finally {
+      setSpatialBusy(false);
+    }
+  };
+
+  const handleToggleSyncSpatialWithTokens = async () => {
+    if (!isGM) return;
+    const nextVal = !syncSpatialWithTokens;
+    setOptimisticSyncTokens(nextVal);
+    setSpatialError(null);
+    try {
+      await updateLiveCallStateDoc(campaignId, gmUid, (prev) => ({
+        ...prev,
+        syncSpatialWithTokens: nextVal,
+      }));
+    } catch (err) {
+      setOptimisticSyncTokens(null);
+      setSpatialError(
+        err instanceof Error ? err.message : 'Erro ao alternar sincronização com tokens.'
+      );
+    }
+  };
+
+  const handleAutoLinkTokensByName = async () => {
+    if (!isGM || availableTokens.length === 0 || participants.length === 0) return;
+    const norm = (s: string) =>
+      s
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim();
+
+    const usedTokenIds = new Set<string>();
+    const nextMap = new Map<string, string>();
+
+    for (const p of participants) {
+      if (p.linkedTokenId && availableTokens.some((t) => t.id === p.linkedTokenId)) {
+        usedTokenIds.add(p.linkedTokenId);
+        continue;
+      }
+      const pName = norm(p.displayName);
+      const match = availableTokens.find((t) => {
+        if (usedTokenIds.has(t.id)) return false;
+        const tName = norm(t.name);
+        return (
+          tName === pName ||
+          tName.includes(pName) ||
+          pName.includes(tName)
+        );
+      });
+      if (match) {
+        usedTokenIds.add(match.id);
+        nextMap.set(p.uid, match.id);
+      }
+    }
+
+    if (nextMap.size === 0) return;
+    try {
+      setSpatialError(null);
+      await updateLiveCallStateDoc(campaignId, gmUid, (prev) => ({
+        ...prev,
+        participants: prev.participants.map((p) => {
+          const matchedId = nextMap.get(p.uid);
+          return matchedId ? { ...p, linkedTokenId: matchedId } : p;
+        }),
+      }));
+    } catch (err) {
+      setSpatialError(
+        err instanceof Error ? err.message : 'Erro ao vincular tokens automaticamente.'
+      );
     }
   };
 
@@ -936,94 +1095,367 @@ export function VoiceCallPanel({
         </div>
       </details>
 
-      {/* 5. SETOR: SOM ESPACIAL 3D (PANNERNODE HRTF) */}
+      {/* 5. SETOR: SOM ESPACIAL 3D & PROXIMIDADE 360° POR TOKEN */}
       <details className="group rounded border vtt-border vtt-surface overflow-hidden">
         <summary className="cursor-pointer list-none px-3 py-2.5 flex items-center justify-between font-semibold select-none hover:bg-black/5">
           <span className="inline-flex items-center gap-2">
-            <Sliders className="w-3.5 h-3.5 vtt-accent" />
-            Som Espacial 3D & Direção da Voz
+            <Compass className="w-3.5 h-3.5 vtt-accent" />
+            Som Espacial 3D & Proximidade 360°
+            {effectiveSpatialForMe && (
+              <span className="text-[10px] font-mono text-emerald-400">· ATIVO</span>
+            )}
           </span>
           <ChevronDown className="w-3.5 h-3.5 vtt-muted transition-transform group-open:rotate-180" />
         </summary>
 
-        <div className="p-3 pt-2 border-t vtt-border space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px]">Ativar Áudio Espacial 3D (HRTF)</span>
-            <input
-              type="checkbox"
-              disabled={!isGM}
-              checked={Boolean(liveCallState?.spatialAudioEnabled)}
-              onChange={(e) =>
-                void updateLiveCallStateDoc(campaignId, gmUid, (prev) => ({
-                  ...prev,
-                  spatialAudioEnabled: e.target.checked,
-                }))
-              }
-            />
-          </div>
-
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px]">
-              Sincronizar automaticamente com Tokens do Mapa
+        <div className="p-3 pt-2.5 border-t vtt-border space-y-3">
+          {/* Toggle Principal: Ativar/Desativar Áudio Espacial 3D */}
+          <button
+            type="button"
+            disabled={spatialBusy}
+            onClick={() => void handleToggleSpatialAudio()}
+            className={`w-full px-3 py-2 rounded border text-left flex items-center justify-between gap-2 transition-colors ${
+              effectiveSpatialForMe
+                ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200'
+                : 'vtt-border vtt-subtle hover:bg-black/15'
+            }`}
+          >
+            <div className="min-w-0">
+              <p className="text-xs font-semibold">
+                {effectiveSpatialForMe
+                  ? 'Áudio Espacial 3D (HRTF 360°) Ativado'
+                  : 'Ativar Áudio Espacial 3D (Proximidade 360°)'}
+              </p>
+              <p className="text-[10px] vtt-muted">
+                {isGM
+                  ? 'Controla o áudio espacial binaural para toda a mesa'
+                  : spatialEnabled
+                    ? 'Ativo na mesa · clique para alternar no seu fone'
+                    : 'Clique para testar no seu fone ou aguarde o Mestre ativar'}
+              </p>
+            </div>
+            <span
+              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                effectiveSpatialForMe ? 'bg-emerald-500' : 'bg-zinc-600'
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                  effectiveSpatialForMe ? 'translate-x-4.5' : 'translate-x-1'
+                }`}
+              />
             </span>
-            <input
-              type="checkbox"
-              disabled={!isGM}
-              checked={Boolean(liveCallState?.syncSpatialWithTokens)}
-              onChange={(e) =>
-                void updateLiveCallStateDoc(campaignId, gmUid, (prev) => ({
-                  ...prev,
-                  syncSpatialWithTokens: e.target.checked,
-                }))
+          </button>
+
+          {spatialError && (
+            <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded px-2.5 py-1.5">
+              {spatialError}
+            </p>
+          )}
+
+          {/* Modo de Posicionamento: Tokens do Mapa vs Radar Manual */}
+          <button
+            type="button"
+            disabled={!isGM}
+            onClick={() => void handleToggleSyncSpatialWithTokens()}
+            className={`w-full px-2.5 py-2 rounded border text-left flex items-center justify-between gap-2 transition-colors ${
+              !isGM ? 'opacity-70 cursor-default' : 'cursor-pointer hover:bg-black/10'
+            } ${
+              syncSpatialWithTokens
+                ? 'border-[var(--vtt-accent)]/50 bg-[var(--vtt-accent)]/10'
+                : 'vtt-border'
+            }`}
+          >
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium">
+                Proximidade 360° baseada nos Tokens do Mapa
+              </p>
+              <p className="text-[10px] vtt-muted">
+                {syncSpatialWithTokens
+                  ? 'Mover tokens no tabletop move a voz em 360° ao vivo'
+                  : 'Usando coordenadas manuais do radar abaixo'}
+              </p>
+            </div>
+            <span
+              className={`relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full transition-colors ${
+                syncSpatialWithTokens ? 'bg-[var(--vtt-accent)]' : 'bg-zinc-600'
+              }`}
+            >
+              <span
+                className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                  syncSpatialWithTokens ? 'translate-x-4' : 'translate-x-1'
+                }`}
+              />
+            </span>
+          </button>
+
+          {/* Ponto de Escuta 360° (Meu Token no Mapa — Mestre ou Jogador) */}
+          <div className="p-2.5 rounded border vtt-border vtt-subtle space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-[10px] font-mono uppercase vtt-muted flex items-center gap-1">
+                <Ear className="w-3 h-3 vtt-accent" />
+                {isGM
+                  ? 'Meu Token de Escuta / Fala (Mestre ou NPC)'
+                  : 'Meu Token no Mapa (Origem da Sua Voz)'}
+              </label>
+            </div>
+            <select
+              value={
+                engineSnap.spatialLocalListenerTokenId ||
+                myParticipant?.linkedTokenId ||
+                ''
               }
-            />
+              onChange={(e) => {
+                const tokenId = e.target.value;
+                voiceCallEngine.setSpatialLocalListenerToken(tokenId);
+                if (myParticipant) {
+                  void handleLinkTokenToParticipant(currentUid, tokenId, false);
+                }
+              }}
+              className="vtt-input w-full rounded px-2 py-1.5 text-xs"
+            >
+              <option value="">
+                {isGM
+                  ? 'Centro do Mapa / Posição do Radar (Mestre Onipresente)'
+                  : 'Selecionar seu token no mapa...'}
+              </option>
+              {availableTokens.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name} ({Math.round(t.x * 100)}%, {Math.round(t.y * 100)}%)
+                </option>
+              ))}
+            </select>
+            <p className="text-[10px] vtt-muted">
+              {isGM
+                ? 'Escolha um token de NPC ou guia para ouvir e falar em 360° a partir dele.'
+                : 'A direção e distância das vozes serão calculadas a partir deste token.'}
+            </p>
           </div>
 
-          {/* Radar 2D interativo para o Mestre mover a posição sonora de cada player */}
+          {/* Vínculo de Tokens por Participante (Mestre adapta qual token é de cada player) */}
+          {participants.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-mono uppercase vtt-muted">
+                  Tokens na Proximidade ({participants.length})
+                </span>
+                {isGM && availableTokens.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleAutoLinkTokensByName()}
+                    className="text-[10px] font-medium vtt-accent hover:underline inline-flex items-center gap-1"
+                  >
+                    <Link2 className="w-3 h-3" />
+                    Auto-vincular por nome
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                {participants.map((p) => {
+                  const isSelf = p.uid === currentUid;
+                  const tel = engineSnap.spatialPeerTelemetry[p.uid];
+                  const canEditToken = isGM || isSelf;
+                  return (
+                    <div
+                      key={`spatial_link_${p.uid}`}
+                      className="p-2 rounded border vtt-border bg-black/15 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium truncate">
+                          {p.displayName}
+                          {isSelf ? ' (Você)' : p.role === 'gm' ? ' · Mestre' : ''}
+                        </span>
+                        {!isSelf && tel && effectiveSpatialForMe && (
+                          <span
+                            className={`text-[10px] font-mono tabular-nums shrink-0 ${
+                              tel.outOfRange ? 'text-amber-400' : 'text-emerald-400'
+                            }`}
+                          >
+                            {tel.directionLabel} · {Math.round(tel.gainFactor * 100)}%
+                          </span>
+                        )}
+                      </div>
+                      {canEditToken && (
+                        <select
+                          value={
+                            isSelf
+                              ? engineSnap.spatialLocalListenerTokenId ||
+                                p.linkedTokenId ||
+                                ''
+                              : p.linkedTokenId || ''
+                          }
+                          onChange={(e) =>
+                            void handleLinkTokenToParticipant(p.uid, e.target.value, false)
+                          }
+                          className="vtt-input w-full rounded px-2 py-1 text-[11px]"
+                        >
+                          <option value="">Sem token (usar radar 2D)</option>
+                          {availableTokens.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              Token: {t.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Alcance de Proximidade (Raio de Escuta) + Testar 360° */}
+          <div className="p-2.5 rounded border vtt-border vtt-subtle space-y-2">
+            <div>
+              <div className="flex items-center justify-between text-[11px] mb-1">
+                <span>Alcance da Voz (Raio de Proximidade)</span>
+                <span className="font-mono tabular-nums vtt-muted">
+                  {Math.round(engineSnap.spatialProximityRadius * 100)}% do mapa
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.15}
+                max={1}
+                step={0.05}
+                value={engineSnap.spatialProximityRadius}
+                onChange={(e) =>
+                  voiceCallEngine.setSpatialProximityRadius(Number(e.target.value))
+                }
+                className="w-full accent-[var(--vtt-accent)]"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <label className="inline-flex items-center gap-1.5 text-[11px] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={engineSnap.spatialMuteOutOfRange}
+                  onChange={(e) =>
+                    voiceCallEngine.setSpatialMuteOutOfRange(e.target.checked)
+                  }
+                  className="accent-[var(--vtt-accent)]"
+                />
+                Silenciar fora do raio
+              </label>
+
+              <button
+                type="button"
+                onClick={() => voiceCallEngine.playSpatial360Test()}
+                className="px-2.5 py-1 rounded border vtt-border hover:bg-black/15 text-[11px] font-medium inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+                title="Reproduz um som orbitando 360° nos fones para confirmar o áudio binaural HRTF"
+              >
+                <Headphones className="w-3 h-3 vtt-accent" />
+                Testar 360°
+              </button>
+            </div>
+          </div>
+
+          {/* Radar 2D 360° (Espelha os tokens ao vivo ou permite arrastar no modo manual) */}
           <div
             ref={radarRef}
             onPointerMove={handleRadarPointerMove}
             onPointerUp={() => setDraggingSpatialUid(null)}
             onPointerLeave={() => setDraggingSpatialUid(null)}
-            className="relative w-full h-40 rounded border vtt-border bg-black/40 overflow-hidden select-none"
+            className="relative w-full h-44 rounded border vtt-border bg-black/45 overflow-hidden select-none"
           >
-            {/* Grade do Radar */}
+            {/* Grade direcional N/S/L/O */}
             <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
-              <div className="w-24 h-24 rounded-full border border-white/10" />
-              <div className="absolute w-36 h-36 rounded-full border border-white/10" />
+              <div className="w-full h-px bg-white/5" />
+              <div className="absolute h-full w-px bg-white/5" />
+              <div className="absolute w-24 h-24 rounded-full border border-white/10" />
+              <div className="absolute w-40 h-40 rounded-full border border-white/10" />
             </div>
+            <span className="absolute top-1 left-1/2 -translate-x-1/2 text-[9px] font-mono text-white/35 pointer-events-none">
+              FRENTE
+            </span>
+            <span className="absolute bottom-1 left-1/2 -translate-x-1/2 text-[9px] font-mono text-white/35 pointer-events-none">
+              ATRÁS
+            </span>
+            <span className="absolute left-1.5 top-1/2 -translate-y-1/2 text-[9px] font-mono text-white/35 pointer-events-none">
+              ESQ
+            </span>
+            <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[9px] font-mono text-white/35 pointer-events-none">
+              DIR
+            </span>
+
+            {/* Anel visual do raio de escuta ao redor do ouvinte */}
+            {(() => {
+              const myTokenId =
+                engineSnap.spatialLocalListenerTokenId || myParticipant?.linkedTokenId;
+              const myToken =
+                syncSpatialWithTokens && myTokenId
+                  ? availableTokens.find((t) => t.id === myTokenId)
+                  : null;
+              const lx = myToken ? myToken.x : myParticipant?.spatialX ?? 0.5;
+              const ly = myToken ? myToken.y : myParticipant?.spatialY ?? 0.5;
+              const diameterPct = Math.min(200, engineSnap.spatialProximityRadius * 200);
+              return (
+                <div
+                  className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-dashed border-emerald-400/45 bg-emerald-500/5 pointer-events-none transition-all duration-150"
+                  style={{
+                    left: `${lx * 100}%`,
+                    top: `${ly * 100}%`,
+                    width: `${diameterPct}%`,
+                    aspectRatio: '1 / 1',
+                  }}
+                />
+              );
+            })()}
 
             {participants.map((p) => {
+              const isSelf = p.uid === currentUid;
               const speaking = Boolean(engineSnap.speakingByUid[p.uid] || p.isSpeaking);
+              const tokenId = isSelf
+                ? engineSnap.spatialLocalListenerTokenId || p.linkedTokenId
+                : p.linkedTokenId;
+              const linkedToken =
+                syncSpatialWithTokens && tokenId
+                  ? availableTokens.find((t) => t.id === tokenId)
+                  : null;
+              const posX = linkedToken ? linkedToken.x : p.spatialX ?? 0.5;
+              const posY = linkedToken ? linkedToken.y : p.spatialY ?? 0.5;
+              const canDrag = isGM && !linkedToken;
+
               return (
                 <div
                   key={p.uid}
                   onPointerDown={(e) => {
-                    if (!isGM) return;
+                    if (!canDrag) return;
                     e.stopPropagation();
                     setDraggingSpatialUid(p.uid);
                   }}
                   style={{
-                    left: `${(p.spatialX ?? 0.5) * 100}%`,
-                    top: `${(p.spatialY ?? 0.5) * 100}%`,
+                    left: `${Math.max(0.06, Math.min(0.94, posX)) * 100}%`,
+                    top: `${Math.max(0.08, Math.min(0.92, posY)) * 100}%`,
                   }}
-                  className={`absolute -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-shadow ${
-                    isGM ? 'cursor-grab active:cursor-grabbing' : ''
+                  title={
+                    linkedToken
+                      ? `${p.displayName} (sincronizado ao token ${linkedToken.name})`
+                      : p.displayName
+                  }
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded text-[10px] font-semibold border transition-all duration-100 ${
+                    canDrag ? 'cursor-grab active:cursor-grabbing' : ''
                   } ${
-                    speaking
-                      ? 'border-emerald-400 bg-emerald-600 text-white shadow-[0_0_10px_#10b981]'
-                      : 'vtt-border vtt-surface'
+                    isSelf
+                      ? 'border-sky-400 bg-sky-600/90 text-white'
+                      : speaking
+                        ? 'border-emerald-400 bg-emerald-600 text-white shadow-[0_0_10px_#10b981]'
+                        : 'vtt-border vtt-surface'
                   }`}
                 >
-                  {p.displayName.slice(0, 10)}
+                  {isSelf ? 'Você' : p.displayName.slice(0, 10)}
                 </div>
               );
             })}
           </div>
           <p className="text-[10px] vtt-muted">
-            {isGM
-              ? 'Arraste o nome de cada jogador no radar (ou mova o token dele no mapa) para posicionar de onde a voz dele sai nos fones.'
-              : 'O Mestre controla a posição espacial 3D da mesa.'}
+            {syncSpatialWithTokens
+              ? 'Use fones de ouvido! Ao mover os tokens vinculados no mapa, a voz se desloca em 360° e diminui com a distância.'
+              : isGM
+                ? 'Modo radar manual: arraste os participantes acima para posicionar de onde a voz sai.'
+                : 'O Mestre está posicionando as vozes pelo radar 3D.'}
           </p>
         </div>
       </details>

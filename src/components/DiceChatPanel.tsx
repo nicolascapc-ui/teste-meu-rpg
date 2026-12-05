@@ -1,17 +1,22 @@
 import { useState } from 'react';
 import { Dices, Eye, EyeOff, Send, Sparkles } from 'lucide-react';
-import type { DiceRoll, PublicRollSummary } from '../types/vtt';
+import type { CharacterSheet, DiceRoll, PublicRollSummary } from '../types/vtt';
 import type { RollMode } from '../lib/diceEngine';
+import { FormulaAutocompleteInput } from './FormulaAutocompleteInput';
 
 interface DiceChatPanelProps {
   rolls: Array<DiceRoll | PublicRollSummary>;
   isGM: boolean;
+  activeSheet?: CharacterSheet | null;
+  campaignSystem?: string;
   onExecuteInput: (params: {
     input: string;
     label?: string;
     mode: RollMode;
     explode: boolean;
     visibility: 'public' | 'gm_only';
+    extraBonus?: number;
+    critMin?: number;
   }) => Promise<void>;
 }
 
@@ -26,11 +31,19 @@ const QUICK_DICE = [
   { label: '5d10>=6', formula: '5d10>=6' },
 ];
 
-export function DiceChatPanel({ rolls, isGM, onExecuteInput }: DiceChatPanelProps) {
+export function DiceChatPanel({
+  rolls,
+  isGM,
+  activeSheet = null,
+  campaignSystem,
+  onExecuteInput,
+}: DiceChatPanelProps) {
   const [input, setInput] = useState('');
   const [mode, setMode] = useState<RollMode>('normal');
   const [explode, setExplode] = useState(false);
   const [visibility, setVisibility] = useState<'public' | 'gm_only'>('public');
+  const [extraBonus, setExtraBonus] = useState<number>(0);
+  const [critMin, setCritMin] = useState<number>(20);
   const [rollingKey, setRollingKey] = useState<string | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -38,21 +51,36 @@ export function DiceChatPanel({ rolls, isGM, onExecuteInput }: DiceChatPanelProp
     if (!input.trim()) return;
     const text = input.trim();
     setInput('');
-    await onExecuteInput({ input: text, mode, explode, visibility });
+    await onExecuteInput({
+      input: text,
+      mode,
+      explode,
+      visibility,
+      extraBonus: extraBonus || undefined,
+      critMin: critMin !== 20 ? critMin : undefined,
+    });
   }
 
   async function handleQuickRoll(formula: string, label: string) {
     setRollingKey(label);
     window.setTimeout(() => setRollingKey(null), 500);
-    await onExecuteInput({ input: formula, label, mode, explode, visibility });
+    await onExecuteInput({
+      input: formula,
+      label,
+      mode,
+      explode,
+      visibility,
+      extraBonus: extraBonus || undefined,
+      critMin: critMin !== 20 ? critMin : undefined,
+    });
   }
 
   function getOutcomeLabel(outcome: string): { text: string; toneClass: string } | null {
     switch (outcome) {
       case 'crit':
-        return { text: 'CRÍTICO', toneClass: 'text-emerald-700 dark:text-emerald-400 font-bold' };
+        return { text: 'CRÍTICO', toneClass: 'text-emerald-600 dark:text-emerald-400 font-bold' };
       case 'fumble':
-        return { text: 'DESASTRE', toneClass: 'text-red-700 dark:text-red-400 font-bold' };
+        return { text: 'FALHA CRÍTICA', toneClass: 'text-red-600 dark:text-red-400 font-bold' };
       case 'success':
         return { text: 'SUCESSO', toneClass: 'text-emerald-700 dark:text-emerald-400 font-semibold' };
       case 'failure':
@@ -111,7 +139,9 @@ export function DiceChatPanel({ rolls, isGM, onExecuteInput }: DiceChatPanelProp
             type="button"
             onClick={() => setExplode((v) => !v)}
             className={`px-2.5 py-1.5 border flex items-center gap-1 whitespace-nowrap ${
-              explode ? 'vtt-accent-btn border-transparent font-semibold' : 'vtt-surface vtt-border vtt-muted'
+              explode
+                ? 'vtt-accent-btn border-transparent font-semibold'
+                : 'vtt-surface vtt-border vtt-muted'
             }`}
             title="Ativar dados explosivos (!)"
           >
@@ -142,6 +172,59 @@ export function DiceChatPanel({ rolls, isGM, onExecuteInput }: DiceChatPanelProp
             )}
           </button>
         </div>
+
+        {/* Quick Bonus / Debuff & Critical Margin Bar */}
+        <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+          <div className="flex items-center justify-between gap-1 px-2 py-1 border vtt-border vtt-surface">
+            <span className="vtt-muted whitespace-nowrap">Bônus/Debuff</span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setExtraBonus((v) => Math.max(-20, v - 1))}
+                className="px-1.5 py-0.5 border vtt-border hover:vtt-subtle tabular-nums"
+                aria-label="Diminuir bônus"
+              >
+                -
+              </button>
+              <span
+                className={`min-w-[26px] text-center font-mono font-bold tabular-nums ${
+                  extraBonus > 0
+                    ? 'text-emerald-500'
+                    : extraBonus < 0
+                      ? 'text-rose-400'
+                      : 'vtt-muted'
+                }`}
+              >
+                {extraBonus > 0 ? `+${extraBonus}` : extraBonus}
+              </span>
+              <button
+                type="button"
+                onClick={() => setExtraBonus((v) => Math.min(30, v + 1))}
+                className="px-1.5 py-0.5 border vtt-border hover:vtt-subtle tabular-nums"
+                aria-label="Aumentar bônus"
+              >
+                +
+              </button>
+            </div>
+          </div>
+
+          <label className="flex items-center justify-between gap-1.5 px-2 py-1 border vtt-border vtt-surface">
+            <span className="vtt-muted whitespace-nowrap">Crítico</span>
+            <select
+              value={critMin}
+              onChange={(e) => setCritMin(Number(e.target.value))}
+              className="bg-transparent font-mono font-semibold text-xs focus:outline-none text-right"
+              title="Margem de acerto crítico no d20"
+            >
+              <option value={20}>20</option>
+              <option value={19}>19–20</option>
+              <option value={18}>18–20</option>
+              <option value={17}>17–20</option>
+              <option value={16}>16–20</option>
+              <option value={15}>15–20</option>
+            </select>
+          </label>
+        </div>
       </div>
 
       {/* Clean Chronological Feed */}
@@ -151,21 +234,28 @@ export function DiceChatPanel({ rolls, isGM, onExecuteInput }: DiceChatPanelProp
             <Dices className="w-7 h-7 mx-auto vtt-muted" />
             <p className="text-xs font-semibold">Rolador Universal</p>
             <p className="text-[11px] vtt-muted leading-relaxed">
-              Funciona com qualquer sistema: clique nos dados acima, role direto da ficha ou digite{' '}
-              <code>1d20+4</code>, <code>1d100&lt;=65</code>, <code>3d20kh1+5</code>,{' '}
-              <code>4d6!</code> ou <code>6d10&gt;=6</code>.
+              Funciona com qualquer sistema: digite <code>1d20 + for</code> para autocompletar da
+              ficha, <code>1d20+4 crit:19</code>, <code>1d100&lt;=65</code> ou{' '}
+              <code>6d10&gt;=6</code>.
             </p>
           </div>
         ) : (
           rolls.map((item) => {
             const isHidden = 'visibility' in item && item.visibility === 'gm_only';
             const badge = getOutcomeLabel(item.outcome);
+            const borderHighlight =
+              item.outcome === 'crit'
+                ? 'border-emerald-500/60 bg-emerald-500/5'
+                : item.outcome === 'fumble'
+                  ? 'border-red-500/60 bg-red-500/5'
+                  : isHidden
+                    ? 'vtt-subtle border-dashed'
+                    : 'vtt-canvas';
+
             return (
               <article
                 key={item.id}
-                className={`p-3 border vtt-border space-y-1 ${
-                  isHidden ? 'vtt-subtle border-dashed' : 'vtt-canvas'
-                }`}
+                className={`p-3 border vtt-border space-y-1.5 ${borderHighlight}`}
               >
                 <div className="flex items-center justify-between gap-2 text-[11px] vtt-muted">
                   <span className="font-semibold text-[var(--text-primary)] truncate">
@@ -182,16 +272,23 @@ export function DiceChatPanel({ rolls, isGM, onExecuteInput }: DiceChatPanelProp
                 ) : (
                   <>
                     <div className="flex items-baseline justify-between gap-2 pt-0.5">
-                      <span className="text-lg font-bold font-typewriter tabular-nums">
+                      <span
+                        className={`text-xl font-bold font-typewriter tabular-nums ${
+                          item.outcome === 'crit'
+                            ? 'text-emerald-500'
+                            : item.outcome === 'fumble'
+                              ? 'text-red-500'
+                              : ''
+                        }`}
+                      >
                         {item.total}
                       </span>
-                      <span className={`text-xs ${badge ? badge.toneClass : 'vtt-muted'}`}>
-                        {badge ? `${badge.text} · ` : ''}
+                      <span className={`text-xs text-right tabular-nums ${badge ? badge.toneClass : 'vtt-muted'}`}>
                         {item.summary}
                       </span>
                     </div>
                     {item.breakdown && (
-                      <p className="text-[11px] vtt-muted tabular-nums break-words">
+                      <p className="text-[11px] font-mono vtt-muted tabular-nums break-words pt-1 border-t vtt-border/60">
                         {item.breakdown}
                       </p>
                     )}
@@ -203,16 +300,22 @@ export function DiceChatPanel({ rolls, isGM, onExecuteInput }: DiceChatPanelProp
         )}
       </div>
 
-      {/* Formula / Chat Input Bar */}
-      <form onSubmit={handleSubmit} className="p-3 border-t vtt-border flex items-center gap-2 vtt-surface">
-        <input
-          type="text"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          maxLength={120}
-          placeholder="Ex: 1d20+3, 1d100<=60, 6d10>=6 ou mensagem..."
-          className="flex-1 px-3 py-2 text-xs border vtt-border vtt-canvas min-w-0"
-        />
+      {/* Formula / Chat Input Bar with Sheet Autocomplete */}
+      <form
+        onSubmit={handleSubmit}
+        className="p-3 border-t vtt-border flex items-start gap-2 vtt-surface"
+      >
+        <div className="flex-1 min-w-0">
+          <FormulaAutocompleteInput
+            value={input}
+            onChange={setInput}
+            sheet={activeSheet}
+            campaignSystem={campaignSystem}
+            mode="roll"
+            placeholder="Ex: 1d20 + for crit:19 ou mensagem..."
+            className="w-full px-3 py-2 text-xs border vtt-border vtt-canvas min-w-0"
+          />
+        </div>
         <button
           type="submit"
           disabled={!input.trim()}

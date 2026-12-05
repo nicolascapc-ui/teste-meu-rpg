@@ -90,6 +90,16 @@ export interface HardwareDeviceList {
   audioOutputs: MediaDeviceInfo[];
 }
 
+export interface SpatialPeerTelemetry {
+  distanceNorm: number;
+  angleDeg: number;
+  gainFactor: number;
+  directionLabel: string;
+  usingToken: boolean;
+  tokenName: string;
+  outOfRange: boolean;
+}
+
 export interface EngineSnapshot {
   joined: boolean;
   connecting: boolean;
@@ -107,6 +117,11 @@ export interface EngineSnapshot {
   peerVolumes: Record<string, number>; // uid -> 0..2 (0%..200%)
   speakingByUid: Record<string, boolean>;
   streamsByUid: Record<string, MediaStream>;
+  spatialProximityRadius: number; // 0.15..1.0 normalized map radius
+  spatialMuteOutOfRange: boolean;
+  spatialLocalListenerTokenId: string;
+  spatialLocalOverride: boolean | null; // null = follow campaign liveCallState
+  spatialPeerTelemetry: Record<string, SpatialPeerTelemetry>;
   errorMessage: string | null;
 }
 
@@ -287,9 +302,10 @@ export async function ensureDefaultLiveCallDoc(
   try {
     const snap = await getDoc(ref);
     if (snap.exists()) {
-      const data = snap.data() as LiveCallState;
+      const data = snap.data() as Partial<LiveCallState>;
       return {
-        ...data,
+        campaignId: data.campaignId || campaignId || '',
+        gmUid: data.gmUid || gmUid || '',
         channels:
           Array.isArray(data.channels) && data.channels.length > 0
             ? data.channels
@@ -299,6 +315,15 @@ export async function ensureDefaultLiveCallDoc(
               .filter((p) => p && typeof p.uid === 'string' && p.uid.trim())
               .map((p) => sanitizeCallParticipant(p))
           : [],
+        cutsceneMuteAll: Boolean(data.cutsceneMuteAll),
+        globalRadioMode: Boolean(data.globalRadioMode),
+        spatialAudioEnabled: Boolean(data.spatialAudioEnabled),
+        syncSpatialWithTokens:
+          typeof data.syncSpatialWithTokens === 'boolean'
+            ? data.syncSpatialWithTokens
+            : true,
+        activeWhisper: data.activeWhisper ?? null,
+        updatedAt: data.updatedAt ?? Date.now(),
       };
     }
     const initial: Omit<LiveCallState, 'updatedAt'> & { updatedAt: unknown } =
@@ -418,6 +443,75 @@ export async function updateLiveCallStateDoc(
   }
 }
 
+const SPATIAL_PREFS_KEY = 'folio_vtt_spatial_prefs_v1';
+
+function loadSpatialPrefs(): {
+  radius: number;
+  muteOutOfRange: boolean;
+} {
+  try {
+    const raw = window.localStorage.getItem(SPATIAL_PREFS_KEY);
+    if (!raw) return { radius: 0.45, muteOutOfRange: false };
+    const parsed = JSON.parse(raw) as Partial<{ radius: number; muteOutOfRange: boolean }>;
+    const r = Number(parsed.radius);
+    return {
+      radius: Number.isFinite(r) ? Math.max(0.15, Math.min(1, r)) : 0.45,
+      muteOutOfRange: Boolean(parsed.muteOutOfRange),
+    };
+  } catch {
+    return { radius: 0.45, muteOutOfRange: false };
+  }
+}
+
+function saveSpatialPrefs(radius: number, muteOutOfRange: boolean) {
+  try {
+    window.localStorage.setItem(
+      SPATIAL_PREFS_KEY,
+      JSON.stringify({ radius, muteOutOfRange })
+    );
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+function configureAudioListener(ctx: AudioContext) {
+  try {
+    const listener = ctx.listener;
+    const now = ctx.currentTime;
+    if ('positionX' in listener && listener.positionX) {
+      listener.positionX.setValueAtTime(0, now);
+      listener.positionY.setValueAtTime(0, now);
+      listener.positionZ.setValueAtTime(0, now);
+      listener.forwardX.setValueAtTime(0, now);
+      listener.forwardY.setValueAtTime(0, now);
+      listener.forwardZ.setValueAtTime(-1, now);
+      listener.upX.setValueAtTime(0, now);
+      listener.upY.setValueAtTime(1, now);
+      listener.upZ.setValueAtTime(0, now);
+    } else if (typeof listener.setPosition === 'function') {
+      listener.setPosition(0, 0, 0);
+      listener.setOrientation(0, 0, -1, 0, 1, 0);
+    }
+  } catch {
+    // Ignore legacy browser differences
+  }
+}
+
+function describeSpatialDirection(dx: number, dy: number, dist: number): string {
+  if (dist < 0.04) return 'Ao seu lado';
+  const deg = (Math.atan2(dx, -dy) * 180) / Math.PI; // 0 = Norte/Frente, 90 = Direita, -90 = Esquerda
+  if (deg >= -22.5 && deg < 22.5) return 'À Frente';
+  if (deg >= 22.5 && deg < 67.5) return 'Frente-Direita';
+  if (deg >= 67.5 && deg < 112.5) return 'À Direita';
+  if (deg >= 112.5 && deg < 157.5) return 'Atrás-Direita';
+  if (deg >= 157.5 || deg < -157.5) return 'Atrás';
+  if (deg >= -157.5 && deg < -112.5) return 'Atrás-Esquerda';
+  if (deg >= -112.5 && deg < -67.5) return 'À Esquerda';
+  return 'Frente-Esquerda';
+}
+
+const initialSpatialPrefs = loadSpatialPrefs();
+
 class VoiceCallController {
   private listeners = new Set<(snap: EngineSnapshot) => void>();
   private state: EngineSnapshot = {
@@ -437,6 +531,11 @@ class VoiceCallController {
     peerVolumes: {},
     speakingByUid: {},
     streamsByUid: {},
+    spatialProximityRadius: initialSpatialPrefs.radius,
+    spatialMuteOutOfRange: initialSpatialPrefs.muteOutOfRange,
+    spatialLocalListenerTokenId: '',
+    spatialLocalOverride: null,
+    spatialPeerTelemetry: {},
     errorMessage: null,
   };
 
@@ -501,8 +600,106 @@ class VoiceCallController {
       peerVolumes: { ...this.state.peerVolumes },
       speakingByUid: { ...this.state.speakingByUid },
       streamsByUid: { ...this.state.streamsByUid },
+      spatialPeerTelemetry: { ...this.state.spatialPeerTelemetry },
     };
     this.listeners.forEach((fn) => fn(snap));
+  }
+
+  public setSpatialProximityRadius(radius: number) {
+    const clamped = Math.max(0.15, Math.min(1, Number(radius) || 0.45));
+    this.state.spatialProximityRadius = Number(clamped.toFixed(2));
+    saveSpatialPrefs(this.state.spatialProximityRadius, this.state.spatialMuteOutOfRange);
+    this.refreshAllRemotePeerAudioGraphs();
+    this.emit();
+  }
+
+  public setSpatialMuteOutOfRange(mute: boolean) {
+    this.state.spatialMuteOutOfRange = Boolean(mute);
+    saveSpatialPrefs(this.state.spatialProximityRadius, this.state.spatialMuteOutOfRange);
+    this.refreshAllRemotePeerAudioGraphs();
+    this.emit();
+  }
+
+  public setSpatialLocalListenerToken(tokenId: string) {
+    this.state.spatialLocalListenerTokenId = (tokenId || '').trim();
+    this.refreshAllRemotePeerAudioGraphs();
+    this.emit();
+  }
+
+  public setSpatialLocalOverride(enabled: boolean | null) {
+    this.state.spatialLocalOverride = enabled;
+    this.refreshAllRemotePeerAudioGraphs();
+    this.emit();
+  }
+
+  public playSpatial360Test() {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = this.audioCtx || new AudioCtx();
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
+      configureAudioListener(ctx);
+
+      const panner = ctx.createPanner();
+      panner.panningModel = 'HRTF';
+      panner.distanceModel = 'inverse';
+      panner.refDistance = 1;
+      panner.maxDistance = 15;
+      panner.rolloffFactor = 0.8;
+
+      const gain = ctx.createGain();
+      const osc = ctx.createOscillator();
+      const subOsc = ctx.createOscillator();
+      osc.type = 'sine';
+      subOsc.type = 'triangle';
+      osc.frequency.value = 440;
+      subOsc.frequency.value = 660;
+
+      const subGain = ctx.createGain();
+      subGain.gain.value = 0.25;
+
+      osc.connect(gain);
+      subOsc.connect(subGain);
+      subGain.connect(gain);
+      gain.connect(panner);
+      panner.connect(ctx.destination);
+
+      const now = ctx.currentTime;
+      const duration = 2.6;
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.22, now + 0.15);
+      gain.gain.setValueAtTime(0.22, now + duration - 0.35);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
+
+      // Smooth 360-degree orbit around the listener's head: Front -> Right -> Back -> Left -> Front
+      const steps = 40;
+      const orbitRadius = 3.2;
+      for (let i = 0; i <= steps; i++) {
+        const t = now + (i / steps) * duration;
+        const angle = (i / steps) * Math.PI * 2;
+        const x = Math.sin(angle) * orbitRadius;
+        const z = -Math.cos(angle) * orbitRadius;
+        panner.positionX.linearRampToValueAtTime(x, t);
+        panner.positionY.setValueAtTime(0, t);
+        panner.positionZ.linearRampToValueAtTime(z, t);
+      }
+
+      osc.start(now);
+      subOsc.start(now);
+      osc.stop(now + duration + 0.05);
+      subOsc.stop(now + duration + 0.05);
+
+      if (!this.audioCtx) {
+        window.setTimeout(() => {
+          void ctx.close().catch(() => {});
+        }, (duration + 0.3) * 1000);
+      }
+    } catch {
+      // Ignore autoplay restriction
+    }
   }
 
   public async listDevices(): Promise<HardwareDeviceList> {
@@ -523,12 +720,21 @@ class VoiceCallController {
 
   public syncExternalContext(
     liveCallState: LiveCallState | null,
-    tokens: SceneToken[]
+    tokens: SceneToken[],
+    viewerUid?: string
   ) {
     this.liveCallState = liveCallState;
     this.latestTokens = tokens;
+    if (viewerUid && !this.state.currentUid) {
+      this.state.currentUid = viewerUid;
+    }
 
-    if (!this.state.joined || !liveCallState) return;
+    if (!this.state.joined || !liveCallState) {
+      if (liveCallState) {
+        this.recomputeSpatialTelemetry();
+      }
+      return;
+    }
 
     // Ensure WebRTC connections with active peers
     const activePeerUids = new Set<string>();
@@ -611,8 +817,9 @@ class VoiceCallController {
           spatialY:
             existing?.spatialY ??
             (params.role === 'gm' ? 0.2 : 0.55 + Math.random() * 0.25),
-          linkedTokenId: existing?.linkedTokenId || '',
-          showWebcamOnToken: existing?.showWebcamOnToken ?? true,
+          linkedTokenId:
+            existing?.linkedTokenId || this.state.spatialLocalListenerTokenId || '',
+          showWebcamOnToken: existing?.showWebcamOnToken ?? false,
           pinnedToTabletop: existing?.pinnedToTabletop ?? false,
           updatedAtMs: Date.now(),
         });
@@ -1436,23 +1643,33 @@ class VoiceCallController {
 
     try {
       const ctx = this.audioCtx;
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
+      configureAudioListener(ctx);
+
+      // CRITICAL Chromium WebRTC fix: attaching stream to a muted <audio> element
+      // and invoking play() ensures Chrome pumps remote audio frames into MediaStreamAudioSourceNode
+      // while avoiding unpanned duplicate playback.
       bundle.audioEl.srcObject = bundle.stream;
+      bundle.audioEl.muted = true;
+      void bundle.audioEl.play().catch(() => {});
 
       const sourceNode = ctx.createMediaStreamSource(bundle.stream);
-      const gainNode = ctx.createGain();
       const pannerNode = ctx.createPanner();
       pannerNode.panningModel = 'HRTF';
       pannerNode.distanceModel = 'inverse';
       pannerNode.refDistance = 1;
-      pannerNode.maxDistance = 12;
-      pannerNode.rolloffFactor = 1.1;
+      pannerNode.maxDistance = 18;
+      pannerNode.rolloffFactor = 0.55;
 
+      const gainNode = ctx.createGain();
       const analyserNode = ctx.createAnalyser();
       analyserNode.fftSize = 128;
 
-      sourceNode.connect(gainNode);
-      gainNode.connect(pannerNode);
-      pannerNode.connect(analyserNode);
+      sourceNode.connect(pannerNode);
+      pannerNode.connect(gainNode);
+      gainNode.connect(analyserNode);
       analyserNode.connect(ctx.destination);
 
       bundle.sourceNode = sourceNode;
@@ -1467,23 +1684,126 @@ class VoiceCallController {
     }
   }
 
+  private resolveSpatialCoordinates(
+    participant: CallParticipantState | undefined,
+    syncWithTokens: boolean,
+    overrideTokenId?: string
+  ): { x: number; y: number; usingToken: boolean; tokenName: string } {
+    const tokenId = (overrideTokenId || participant?.linkedTokenId || '').trim();
+    if (syncWithTokens && tokenId) {
+      const token = this.latestTokens.find((t) => t.id === tokenId);
+      if (token) {
+        return {
+          x: token.x,
+          y: token.y,
+          usingToken: true,
+          tokenName: token.name || 'Token',
+        };
+      }
+    }
+    return {
+      x: participant?.spatialX ?? 0.5,
+      y: participant?.spatialY ?? 0.5,
+      usingToken: false,
+      tokenName: '',
+    };
+  }
+
+  private recomputeSpatialTelemetry(): {
+    listenerX: number;
+    listenerY: number;
+    spatialActive: boolean;
+    telemetry: Record<string, SpatialPeerTelemetry>;
+    coordsByUid: Record<string, { x: number; y: number }>;
+  } {
+    const call = this.liveCallState;
+    const spatialActive =
+      this.state.spatialLocalOverride !== null
+        ? this.state.spatialLocalOverride
+        : Boolean(call?.spatialAudioEnabled);
+    const syncTokens = call ? Boolean(call.syncSpatialWithTokens) : true;
+    const myParticipant = call?.participants.find(
+      (p) => p.uid === this.state.currentUid
+    );
+
+    const listener = this.resolveSpatialCoordinates(
+      myParticipant,
+      syncTokens,
+      this.state.spatialLocalListenerTokenId || myParticipant?.linkedTokenId
+    );
+
+    const radius = Math.max(0.15, this.state.spatialProximityRadius);
+    const innerZone = radius * 0.2;
+    const minFarGain = this.state.spatialMuteOutOfRange ? 0.0 : 0.1;
+
+    const telemetry: Record<string, SpatialPeerTelemetry> = {};
+    const coordsByUid: Record<string, { x: number; y: number }> = {};
+
+    for (const p of call?.participants || []) {
+      const peerPos = this.resolveSpatialCoordinates(p, syncTokens);
+      coordsByUid[p.uid] = { x: peerPos.x, y: peerPos.y };
+
+      if (p.uid === this.state.currentUid) continue;
+      const dx = peerPos.x - listener.x;
+      const dy = peerPos.y - listener.y;
+      const dist = Math.hypot(dx, dy);
+      const angleDeg = Math.round((Math.atan2(dx, -dy) * 180) / Math.PI);
+
+      let gainFactor = 1.0;
+      let outOfRange = false;
+      if (spatialActive) {
+        if (dist <= innerZone) {
+          gainFactor = 1.0;
+        } else if (dist >= radius) {
+          gainFactor = minFarGain;
+          outOfRange = true;
+        } else {
+          const t = (dist - innerZone) / Math.max(0.001, radius - innerZone);
+          // Smooth cosine falloff for natural proximity voice fade
+          const smooth = 0.5 * (1 + Math.cos(Math.PI * t));
+          gainFactor = minFarGain + (1 - minFarGain) * smooth;
+        }
+      }
+
+      telemetry[p.uid] = {
+        distanceNorm: Number(dist.toFixed(3)),
+        angleDeg,
+        gainFactor: Number(gainFactor.toFixed(3)),
+        directionLabel: describeSpatialDirection(dx, dy, dist),
+        usingToken: peerPos.usingToken,
+        tokenName: peerPos.tokenName,
+        outOfRange,
+      };
+    }
+
+    const prevJson = JSON.stringify(this.state.spatialPeerTelemetry);
+    const nextJson = JSON.stringify(telemetry);
+    if (prevJson !== nextJson) {
+      this.state.spatialPeerTelemetry = telemetry;
+      this.emit();
+    }
+
+    return {
+      listenerX: listener.x,
+      listenerY: listener.y,
+      spatialActive,
+      telemetry,
+      coordsByUid,
+    };
+  }
+
   private refreshAllRemotePeerAudioGraphs() {
+    const { listenerX, listenerY, spatialActive, telemetry, coordsByUid } =
+      this.recomputeSpatialTelemetry();
+
     if (!this.audioCtx || !this.liveCallState) return;
     const now = this.audioCtx.currentTime;
+    configureAudioListener(this.audioCtx);
+
     const call = this.liveCallState;
     const myParticipant = call.participants.find((p) => p.uid === this.state.currentUid);
     const myChannelId = myParticipant?.channelId || this.state.currentChannelId;
-
-    // Resolve listener position (center 0.5, 0.5 or my linked token)
-    let listenerX = myParticipant?.spatialX ?? 0.5;
-    let listenerY = myParticipant?.spatialY ?? 0.5;
-    if (call.syncSpatialWithTokens && myParticipant?.linkedTokenId) {
-      const myToken = this.latestTokens.find((t) => t.id === myParticipant.linkedTokenId);
-      if (myToken) {
-        listenerX = myToken.x;
-        listenerY = myToken.y;
-      }
-    }
+    const radius = Math.max(0.15, this.state.spatialProximityRadius);
 
     for (const [peerUid, bundle] of this.peers) {
       if (!bundle.gainNode || !bundle.pannerNode) continue;
@@ -1523,35 +1843,38 @@ class VoiceCallController {
         channelMultiplier = 0;
       }
 
+      // 4. 3D Spatial Panner (HRTF) + 360° Token Proximity Attenuation
+      const peerTelemetry = telemetry[peerUid];
+      const proximityMultiplier =
+        spatialActive && peerTelemetry ? peerTelemetry.gainFactor : 1.0;
+
       bundle.gainNode.gain.setTargetAtTime(
-        baseVol * channelMultiplier,
+        baseVol * channelMultiplier * proximityMultiplier,
         now,
-        0.025
+        0.03
       );
 
-      // 4. 3D Spatial Panner (HRTF)
-      if (!call.spatialAudioEnabled) {
+      if (!spatialActive) {
         bundle.pannerNode.positionX.setTargetAtTime(0, now, 0.03);
         bundle.pannerNode.positionY.setTargetAtTime(0, now, 0.03);
         bundle.pannerNode.positionZ.setTargetAtTime(-0.5, now, 0.03);
       } else {
-        let peerX = peerState?.spatialX ?? 0.5;
-        let peerY = peerState?.spatialY ?? 0.5;
-        if (call.syncSpatialWithTokens && peerState?.linkedTokenId) {
-          const peerToken = this.latestTokens.find(
-            (t) => t.id === peerState.linkedTokenId
-          );
-          if (peerToken) {
-            peerX = peerToken.x;
-            peerY = peerToken.y;
-          }
-        }
-        // Map normalized delta (-1..+1) to 3D space meters (-4.5m..+4.5m)
-        const dx = (peerX - listenerX) * 8;
-        const dz = (peerY - listenerY) * 8;
+        const peerCoords = coordsByUid[peerUid] || {
+          x: peerState?.spatialX ?? 0.5,
+          y: peerState?.spatialY ?? 0.5,
+        };
+        // Scale relative map offset onto a crisp 360° binaural stage (-6m..+6m)
+        const stageScale = 5.5 / radius;
+        const rawDx = (peerCoords.x - listenerX) * stageScale;
+        const rawDz = (peerCoords.y - listenerY) * stageScale;
+        const dx = Math.max(-7.5, Math.min(7.5, rawDx));
+        const dz = Math.max(-7.5, Math.min(7.5, rawDz));
+        // Keep slight forward offset if virtually overlapping so HRTF stays stable
+        const safeDz = Math.abs(dx) < 0.05 && Math.abs(dz) < 0.05 ? -0.35 : dz;
+
         bundle.pannerNode.positionX.setTargetAtTime(dx, now, 0.04);
         bundle.pannerNode.positionY.setTargetAtTime(0, now, 0.04);
-        bundle.pannerNode.positionZ.setTargetAtTime(dz, now, 0.04);
+        bundle.pannerNode.positionZ.setTargetAtTime(safeDz, now, 0.04);
       }
     }
   }

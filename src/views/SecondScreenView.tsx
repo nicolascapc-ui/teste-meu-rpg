@@ -8,7 +8,6 @@ import {
   Sparkles,
   Swords,
   Volume2,
-  VolumeX,
 } from 'lucide-react';
 import type { InterludeIconId, LiveCallState, LivePublicWiki, LiveTableState } from '../types/vtt';
 import { applyCampaignTheme, getSceneEffects } from '../lib/themes';
@@ -28,6 +27,7 @@ import { DiceRollOverlay, type ActiveDiceAnimation } from '../components/DiceRol
 import { DuelArena3DOverlay } from '../components/DuelArena3DOverlay';
 import { InvestigationSceneOverlay } from '../components/InvestigationSceneOverlay';
 import { TacticalCombatPlayerOverlay } from '../components/TacticalCombatHud';
+import { PlayerVolumePopover } from '../components/PlayerVolumePopover';
 
 function renderInterludeIcon(icon: InterludeIconId | undefined) {
   switch (icon) {
@@ -129,6 +129,7 @@ export function SecondScreenView({ campaignId }: SecondScreenViewProps) {
         formula: top.formula,
         total: top.total,
         summary: top.summary,
+        breakdown: top.breakdown,
         outcome: top.outcome,
       });
     }
@@ -182,6 +183,7 @@ export function SecondScreenView({ campaignId }: SecondScreenViewProps) {
         />
 
         <TacticalCombatPlayerOverlay
+          campaignId={campaignId}
           combatState={liveState.activeScene?.activeTacticalCombat}
           isGM={false}
         />
@@ -367,10 +369,10 @@ export function SecondScreenView({ campaignId }: SecondScreenViewProps) {
         position="bottom-right"
       />
 
-      {/* Synchronized Table Audio: Autoplay Unlock Prompt & Discreet Local Mute Toggle */}
-      {syncedAudio.hasActiveAudio && (
+      {/* Synchronized Table Audio: Autoplay Unlock Prompt & Local Volume Mixer */}
+      {(syncedAudio.hasActiveAudio || syncedAudio.localMuted || syncedAudio.blockedByAutoplay) && (
         <div className="fixed top-3 right-3 z-50 flex items-center gap-1.5">
-          {syncedAudio.blockedByAutoplay && !syncedAudio.localMuted ? (
+          {syncedAudio.blockedByAutoplay && syncedAudio.hasActiveAudio && !syncedAudio.localMuted && (
             <button
               type="button"
               onClick={() => void syncedAudio.unlockAudio()}
@@ -382,31 +384,20 @@ export function SecondScreenView({ campaignId }: SecondScreenViewProps) {
                 Ativar Áudio{syncedAudio.activeTrackLabel ? ` · ${syncedAudio.activeTrackLabel}` : ''}
               </span>
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={syncedAudio.toggleLocalMute}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium border backdrop-blur-md transition-opacity ${
-                syncedAudio.localMuted
-                  ? 'bg-black/75 border-white/20 text-stone-300 opacity-85 hover:opacity-100'
-                  : 'bg-black/55 border-white/15 text-stone-100 opacity-35 hover:opacity-100'
-              }`}
-              title={
-                syncedAudio.localMuted
-                  ? 'Som mutado apenas nesta tela (clique para ativar)'
-                  : `Tocando: ${syncedAudio.activeTrackLabel || 'Trilha da Mesa'} (clique para mutar esta tela)`
-              }
-            >
-              {syncedAudio.localMuted ? (
-                <VolumeX className="w-3.5 h-3.5 text-red-400 shrink-0" />
-              ) : (
-                <Volume2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              )}
-              <span className="hidden sm:inline truncate max-w-[140px]">
-                {syncedAudio.localMuted ? 'Som mutado' : syncedAudio.activeTrackLabel || 'Áudio ativo'}
-              </span>
-            </button>
           )}
+          <PlayerVolumePopover
+            localMuted={syncedAudio.localMuted}
+            hasActiveAudio={syncedAudio.hasActiveAudio}
+            blockedByAutoplay={syncedAudio.blockedByAutoplay}
+            activeMusicName={syncedAudio.activeMusicName}
+            activeAmbienceName={syncedAudio.activeAmbienceName}
+            localVolumes={syncedAudio.localVolumes}
+            onToggleMute={syncedAudio.toggleLocalMute}
+            onChangeVolume={syncedAudio.setLocalVolume}
+            onResetVolumes={syncedAudio.resetLocalVolumes}
+            onUnlockAudio={syncedAudio.unlockAudio}
+            compact
+          />
         </div>
       )}
     </div>

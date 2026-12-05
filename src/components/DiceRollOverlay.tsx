@@ -9,6 +9,7 @@ export interface ActiveDiceAnimation {
   formula: string;
   total: number;
   summary: string;
+  breakdown?: string;
   outcome: RollOutcome;
 }
 
@@ -50,7 +51,7 @@ export function DiceRollOverlay({
 
     const dismissTimer = window.setTimeout(() => {
       onComplete();
-    }, 2800);
+    }, 3400);
 
     return () => {
       window.clearInterval(interval);
@@ -185,6 +186,11 @@ export function DiceRollOverlay({
                   </span>
                 )}
               </div>
+              {phase === 'settled' && roll.breakdown && (
+                <div className="text-[10px] font-mono vtt-muted mt-0.5 tabular-nums line-clamp-2">
+                  {roll.breakdown}
+                </div>
+              )}
             </div>
           </motion.button>
         </div>

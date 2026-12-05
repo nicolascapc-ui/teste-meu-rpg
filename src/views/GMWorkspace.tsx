@@ -86,9 +86,12 @@ import { resolveMediaUrl, uploadMediaFile } from '../lib/mediaStore';
 import { detectTacticalMapWalls } from '../lib/tacticalWallDetector';
 import {
   findSheetForToken,
+  loadCampaignAttackSfx,
   loadCampaignDuelsByScene,
+  loadSceneCombatMusicId,
   loadSceneDuelConfig,
   saveCampaignDuelsByScene,
+  saveSceneCombatMusicId,
   saveSceneDuelConfig,
 } from '../lib/duelEngine';
 import {
@@ -177,7 +180,7 @@ import { RoomQrModal } from '../components/RoomQrModal';
 import { FloatingAudioPlayer } from '../components/FloatingAudioPlayer';
 import { CampaignChatPanel } from '../components/CampaignChatPanel';
 import { VoiceCallPanel } from '../components/VoiceCallPanel';
-import { subscribeLiveCallState } from '../lib/voiceCallEngine';
+import { subscribeLiveCallState, voiceCallEngine } from '../lib/voiceCallEngine';
 
 type DrawerTab = 'scenes' | 'sheets' | 'dice' | 'chat' | 'call' | 'wiki' | 'audio' | 'theme';
 
@@ -292,6 +295,9 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
   const [tacticalCombatByScene, setTacticalCombatByScene] = useState<
     Record<string, ActiveTacticalCombatState>
   >({});
+  const tacticalCombatBySceneRef = useRef<Record<string, ActiveTacticalCombatState>>({});
+  const preTacticalMusicIdRef = useRef<string | null>(null);
+  const preTacticalAmbienceIdRef = useRef<string | null>(null);
   const [showTacticalCombatPopup, setShowTacticalCombatPopup] = useState(false);
   const [tacticalCursorAttackMode, setTacticalCursorAttackMode] =
     useState<DuelCursorAttackMode>('none');
@@ -787,12 +793,94 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
     liveState?.activeScene?.playerViewMode,
   ]);
 
+  useEffect(() => {
+    tacticalCombatBySceneRef.current = tacticalCombatByScene;
+  }, [tacticalCombatByScene]);
+
+  // Keep 360° Spatial Audio engine synchronized with live map tokens even when the Call panel is closed
+  useEffect(() => {
+    voiceCallEngine.syncExternalContext(liveCallState, activeScene?.tokens || [], user.uid);
+  }, [liveCallState, activeScene?.tokens, user.uid]);
+
+  async function applyTacticalCombatMusicTransition(
+    scene: Scene,
+    prevState: ActiveTacticalCombatState | undefined,
+    nextState: ActiveTacticalCombatState
+  ) {
+    if (!campaign || scene.id !== campaign.activeSceneId) return;
+    if (!audioEngine.isAutoPlayEnabled()) return;
+
+    const wasEnabled = Boolean(prevState?.enabled);
+    const isNowEnabled = Boolean(nextState.enabled);
+    const prevMusicId = prevState?.musicTrackId || '';
+    const nextMusicId =
+      nextState.musicTrackId ||
+      loadSceneCombatMusicId(campaign.id, scene.id) ||
+      sceneDuelConfig.musicTrackId ||
+      '';
+
+    try {
+      if (!wasEnabled && isNowEnabled) {
+        const activeBefore = audioEngine.getActiveTrackIds();
+        preTacticalMusicIdRef.current = activeBefore.musicId || scene.linkedMusicId || null;
+        preTacticalAmbienceIdRef.current =
+          activeBefore.ambienceId || scene.linkedAmbienceId || null;
+
+        if (nextMusicId) {
+          const combatTrack = audioTracks.find((t) => t.id === nextMusicId);
+          if (combatTrack && activeBefore.musicId !== combatTrack.id) {
+            await audioEngine.playTrack(combatTrack, campaign.id);
+          }
+        }
+      } else if (wasEnabled && !isNowEnabled) {
+        const restoreMusicId = preTacticalMusicIdRef.current || scene.linkedMusicId || null;
+        const restoreAmbienceId =
+          preTacticalAmbienceIdRef.current || scene.linkedAmbienceId || null;
+        const currentActive = audioEngine.getActiveTrackIds();
+
+        if (restoreMusicId) {
+          const prevMusicTrack = audioTracks.find((t) => t.id === restoreMusicId);
+          if (prevMusicTrack && currentActive.musicId !== prevMusicTrack.id) {
+            await audioEngine.playTrack(prevMusicTrack, campaign.id);
+          } else if (!prevMusicTrack && currentActive.musicId) {
+            audioEngine.stopLayer('music', 500);
+          }
+        } else if (currentActive.musicId && nextMusicId && currentActive.musicId === nextMusicId) {
+          audioEngine.stopLayer('music', 500);
+        }
+
+        if (restoreAmbienceId) {
+          const prevAmbTrack = audioTracks.find((t) => t.id === restoreAmbienceId);
+          if (prevAmbTrack && audioEngine.getActiveTrackIds().ambienceId !== prevAmbTrack.id) {
+            await audioEngine.playTrack(prevAmbTrack, campaign.id);
+          }
+        }
+        preTacticalMusicIdRef.current = null;
+        preTacticalAmbienceIdRef.current = null;
+      } else if (isNowEnabled && nextMusicId && nextMusicId !== prevMusicId) {
+        const combatTrack = audioTracks.find((t) => t.id === nextMusicId);
+        if (combatTrack && audioEngine.getActiveTrackIds().musicId !== combatTrack.id) {
+          await audioEngine.playTrack(combatTrack, campaign.id);
+        }
+      }
+      setAudioIds(audioEngine.getActiveTrackIds());
+    } catch {
+      // Ignore browser autoplay restrictions silently
+    }
+  }
+
   async function handleUpdateTacticalCombat(next: ActiveTacticalCombatState) {
     if (!activeScene || !campaign) return;
+    const prevState = tacticalCombatBySceneRef.current[activeScene.id];
+    tacticalCombatBySceneRef.current = {
+      ...tacticalCombatBySceneRef.current,
+      [activeScene.id]: next,
+    };
     setTacticalCombatByScene((prev) => ({
       ...prev,
       [activeScene.id]: next,
     }));
+    void applyTacticalCombatMusicTransition(activeScene, prevState, next);
     if (shouldSyncCurrentSceneToPlayers) {
       await syncLiveTacticalCombatState(
         campaign.id,
@@ -804,14 +892,26 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
   }
 
   function handleToggleTacticalCombatButton() {
-    if (!activeScene) return;
+    if (!activeScene || !campaign) return;
     const existing = tacticalCombatByScene[activeScene.id];
     if (!existing) {
-      const created = createInitialTacticalCombatState(
-        activeScene.id,
-        activeScene.tokens || [],
-        sheets
-      );
+      const savedMusicId =
+        loadSceneCombatMusicId(campaign.id, activeScene.id) ||
+        sceneDuelConfig.musicTrackId ||
+        '';
+      const savedAttackSfx = {
+        ...loadCampaignAttackSfx(campaign.id),
+        ...(sceneDuelConfig.attackSfxMap || {}),
+      };
+      const created: ActiveTacticalCombatState = {
+        ...createInitialTacticalCombatState(
+          activeScene.id,
+          activeScene.tokens || [],
+          sheets
+        ),
+        musicTrackId: savedMusicId,
+        attackSfxMap: savedAttackSfx,
+      };
       void handleUpdateTacticalCombat(created);
       setShowTacticalCombatPopup(true);
       notify('Combate Tático ativado no mapa (câmera isométrica + ordem de turno).');
@@ -821,16 +921,33 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
   }
 
   function handleSlashMapToken(tokenId: string, slashPoints?: Array<{ x: number; y: number }>) {
-    if (!activeScene || tacticalCursorAttackMode === 'none') return;
+    if (!activeScene || !campaign || tacticalCursorAttackMode === 'none') return;
     const targetToken = (activeScene.tokens || []).find((t) => t.id === tokenId);
     if (!targetToken) return;
 
-    playTacticalAttackSfx(tacticalCursorAttackMode);
+    const mergedAttackSfx = {
+      ...loadCampaignAttackSfx(campaign.id),
+      ...(sceneDuelConfig.attackSfxMap || {}),
+      ...(visibleGmTacticalCombat?.attackSfxMap || {}),
+    };
+    const customSfxEntry = mergedAttackSfx[tacticalCursorAttackMode];
+
+    playTacticalAttackSfx(tacticalCursorAttackMode, {
+      campaignId: campaign.id,
+      attackSfxMap: mergedAttackSfx,
+      url: customSfxEntry?.url,
+      mediaId: customSfxEntry?.mediaId,
+    });
     const dmg = Math.max(1, Math.round(tacticalAttackDamage || 1));
 
     const currentCombat =
-      visibleGmTacticalCombat ||
-      createInitialTacticalCombatState(activeScene.id, activeScene.tokens || [], sheets);
+      visibleGmTacticalCombat || {
+        ...createInitialTacticalCombatState(activeScene.id, activeScene.tokens || [], sheets),
+        musicTrackId:
+          loadSceneCombatMusicId(campaign.id, activeScene.id) ||
+          sceneDuelConfig.musicTrackId ||
+          '',
+      };
 
     let matched = false;
     const nextCombatants = currentCombat.combatants.map((c) => {
@@ -864,6 +981,7 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
 
     const nextState: ActiveTacticalCombatState = {
       ...currentCombat,
+      attackSfxMap: mergedAttackSfx,
       combatants: nextCombatants,
       lastSlashEffect: {
         id: `sl_${Date.now().toString(36)}`,
@@ -872,6 +990,8 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
         kind: tacticalCursorAttackMode,
         damageApplied: dmg,
         slashPoints,
+        sfxUrl: customSfxEntry?.url || '',
+        sfxMediaId: customSfxEntry?.mediaId || '',
       },
     };
 
@@ -1126,7 +1246,12 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
     let audioTriggered = false;
     if (audioEngine.isAutoPlayEnabled()) {
       try {
-        const preferredMusicId = savedDuelForScene?.musicTrackId || scene.linkedMusicId || '';
+        const activeTacticalForScene = tacticalCombatBySceneRef.current[scene.id];
+        const tacticalMusicId = activeTacticalForScene?.enabled
+          ? activeTacticalForScene.musicTrackId || loadSceneCombatMusicId(campaign.id, scene.id)
+          : '';
+        const preferredMusicId =
+          savedDuelForScene?.musicTrackId || tacticalMusicId || scene.linkedMusicId || '';
         if (preferredMusicId) {
           const mTrack = audioTracks.find((t) => t.id === preferredMusicId);
           if (mTrack && audioEngine.getActiveTrackIds().musicId !== mTrack.id) {
@@ -1704,6 +1829,10 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
     visibility: 'public' | 'gm_only';
     blocks?: SheetBlock[];
     rollerName?: string;
+    extraBonus?: number;
+    critMin?: number;
+    critMultiplier?: number;
+    fumbleMax?: number;
   }) {
     if (!campaign) return;
     const isFormula = isDiceFormula(params.input) || Boolean(params.blocks);
@@ -1712,6 +1841,10 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
           blocks: params.blocks,
           mode: params.mode,
           forceExplode: params.explode,
+          extraBonus: params.extraBonus,
+          critMin: params.critMin,
+          critMultiplier: params.critMultiplier,
+          fumbleMax: params.fumbleMax,
         })
       : {
           formula: 'chat',
@@ -1735,6 +1868,7 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
           params.visibility === 'gm_only'
             ? `${evalResult.summary} (Oculta)`
             : evalResult.summary,
+        breakdown: evalResult.breakdown,
         outcome: evalResult.outcome,
       });
     }
@@ -3232,6 +3366,7 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
 
               {/* In-Map Tactical Combat Post-FX & Player Turn Order / SUA VEZ Overlay */}
               <TacticalCombatPlayerOverlay
+                campaignId={campaign.id}
                 combatState={visibleGmTacticalCombat}
                 currentUid={user.uid}
                 isGM={true}
@@ -3286,17 +3421,35 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
             {/* GM Tactical Combat Turn Tracker & Camera Tilt Popup */}
             {showTacticalCombatPopup && activeScene && (
               <TacticalCombatGmPopup
+                campaignId={campaign.id}
+                gmUid={campaign.gmUid}
+                uploaderUid={user.uid}
                 sceneId={activeScene.id}
                 tokens={activeScene.tokens || []}
                 sheets={sheets}
+                audioTracks={audioTracks}
+                duelMusicTrackId={
+                  loadSceneCombatMusicId(campaign.id, activeScene.id) ||
+                  sceneDuelConfig.musicTrackId ||
+                  ''
+                }
+                duelAttackSfxMap={{
+                  ...loadCampaignAttackSfx(campaign.id),
+                  ...(sceneDuelConfig.attackSfxMap || {}),
+                }}
                 selectedTokenId={null}
                 combatState={
-                  visibleGmTacticalCombat ||
-                  createInitialTacticalCombatState(
-                    activeScene.id,
-                    activeScene.tokens || [],
-                    sheets
-                  )
+                  visibleGmTacticalCombat || {
+                    ...createInitialTacticalCombatState(
+                      activeScene.id,
+                      activeScene.tokens || [],
+                      sheets
+                    ),
+                    musicTrackId:
+                      loadSceneCombatMusicId(campaign.id, activeScene.id) ||
+                      sceneDuelConfig.musicTrackId ||
+                      '',
+                  }
                 }
                 cursorAttackMode={tacticalCursorAttackMode}
                 mouseAttackDamage={tacticalAttackDamage}
@@ -3304,6 +3457,30 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
                 onChangeMouseAttackDamage={setTacticalAttackDamage}
                 onUpdateCombatState={(next) => {
                   if (next) void handleUpdateTacticalCombat(next);
+                }}
+                onChangeCombatMusic={(trackId) => {
+                  saveSceneCombatMusicId(campaign.id, activeScene.id, trackId);
+                  if (
+                    visibleGmTacticalCombat?.enabled &&
+                    activeScene.id === campaign.activeSceneId
+                  ) {
+                    if (trackId) {
+                      const mTrack = audioTracks.find((t) => t.id === trackId);
+                      if (mTrack) {
+                        void audioEngine.playTrack(mTrack, campaign.id).then(() => {
+                          setAudioIds(audioEngine.getActiveTrackIds());
+                        });
+                      }
+                    } else {
+                      audioEngine.stopLayer('music', 450);
+                      setAudioIds(audioEngine.getActiveTrackIds());
+                    }
+                  }
+                }}
+                onUpdateAttackSfxMap={(nextMap) => {
+                  const nextCfg = { ...sceneDuelConfig, attackSfxMap: nextMap };
+                  saveSceneDuelConfig(campaign.id, activeScene.id, nextCfg);
+                  setSceneDuelConfig(nextCfg);
                 }}
                 onClosePopup={() => setShowTacticalCombatPopup(false)}
               />
@@ -3648,6 +3825,7 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
               <CharacterSheetPanel
                 uploadContext={uploadContext}
                 sheets={sheets}
+                campaignSystem={campaign.system}
                 canDragToCanvas
                 onProjectToTv={(sheet) => void handleProjectSheetToTv(sheet)}
                 onCreateSheet={(payload) =>
@@ -3675,7 +3853,15 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
                   })
                 }
                 onDeleteSheet={(sheetId) => deleteCharacterSheet(campaign.id, sheetId)}
-                onRollFromSheet={async ({ sheetName, label, formula, blocks }) => {
+                onRollFromSheet={async ({
+                  sheetName,
+                  label,
+                  formula,
+                  blocks,
+                  critMin,
+                  critMultiplier,
+                  fumbleMax,
+                }) => {
                   await handleDiceOrChat({
                     input: formula,
                     label,
@@ -3684,6 +3870,9 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
                     visibility: 'public',
                     blocks,
                     rollerName: sheetName,
+                    critMin,
+                    critMultiplier,
+                    fumbleMax,
                   });
                 }}
                 onNotify={notify}
@@ -3694,6 +3883,8 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
               <DiceChatPanel
                 rolls={rolls}
                 isGM
+                activeSheet={sheets[0] || null}
+                campaignSystem={campaign.system}
                 onExecuteInput={(p) => handleDiceOrChat(p)}
               />
             )}

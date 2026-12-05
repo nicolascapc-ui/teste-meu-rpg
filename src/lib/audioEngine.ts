@@ -231,6 +231,18 @@ class VttAudioEngine {
     };
   })();
 
+  private localVolumeMultipliers: {
+    master: number;
+    music: number;
+    ambience: number;
+    sfx: number;
+  } = {
+    master: 1,
+    music: 1,
+    ambience: 1,
+    sfx: 1,
+  };
+
   private masterDefaults: AudioMasterDefaults = readStoredMasterDefaults();
   private autoPlayEnabled: boolean = readStoredAutoPlay();
   private listeners = new Set<() => void>();
@@ -400,11 +412,27 @@ class VttAudioEngine {
   public async applyRemoteAudioState(
     remote: LiveAudioState | null | undefined,
     campaignId: string,
-    opts?: { localMuted?: boolean }
+    opts?: {
+      localMuted?: boolean;
+      localVolumes?: {
+        master: number;
+        music: number;
+        ambience: number;
+        sfx: number;
+      };
+    }
   ): Promise<{ blockedByAutoplay: boolean }> {
     const localMuted = Boolean(opts?.localMuted);
     this.remoteLocalMuted = localMuted;
     this.pendingRemoteCampaignId = campaignId;
+    if (opts?.localVolumes) {
+      this.localVolumeMultipliers = {
+        master: Math.max(0, Math.min(1.5, Number(opts.localVolumes.master ?? 1))),
+        music: Math.max(0, Math.min(1.5, Number(opts.localVolumes.music ?? 1))),
+        ambience: Math.max(0, Math.min(1.5, Number(opts.localVolumes.ambience ?? 1))),
+        sfx: Math.max(0, Math.min(1.5, Number(opts.localVolumes.sfx ?? 1))),
+      };
+    }
 
     if (!remote) {
       this.pendingRemoteState = null;
@@ -588,9 +616,46 @@ class VttAudioEngine {
     node.fadeTimerId = undefined;
   }
 
+  public setLocalVolumeMultipliers(partial: {
+    master?: number;
+    music?: number;
+    ambience?: number;
+    sfx?: number;
+  }) {
+    if (partial.master !== undefined) {
+      this.localVolumeMultipliers.master = Math.max(0, Math.min(1.5, partial.master));
+    }
+    if (partial.music !== undefined) {
+      this.localVolumeMultipliers.music = Math.max(0, Math.min(1.5, partial.music));
+    }
+    if (partial.ambience !== undefined) {
+      this.localVolumeMultipliers.ambience = Math.max(0, Math.min(1.5, partial.ambience));
+    }
+    if (partial.sfx !== undefined) {
+      this.localVolumeMultipliers.sfx = Math.max(0, Math.min(1.5, partial.sfx));
+    }
+    this.applyVolumes();
+    this.emitChange();
+  }
+
+  public resetLocalVolumeMultipliers() {
+    this.localVolumeMultipliers = { master: 1, music: 1, ambience: 1, sfx: 1 };
+    this.applyVolumes();
+    this.emitChange();
+  }
+
+  public getEffectiveVolume(layer: AudioLayer): number {
+    return this.effectiveVolume(layer);
+  }
+
   private effectiveVolume(layer: AudioLayer): number {
     if (this.volumes.muted) return 0;
-    return Math.max(0, Math.min(1, this.volumes[layer] * this.volumes.master));
+    const localMult =
+      this.localVolumeMultipliers[layer] * this.localVolumeMultipliers.master;
+    return Math.max(
+      0,
+      Math.min(1, this.volumes[layer] * this.volumes.master * localMult)
+    );
   }
 
   public setMasterVolume(value: number) {

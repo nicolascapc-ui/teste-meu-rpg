@@ -479,6 +479,35 @@ export function saveSceneDuelConfig(
   return config;
 }
 
+const SCENE_COMBAT_MUSIC_PREFIX = 'folio_vtt_scene_combat_music_v1';
+
+export function loadSceneCombatMusicId(campaignId: string, sceneId: string): string {
+  if (!campaignId || !sceneId || typeof window === 'undefined') return '';
+  try {
+    return window.localStorage.getItem(`${SCENE_COMBAT_MUSIC_PREFIX}_${campaignId}_${sceneId}`) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveSceneCombatMusicId(
+  campaignId: string,
+  sceneId: string,
+  trackId: string
+): void {
+  if (!campaignId || !sceneId || typeof window === 'undefined') return;
+  try {
+    const key = `${SCENE_COMBAT_MUSIC_PREFIX}_${campaignId}_${sceneId}`;
+    if (!trackId) {
+      window.localStorage.removeItem(key);
+    } else {
+      window.localStorage.setItem(key, trackId);
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 const COMBAT_PRIORITY_RE =
   /\b(luta|pontaria|ataque|attack|espada|pistola|rifle|arco|faca|adaga|machado|lan[çc]a|briga|brawl|armas|weapon|magia|ocultismo|ritual|feiti[çc]o|spell|esquiva|dodge|bloqueio|contra[- ]?ataque|for[çc]a|agilidade|destreza|vigor|intelecto|presen[çc]a|iniciativa|furtividade|atletismo|acrobacia|intimida[çc][ãa]o)\b/i;
 
@@ -764,9 +793,7 @@ export const DEFAULT_DUEL_SFX_URLS: Partial<
 const defaultSfxAudioCache = new Map<string, HTMLAudioElement>();
 
 function getSfxEffectiveVolume(): number {
-  const vols = audioEngine.getVolumes();
-  if (vols.muted) return 0;
-  return Math.max(0, Math.min(1, vols.master * vols.sfx));
+  return audioEngine.getEffectiveVolume('sfx');
 }
 
 function playOneShotAudioUrl(url: string) {

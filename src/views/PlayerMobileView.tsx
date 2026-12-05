@@ -15,7 +15,6 @@ import {
   Sparkles,
   Swords,
   Volume2,
-  VolumeX,
 } from 'lucide-react';
 import type {
   ActiveHandoutProjection,
@@ -61,7 +60,8 @@ import { DuelArena3DOverlay } from '../components/DuelArena3DOverlay';
 import { InvestigationSceneOverlay } from '../components/InvestigationSceneOverlay';
 import { TacticalCombatPlayerOverlay } from '../components/TacticalCombatHud';
 import { VoiceCallPanel } from '../components/VoiceCallPanel';
-import { subscribeLiveCallState } from '../lib/voiceCallEngine';
+import { PlayerVolumePopover } from '../components/PlayerVolumePopover';
+import { subscribeLiveCallState, voiceCallEngine } from '../lib/voiceCallEngine';
 
 type MobileTab = 'sheet' | 'dice' | 'chat' | 'call' | 'clues' | 'scene';
 
@@ -185,6 +185,15 @@ export function PlayerMobileView({
     }
   }, [liveState?.theme]);
 
+  // Keep 360° Spatial Audio engine synchronized with live map tokens even when the Call tab is not open
+  useEffect(() => {
+    voiceCallEngine.syncExternalContext(
+      liveCallState,
+      liveState?.activeScene?.tokens || [],
+      user.uid
+    );
+  }, [liveCallState, liveState?.activeScene?.tokens, user.uid]);
+
   const playerViewMode = liveState?.activeScene?.playerViewMode || 'scene';
   const rawDuel = liveState?.activeScene?.activeDuel || null;
   const activeDuel =
@@ -251,6 +260,10 @@ export function PlayerMobileView({
     visibility: 'public' | 'gm_only';
     blocks?: SheetBlock[];
     rollerName?: string;
+    extraBonus?: number;
+    critMin?: number;
+    critMultiplier?: number;
+    fumbleMax?: number;
   }) {
     if (!liveState || !campaignId) return;
     const isFormula = isDiceFormula(params.input) || Boolean(params.blocks);
@@ -259,6 +272,10 @@ export function PlayerMobileView({
           blocks: params.blocks,
           mode: params.mode,
           forceExplode: params.explode,
+          extraBonus: params.extraBonus,
+          critMin: params.critMin,
+          critMultiplier: params.critMultiplier,
+          fumbleMax: params.fumbleMax,
         })
       : {
           formula: 'chat',
@@ -282,6 +299,7 @@ export function PlayerMobileView({
           params.visibility === 'gm_only'
             ? `${evalResult.summary} (Só Mestre)`
             : evalResult.summary,
+        breakdown: evalResult.breakdown,
         outcome: evalResult.outcome,
       });
     }
@@ -347,27 +365,18 @@ export function PlayerMobileView({
           {liveState?.campaignTitle || 'Mesa Digital'}
         </h1>
         <div className="flex items-center gap-1.5 shrink-0">
-          {(syncedAudio.hasActiveAudio || syncedAudio.localMuted) && (
-            <button
-              type="button"
-              onClick={syncedAudio.toggleLocalMute}
-              className={`min-h-[36px] min-w-[36px] px-2 flex items-center justify-center border vtt-border transition-colors ${
-                syncedAudio.localMuted ? 'vtt-subtle text-red-400' : 'vtt-subtle vtt-accent-text'
-              }`}
-              aria-label={syncedAudio.localMuted ? 'Ativar áudio da mesa' : 'Silenciar áudio da mesa'}
-              title={
-                syncedAudio.localMuted
-                  ? 'Áudio mutado no seu dispositivo (toque para ouvir)'
-                  : `Ouvindo: ${syncedAudio.activeTrackLabel || 'Trilha da mesa'} (toque para silenciar)`
-              }
-            >
-              {syncedAudio.localMuted ? (
-                <VolumeX className="w-4 h-4" />
-              ) : (
-                <Volume2 className="w-4 h-4" />
-              )}
-            </button>
-          )}
+          <PlayerVolumePopover
+            localMuted={syncedAudio.localMuted}
+            hasActiveAudio={syncedAudio.hasActiveAudio}
+            blockedByAutoplay={syncedAudio.blockedByAutoplay}
+            activeMusicName={syncedAudio.activeMusicName}
+            activeAmbienceName={syncedAudio.activeAmbienceName}
+            localVolumes={syncedAudio.localVolumes}
+            onToggleMute={syncedAudio.toggleLocalMute}
+            onChangeVolume={syncedAudio.setLocalVolume}
+            onResetVolumes={syncedAudio.resetLocalVolumes}
+            onUnlockAudio={syncedAudio.unlockAudio}
+          />
           <span className="text-[11px] vtt-muted whitespace-nowrap">
             {privateHandouts.length > 0 ? `${privateHandouts.length} pista(s)` : 'Jogador'}
           </span>
@@ -421,7 +430,15 @@ export function PlayerMobileView({
               })
             }
             onDeleteSheet={(id) => deleteCharacterSheet(campaignId, id)}
-            onRollFromSheet={async ({ sheetName, label, formula, blocks }) => {
+            onRollFromSheet={async ({
+              sheetName,
+              label,
+              formula,
+              blocks,
+              critMin,
+              critMultiplier,
+              fumbleMax,
+            }) => {
               await handleRoll({
                 input: formula,
                 label,
@@ -430,6 +447,9 @@ export function PlayerMobileView({
                 visibility: 'public',
                 blocks,
                 rollerName: sheetName,
+                critMin,
+                critMultiplier,
+                fumbleMax,
               });
             }}
             onNotify={setToast}
@@ -440,6 +460,7 @@ export function PlayerMobileView({
           <DiceChatPanel
             rolls={mergedRolls}
             isGM={false}
+            activeSheet={sheets[0] || null}
             onExecuteInput={(p) => handleRoll(p)}
           />
         )}
@@ -638,6 +659,7 @@ export function PlayerMobileView({
                 gmUid={liveState?.gmUid || ''}
               />
               <TacticalCombatPlayerOverlay
+                campaignId={campaignId}
                 combatState={liveState?.activeScene?.activeTacticalCombat}
                 currentUid={user.uid}
                 isGM={false}
