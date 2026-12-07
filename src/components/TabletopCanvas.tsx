@@ -386,6 +386,8 @@ export function TabletopCanvas({
 }: TabletopCanvasProps) {
   const outerStageRef = useRef<HTMLDivElement | null>(null);
   const mapBoxRef = useRef<HTMLDivElement | null>(null);
+  const topEdgeProbeRef = useRef<HTMLDivElement | null>(null);
+  const bottomEdgeProbeRef = useRef<HTMLDivElement | null>(null);
   const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragStartClientRef = useRef<{ tokenId: string; x: number; y: number } | null>(null);
   const isSlashingTacticalRef = useRef(false);
@@ -1070,6 +1072,36 @@ export function TabletopCanvas({
     nx: number;
     ny: number;
   } {
+    const topRect = topEdgeProbeRef.current?.getBoundingClientRect();
+    const botRect = bottomEdgeProbeRef.current?.getBoundingClientRect();
+    const spanY = botRect && topRect ? botRect.top - topRect.top : 0;
+
+    if (
+      topRect &&
+      botRect &&
+      topRect.width > 1 &&
+      botRect.width > 1 &&
+      Math.abs(spanY) > 1
+    ) {
+      // Normalized screen vertical fraction between the projected top edge (ny=0) and bottom edge (ny=1)
+      const tRaw = (clientY - topRect.top) / spanY;
+      const t = Math.max(0, Math.min(1, tRaw));
+
+      // Perspective cross-ratio weight r = W_bottom / W_top (1.0 in flat 2D, >1.0 when tilted in 3D)
+      const r = Math.max(0.1, Math.min(10, botRect.width / topRect.width));
+      const denomY = 1 - t + t * r;
+      const ny = Math.max(0, Math.min(1, denomY > 1e-6 ? (t * r) / denomY : t));
+
+      // Along any horizontal scanline at screen fraction t, the projected left edge and width vary linearly with t
+      const leftAtY = topRect.left + t * (botRect.left - topRect.left);
+      const widthAtY = Math.max(1, topRect.width + t * (botRect.width - topRect.width));
+      const nx = Math.max(0, Math.min(1, (clientX - leftAtY) / widthAtY));
+
+      const px = nx * mapBoxSize.width;
+      const py = ny * mapBoxSize.height;
+      return { px, py, nx, ny };
+    }
+
     const rect = mapBoxRef.current?.getBoundingClientRect();
     if (!rect || rect.width === 0 || rect.height === 0) {
       return { px: 0, py: 0, nx: 0, ny: 0 };
@@ -2277,7 +2309,7 @@ export function TabletopCanvas({
     : stageDisplayScale * mapZoom * (tacticalTiltDeg > 8 ? 0.95 : 1);
   const effectiveTransformOrigin = isDuelActive
     ? `${(duelZoomOrigin.x * 100).toFixed(1)}% ${(duelZoomOrigin.y * 100).toFixed(1)}%`
-    : '50% 52%';
+    : '50% 50%';
   const tacticalCombatantsList = Array.isArray(effectiveTacticalCombat?.combatants)
     ? effectiveTacticalCombat.combatants
     : [];
@@ -2485,7 +2517,7 @@ export function TabletopCanvas({
           height: `${mapBoxSize.height}px`,
           transform: isDuelActive
             ? `perspective(1300px) scale(${effectiveStageScale}) rotateX(0deg)`
-            : `perspective(1300px) translate(${mapPan.x}px, ${mapPan.y}px) scale(${effectiveStageScale}) rotateX(${tacticalTiltDeg}deg)`,
+            : `translate(${mapPan.x}px, ${mapPan.y}px) perspective(1300px) scale(${effectiveStageScale}) rotateX(${tacticalTiltDeg}deg)`,
           transformOrigin: effectiveTransformOrigin,
           transition: isPanning
             ? 'none'
@@ -2498,6 +2530,17 @@ export function TabletopCanvas({
           isPanning ? 'cursor-grabbing' : cursorClass
         }`}
       >
+        {/* Zero-size top & bottom edge geometry probes for exact 3D perspective mouse/ruler/token projection */}
+        <div
+          ref={topEdgeProbeRef}
+          aria-hidden="true"
+          className="absolute top-0 left-0 w-full h-0 pointer-events-none"
+        />
+        <div
+          ref={bottomEdgeProbeRef}
+          aria-hidden="true"
+          className="absolute bottom-0 left-0 w-full h-0 pointer-events-none"
+        />
         {/* Live Drag-and-Drop Target Reticle on the Map before placing token/image */}
         {mode === 'gm' && isDragOverFile && dragHoverCoords && (
           <div className="absolute inset-0 z-50 pointer-events-none border-2 border-dashed border-amber-400/90 bg-black/20">

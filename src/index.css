@@ -368,17 +368,16 @@ html[data-vtt-layout="persona"] .vtt-accent-btn {
 
 @keyframes tacticalActiveTurnBeacon {
   0%, 100% {
-    transform: translate(-50%, -50%) scale(0.96);
+    transform: scale(0.96);
     opacity: 0.92;
   }
   50% {
-    transform: translate(-50%, -50%) scale(1.16);
+    transform: scale(1.12);
     opacity: 1;
   }
 }
 
 .tactical-turn-glow-ring {
-  will-change: transform, opacity;
   animation: tacticalActiveTurnBeacon 1.35s ease-in-out infinite;
 }
 
@@ -397,10 +396,10 @@ html[data-vtt-layout="persona"] .vtt-accent-btn {
 }
 
 @keyframes tokenTremble {
-  0%, 100% { transform: translate(-50%, -50%) translate3d(0, 0, 0); }
-  25% { transform: translate(-50%, -50%) translate3d(-1.5px, 1px, 0); }
-  50% { transform: translate(-50%, -50%) translate3d(1.5px, -1px, 0); }
-  75% { transform: translate(-50%, -50%) translate3d(-1px, -1px, 0); }
+  0%, 100% { transform: translate(-50%, -50%) translate(0, 0); }
+  25% { transform: translate(-50%, -50%) translate(-1.5px, 1px); }
+  50% { transform: translate(-50%, -50%) translate(1.5px, -1px); }
+  75% { transform: translate(-50%, -50%) translate(-1px, -1px); }
 }
 
 @keyframes tokenHitRecoil {
@@ -1030,22 +1029,22 @@ html[data-vtt-layout="persona"] .vtt-accent-btn {
 }
 
 .player-ping-ripple {
-  will-change: transform, opacity;
+  transform: translate(-50%, -50%);
   animation: playerPingRipple 1.65s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 
 .player-ping-ripple-delayed {
-  will-change: transform, opacity;
+  transform: translate(-50%, -50%);
   animation: playerPingRipple 1.65s cubic-bezier(0.16, 1, 0.3, 1) 0.55s infinite;
 }
 
 .player-ping-beacon {
-  will-change: transform, opacity;
+  transform: translate(-50%, -50%);
   animation: playerPingBeacon 1.6s ease-in-out infinite;
 }
 
 .player-token-lock {
-  will-change: transform, opacity;
+  transform: translate(-50%, -50%);
   animation: playerTokenLockPulse 1.5s ease-in-out infinite;
 }
 

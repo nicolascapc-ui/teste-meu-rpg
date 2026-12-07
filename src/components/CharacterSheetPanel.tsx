@@ -2100,8 +2100,33 @@ export function CharacterSheetPanel({
                         return (
                           <div key={block.id} className="p-5 vtt-canvas space-y-4">
                             <div className="flex items-center justify-between gap-4">
-                              {/* Element 1: Attribute Name & Big Tabular Value */}
-                              <div className="flex items-baseline gap-3 min-w-0 flex-1">
+                              {/* Element 1: Optional Marker Toggle + Big Tabular Value + Attribute Name & Governing Tag */}
+                              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                {block.marked !== undefined && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateBlock(block.id, { marked: !block.marked })
+                                    }
+                                    title={
+                                      block.marked
+                                        ? 'Marcado / Treinado na ficha (clique para desmarcar)'
+                                        : 'Não marcado na ficha (clique para marcar)'
+                                    }
+                                    aria-label={
+                                      block.marked ? 'Marcado na ficha' : 'Não marcado na ficha'
+                                    }
+                                    className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
+                                      block.marked
+                                        ? 'vtt-accent-btn border-transparent shadow-sm'
+                                        : 'vtt-border vtt-surface vtt-muted hover:opacity-100'
+                                    }`}
+                                  >
+                                    {block.marked && (
+                                      <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                                    )}
+                                  </button>
+                                )}
                                 <span className="text-xl font-bold font-mono tabular-nums vtt-accent-text shrink-0">
                                   {valNum >= 0 ? `+${valNum}` : valNum}
                                 </span>
@@ -2111,6 +2136,14 @@ export function CharacterSheetPanel({
                                   onChange={(e) => updateBlock(block.id, { label: e.target.value })}
                                   className="text-sm font-bold bg-transparent border-b border-transparent focus:border-current min-w-0 flex-1"
                                 />
+                                {block.attrTag && (
+                                  <span
+                                    className="px-1.5 py-0.5 text-[10px] font-mono vtt-muted vtt-surface shrink-0"
+                                    title={`Atributo base: ${block.attrTag}`}
+                                  >
+                                    [{block.attrTag}]
+                                  </span>
+                                )}
                               </div>
 
                               {/* Element 2: 1 Primary CTA ("Rolar") + Element 3: Discrete "Detalhes" link */}
@@ -2188,6 +2221,22 @@ export function CharacterSheetPanel({
                                       +
                                     </button>
                                   </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateBlock(block.id, {
+                                        marked: block.marked === undefined ? true : !block.marked,
+                                      })
+                                    }
+                                    className={`px-3 py-2 text-xs border transition-colors ${
+                                      block.marked
+                                        ? 'vtt-accent-btn border-transparent font-semibold'
+                                        : 'vtt-border vtt-surface vtt-muted hover:opacity-100'
+                                    }`}
+                                  >
+                                    {block.marked ? '● Marcado / Treinado' : '○ Marcar Treino'}
+                                  </button>
 
                                   <select
                                     value={block.diceType || '1d20'}

@@ -332,7 +332,10 @@ async function extractPdfContentInBrowser(pdfBytes: Uint8Array): Promise<{
 
       try {
         const textContent = await page.getTextContent();
-        const rows: Array<{ y: number; items: Array<{ x: number; str: string }> }> = [];
+        const rows: Array<{
+          y: number;
+          items: Array<{ x: number; width: number; str: string }>;
+        }> = [];
 
         for (const item of textContent.items) {
           if (!('str' in item) || typeof item.str !== 'string') continue;
@@ -341,23 +344,35 @@ async function extractPdfContentInBrowser(pdfBytes: Uint8Array): Promise<{
           const transform = Array.isArray(item.transform) ? item.transform : [1, 0, 0, 1, 0, 0];
           const x = Number(transform[4]) || 0;
           const y = Number(transform[5]) || 0;
+          const width =
+            'width' in item && typeof item.width === 'number' && item.width > 0
+              ? item.width
+              : str.length * 4.8;
 
           let row = rows.find((r) => Math.abs(r.y - y) <= 3.5);
           if (!row) {
             row = { y, items: [] };
             rows.push(row);
           }
-          row.items.push({ x, str });
+          row.items.push({ x, width, str });
         }
 
         rows.sort((a, b) => b.y - a.y);
         for (const row of rows) {
           row.items.sort((a, b) => a.x - b.x);
-          const lineText = row.items
-            .map((it) => it.str)
-            .join(' ')
-            .replace(/\s+/g, ' ')
-            .trim();
+          let lineBuilder = '';
+          let prevEndX = -Infinity;
+          for (const it of row.items) {
+            if (!lineBuilder) {
+              lineBuilder = it.str;
+            } else {
+              const gap = it.x - prevEndX;
+              // Preserve multi-column gap (>22pt) with 3 spaces so column segments split cleanly
+              lineBuilder += (gap > 22 ? '   ' : ' ') + it.str;
+            }
+            prevEndX = Math.max(prevEndX, it.x + it.width);
+          }
+          const lineText = lineBuilder.trim();
           if (lineText) {
             lines.push(lineText);
           }
@@ -392,17 +407,17 @@ const PRIMARY_ATTR_PATTERNS: Array<{ re: RegExp }> = [
   { re: /^(forca|for|strength|str)$/ },
   { re: /^(destreza|des|dexterity|dex)$/ },
   { re: /^(constituicao|con|constitution)$/ },
-  { re: /^(inteligencia|int|intelligence|intelecto)$/ },
+  { re: /^(inteligencia|int|intelligence|intelecto|mente|mind)$/ },
   { re: /^(sabedoria|sab|wisdom|wis)$/ },
   { re: /^(carisma|car|charisma|cha)$/ },
   { re: /^(agilidade|agi|agility)$/ },
   { re: /^(presenca|pre|presence)$/ },
-  { re: /^(vigor|vig|body|corpo)$/ },
-  { re: /^(poder|pod|pow|power|espirito|spirit)$/ },
+  { re: /^(vigor|vig|body|corpo|fisico)$/ },
+  { re: /^(poder|pod|pow|power|espirito|spirit|alma|soul|energia amaldicoada|magia)$/ },
   { re: /^(educacao|edu|education)$/ },
   { re: /^(aparencia|apa|app|appearance)$/ },
   { re: /^(tamanho|tam|siz|size)$/ },
-  { re: /^(reflexos|ref|reflexes|tecnica|tech|empatia|emp|empathy|autocontrole|cool|movimento|move)$/ },
+  { re: /^(reflexos|ref|reflexes|tecnica|tech|empatia|emp|empathy|autocontrole|cool|movimento|move|sentidos|sorte|vontade)$/ },
   { re: /^(raciocinio|wits|determinacao|resolve|compostura|composure|manipulacao|manipulation)$/ },
   { re: /^(astucia|smarts|st|dx|iq|ht)$/ },
 ];
@@ -421,6 +436,166 @@ const SUBTITLE_KEYS =
 
 function isPrimaryAttr(normLabel: string): boolean {
   return PRIMARY_ATTR_PATTERNS.some((p) => p.re.test(normLabel));
+}
+
+interface ParsedStatSegment {
+  label: string;
+  norm: string;
+  value: number;
+  marked?: boolean;
+  attrTag?: string;
+}
+
+/**
+ * Universal parser for written RPG stat/skill lines across any system:
+ * Supports:
+ * - "História ( ) [Mente] +2" -> { label: "História", marked: false, attrTag: "Mente", value: 2 }
+ * - "Intuição (x) [Mente] +2" -> { label: "Intuição", marked: true, attrTag: "Mente", value: 2 }
+ * - "[x] Atletismo (FOR) +5" -> { label: "Atletismo", marked: true, attrTag: "FOR", value: 5 }
+ * - "● Furtividade [Agilidade]: +3" -> { label: "Furtividade", marked: true, attrTag: "Agilidade", value: 3 }
+ * - "Força ●●●○○" -> { label: "Força", marked: true, value: 3 }
+ * - "Técnica Amaldiçoada: +5" -> { label: "Técnica Amaldiçoada", value: 5 }
+ */
+function parseStructuredStatSegment(rawSeg: string): ParsedStatSegment | null {
+  let working = rawSeg.trim();
+  if (!working || working.length < 2 || working.length > 90) return null;
+  // Never match bullet prose lines that do not end with a stat value or dot ranks
+  if (/^[•\-–*]\s+[A-Za-zÀ-ÖØ-öø-ÿ].{25,}$/.test(working) && !/[+-]?\d{1,3}%?\s*$/.test(working)) {
+    return null;
+  }
+
+  // 1. Check for Storyteller / Vampire / Custom multi-dot rank lines (e.g. "Força ●●●○○" or "Vigor ■■□□□")
+  const dotRankMatch = /^([A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ0-9\s/().-]{1,36}?)\s*[:\-–]?\s*([●⚫■◼★✦○◯□☐◇]{2,10})$/.exec(
+    working
+  );
+  if (dotRankMatch) {
+    const label = dotRankMatch[1].trim();
+    const dots = dotRankMatch[2];
+    const filled = (dots.match(/[●⚫■◼★✦]/g) || []).length;
+    const norm = normalizeStr(label);
+    if (norm && norm.length >= 2) {
+      return {
+        label,
+        norm,
+        value: filled,
+        marked: filled > 0,
+      };
+    }
+  }
+
+  let marked: boolean | undefined = undefined;
+  let attrTag: string | undefined = undefined;
+
+  // 2. Extract written checkbox/proficiency markers: (x), ( ), [x], [ ], (*), (v), (✓), ●, ○, ■, □, ☑, ☐
+  const checkedBracketRe = /(\(\s*[xXvV*•✓✔+]\s*\)|\[\s*[xXvV*•✓✔+]\s*\]|\{\s*[xXvV*•✓✔+]\s*\})/;
+  const uncheckedBracketRe = /(\(\s*\)|\[\s*\]|\{\s*\})/;
+  const prefixSymbolCheckedRe = /^\s*([●⚫■◼☑✓✔★✦◈])\s+/;
+  const prefixSymbolUncheckedRe = /^\s*([○◯□☐◇])\s+/;
+
+  if (checkedBracketRe.test(working)) {
+    marked = true;
+    working = working.replace(checkedBracketRe, ' ');
+  } else if (uncheckedBracketRe.test(working)) {
+    marked = false;
+    working = working.replace(uncheckedBracketRe, ' ');
+  } else if (prefixSymbolCheckedRe.test(working)) {
+    marked = true;
+    working = working.replace(prefixSymbolCheckedRe, ' ');
+  } else if (prefixSymbolUncheckedRe.test(working)) {
+    marked = false;
+    working = working.replace(prefixSymbolUncheckedRe, ' ');
+  }
+
+  // 3. Extract governing attribute tag in square brackets or parentheses before the number, e.g. [Mente], (Mente), [Corpo], (FOR)
+  const bracketTagRe = /\[([A-Za-zÀ-ÖØ-öø-ÿ]{2,18})\]|\(([A-Za-zÀ-ÖØ-öø-ÿ]{2,18})\)/g;
+  let tagMatch: RegExpExecArray | null;
+  while ((tagMatch = bracketTagRe.exec(working)) !== null) {
+    const candidateTag = (tagMatch[1] || tagMatch[2] || '').trim();
+    if (candidateTag) {
+      attrTag = candidateTag;
+    }
+  }
+  if (attrTag) {
+    working = working.replace(/\[([A-Za-zÀ-ÖØ-öø-ÿ]{2,18})\]|\(([A-Za-zÀ-ÖØ-öø-ÿ]{2,18})\)/g, ' ');
+  }
+
+  working = working.replace(/\s+/g, ' ').trim();
+
+  // 4. Match "Label : +2" or "+2 Label"
+  const kvSuffix = /^([A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ0-9\s/.-]{1,42}?)\s*[:\-–=]?\s*([+-]?\d{1,3})%?$/.exec(
+    working
+  );
+  if (kvSuffix) {
+    const label = kvSuffix[1].replace(/[:\-–=]+$/, '').trim();
+    const norm = normalizeStr(label);
+    const num = Number(kvSuffix[2]);
+    if (norm && norm.length >= 2 && Number.isFinite(num)) {
+      return { label, norm, value: num, marked, attrTag };
+    }
+  }
+
+  // Also support prefix modifier format when a marker or explicit sign is present: "+2 Intuição"
+  const kvPrefix = /^([+-]\d{1,3})%?\s+([A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ0-9\s/.-]{1,42})$/.exec(
+    working
+  );
+  if (kvPrefix) {
+    const label = kvPrefix[2].replace(/[:\-–=]+$/, '').trim();
+    const norm = normalizeStr(label);
+    const num = Number(kvPrefix[1]);
+    if (norm && norm.length >= 2 && Number.isFinite(num)) {
+      return { label, norm, value: num, marked, attrTag };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Returns true ONLY if the line is a standalone section title (e.g. "[Inventário]", "[Habilidades Especiais]", "Equipamento:")
+ * and NOT a skill/attribute line like "História ( ) [Mente] +2".
+ */
+function isStandaloneTextSectionHeading(line: string): boolean {
+  const trimmed = line.trim();
+  if (trimmed.length < 3 || trimmed.length > 42) return false;
+  // Never treat a line with a stat value, dice formula, ratio, or written marker ( ) / (x) as a text section heading!
+  if (parseStructuredStatSegment(trimmed)) return false;
+  if (/(\(\s*[xX*]?\s*\)|\[\s*[xX*]?\s*\])/.test(trimmed)) return false;
+  if (/[+-]\d+\s*$/.test(trimmed) || /\b\d+d\d+\b/i.test(trimmed) || /\b\d+\s*\/\s*\d+\b/.test(trimmed)) {
+    return false;
+  }
+  const stripped = trimmed.replace(/^\[|\]$|^[:\-–•*]+|[:\-–]+$/g, '').trim();
+  const norm = normalizeStr(stripped);
+  if (!norm || norm.length < 3) return false;
+  // Must be a pure heading (at most 4 words) matching TEXT_SECTION_KEYWORDS
+  const wordCount = norm.split(/\s+/).length;
+  return wordCount <= 4 && TEXT_SECTION_KEYWORDS.test(norm);
+}
+
+function detectMajorPdfSectionHeader(
+  line: string
+): 'Recursos' | 'Atributos' | 'Combate' | 'Perícias' | 'Habilidades e Inventário' | null {
+  const trimmed = line.trim();
+  if (trimmed.length < 3 || trimmed.length > 42) return null;
+  if (parseStructuredStatSegment(trimmed)) return null;
+  if (/[+-]?\d+\s*$/.test(trimmed)) return null;
+  const stripped = trimmed.replace(/^\[|\]$|^[:\-–•*]+|[:\-–]+$/g, '').trim();
+  const norm = normalizeStr(stripped);
+  if (/^(atributos|atributos pessoais|atributos principais|atributos base|caracteristicas principais|abilities|attributes)$/.test(norm)) {
+    return 'Atributos';
+  }
+  if (/^(pericias|pericias e treinamentos|skills|treinamentos|aptidoes)$/.test(norm)) {
+    return 'Perícias';
+  }
+  if (/^(combate|status de combate|ataques|armas e ataques)$/.test(norm)) {
+    return 'Combate';
+  }
+  if (/^(recursos|status|pontos vitais|vida e energia)$/.test(norm)) {
+    return 'Recursos';
+  }
+  if (isStandaloneTextSectionHeading(trimmed)) {
+    return 'Habilidades e Inventário';
+  }
+  return null;
 }
 
 function buildSystemStarterBlocks(
@@ -576,6 +751,18 @@ function buildBlocksFromData(
       }
     }
 
+    // Track checkbox fields in PDF forms (e.g. "Intuição Check" / "Prof_Intuicao") to pair with skill fields
+    const formCheckMarks = new Map<string, boolean>();
+    for (const f of fields) {
+      if (/^(yes|sim|true|on|1|x)$/i.test(f.value.trim())) {
+        const baseSkillNorm = f.normKey
+          .replace(/\b(check|prof|proficiencia|treinado|treino|mark|chk|cb|box)\b/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (baseSkillNorm) formCheckMarks.set(baseSkillNorm, true);
+      }
+    }
+
     for (const f of fields) {
       if (IDENTITY_NAME_KEY.test(f.normKey) || SUBTITLE_KEYS.test(f.normKey)) continue;
       if (/^(str|dex|con|int|wis|cha|for|des|sab|car)\s*mod$|^mod\s*(str|dex|con|int|wis|cha|for|des|sab|car)$/.test(f.normKey)) {
@@ -666,6 +853,7 @@ function buildBlocksFromData(
           }
         }
 
+        const isMarkedInForm = formCheckMarks.get(f.normKey);
         blocks.push({
           id: nextId(),
           type: 'attribute',
@@ -673,6 +861,7 @@ function buildBlocksFromData(
           label: f.cleanLabel,
           value,
           formula: system.defaultFormula(f.cleanLabel, primary),
+          ...(isMarkedInForm !== undefined ? { marked: isMarkedInForm } : {}),
         });
         continue;
       }
@@ -711,9 +900,23 @@ function buildBlocksFromData(
     blocks.unshift(...barBlocks);
   }
 
-  if (blocks.length < 8 && lines.length > 0) {
+  // Always scan text lines as well (deduplicated via usedKeys) so hybrid or text-based sheets parse 100% of attributes, markers, and skills
+  if (lines.length > 0) {
+    let activePdfSection:
+      | 'Recursos'
+      | 'Atributos'
+      | 'Combate'
+      | 'Perícias'
+      | 'Habilidades e Inventário'
+      | null = null;
+
     for (const line of lines) {
-      if (blocks.length >= 48) break;
+      if (blocks.length >= 110) break;
+
+      const headerSec = detectMajorPdfSectionHeader(line);
+      if (headerSec) {
+        activePdfSection = headerSec;
+      }
 
       const ratioMatch = /^([A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ0-9\s/()]{1,36}?)\s*[:\-–]?\s*(-?\d{1,4})\s*\/\s*(\d{1,4})\b/.exec(
         line
@@ -795,23 +998,21 @@ function buildBlocksFromData(
         }
       }
 
-      const segments = line.split(/\s{2,}|\s*[|•·]\s*/);
+      // Split multi-column segments separated by 2+ spaces or pipe separators (preserve leading bullet if only 1 segment)
+      const segments = line.split(/\s{2,}|\s*\|\s*/);
       for (const seg of segments) {
-        if (blocks.length >= 48) break;
-        const kv = /^([A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ\s().]{1,30}?)\s*[:\-–]?\s*([+-]?\d{1,3})%?$/.exec(
-          seg.trim()
-        );
-        if (!kv) continue;
-        const label = kv[1].trim();
-        const norm = normalizeStr(label);
+        if (blocks.length >= 110) break;
+        const parsed = parseStructuredStatSegment(seg);
+        if (!parsed) continue;
+
+        const { label, norm, value: num, marked, attrTag } = parsed;
         if (!norm || norm.length < 2) continue;
         if (/^(pagina|page|cap|capitulo|edicao|nivel|level|nex|idade|age|altura|peso|ano|year)$/.test(norm)) {
           continue;
         }
-        const num = Number(kv[2]);
-        if (!Number.isFinite(num)) continue;
 
-        if (VITAL_KEYWORDS.test(norm)) {
+        // Only treat as a resource bar if it has NO skill marker ( )/(x) and NO governing attribute tag [Mente]
+        if (marked === undefined && !attrTag && VITAL_KEYWORDS.test(norm) && num > 0) {
           if (usedKeys.has(`bar:${norm}`)) continue;
           usedKeys.add(`bar:${norm}`);
           const max = Math.max(1, num);
@@ -838,7 +1039,7 @@ function buildBlocksFromData(
             barColor: chooseBarColor(norm),
             ...(derivedHint ? { derivedHint } : {}),
           });
-        } else if (COUNTER_KEYWORDS.test(norm)) {
+        } else if (marked === undefined && !attrTag && COUNTER_KEYWORDS.test(norm) && num >= 0) {
           if (usedKeys.has(`cnt:${norm}`)) continue;
           usedKeys.add(`cnt:${norm}`);
           const count = Math.min(20, Math.max(0, Math.round(num)));
@@ -853,8 +1054,14 @@ function buildBlocksFromData(
         } else {
           if (usedKeys.has(`attr:${norm}`)) continue;
           usedKeys.add(`attr:${norm}`);
-          const primary = isPrimaryAttr(norm);
-          const combat = COMBAT_KEYWORDS.test(norm);
+
+          // If the line has a skill marker ( )/(x) or governing attribute tag [Mente], it's a skill ("Perícias") unless it's explicitly under an Attributes header without a governing tag
+          const hasSkillMarkerOrTag = marked !== undefined || Boolean(attrTag);
+          const primary =
+            (!hasSkillMarkerOrTag && isPrimaryAttr(norm)) ||
+            (!attrTag && activePdfSection === 'Atributos');
+          const combat = !primary && !hasSkillMarkerOrTag && COMBAT_KEYWORDS.test(norm);
+
           let value = num;
           if (system.useDndAbilityMod && primary && num >= 3 && num <= 30) {
             value = Math.floor((num - 10) / 2);
@@ -875,33 +1082,45 @@ function buildBlocksFromData(
             value,
             diceType: inferredDice,
             formula: system.defaultFormula(label, primary),
+            ...(marked !== undefined ? { marked } : {}),
+            ...(attrTag ? { attrTag } : {}),
           });
         }
       }
     }
 
-    for (let i = 0; i < lines.length && blocks.length < 52; i++) {
-      const heading = lines[i].replace(/[:\-–]+$/, '').trim();
+    // Collect genuine text sections ([Inventário], [Habilidades Especiais], Equipamento, Histórico, etc.)
+    for (let i = 0; i < lines.length && blocks.length < 120; i++) {
+      const rawLine = lines[i].trim();
+      if (!isStandaloneTextSectionHeading(rawLine)) continue;
+      const heading = rawLine.replace(/[:\-–]+$/, '').trim();
       const norm = normalizeStr(heading);
-      if (heading.length >= 3 && heading.length <= 36 && TEXT_SECTION_KEYWORDS.test(norm)) {
-        if (usedKeys.has(`txt:${norm}`)) continue;
-        const collected: string[] = [];
-        for (let j = i + 1; j < Math.min(lines.length, i + 8); j++) {
-          const candidate = lines[j].trim();
-          const candNorm = normalizeStr(candidate);
-          if (candidate.length <= 32 && TEXT_SECTION_KEYWORDS.test(candNorm)) break;
-          if (candidate.length >= 4) collected.push(candidate);
+      if (usedKeys.has(`txt:${norm}`)) continue;
+
+      const collected: string[] = [];
+      for (let j = i + 1; j < Math.min(lines.length, i + 28); j++) {
+        const candidate = lines[j].trim();
+        if (!candidate) continue;
+        // Stop immediately if we hit another section heading or a structured stat/skill line
+        if (isStandaloneTextSectionHeading(candidate) || detectMajorPdfSectionHeader(candidate)) {
+          break;
         }
-        if (collected.length > 0) {
-          usedKeys.add(`txt:${norm}`);
-          blocks.push({
-            id: nextId(),
-            type: 'text',
-            section: 'Habilidades e Inventário',
-            label: heading,
-            text: collected.join('\n').slice(0, 1800),
-          });
+        if (parseStructuredStatSegment(candidate)) {
+          break;
         }
+        if (candidate.length >= 3) {
+          collected.push(candidate);
+        }
+      }
+      if (collected.length > 0) {
+        usedKeys.add(`txt:${norm}`);
+        blocks.push({
+          id: nextId(),
+          type: 'text',
+          section: 'Habilidades e Inventário',
+          label: heading,
+          text: collected.join('\n').slice(0, 2400),
+        });
       }
     }
   }
@@ -936,7 +1155,7 @@ function buildBlocksFromData(
     systemName: system.name.slice(0, 80),
     characterName: finalName.slice(0, 100),
     subtitle: finalSubtitle.slice(0, 120),
-    blocks: blocks.slice(0, 55),
+    blocks: blocks.slice(0, 120),
   };
 }
 

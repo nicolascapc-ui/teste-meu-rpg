@@ -302,6 +302,10 @@ export interface SheetBlock {
   fumbleMax?: number; // e.g. 1 (default) or 2
   maxFormula?: string; // e.g. '10 + {Vigor} * 2' for auto-calculated resource bar max
   derivedHint?: string; // e.g. 'Escala com Vigor'
+  /** Whether this attribute/skill is marked/trained on the sheet, e.g. (x), [x], ● vs ( ), [ ], ○ */
+  marked?: boolean;
+  /** Governing attribute tag parsed from sheet, e.g. 'Mente' from [Mente] or (FOR) */
+  attrTag?: string;
 }
 
 export type SheetVisibility = 'private' | 'public' | 'gm_hidden' | 'claimable';
