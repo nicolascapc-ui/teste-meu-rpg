@@ -1159,21 +1159,59 @@ function buildBlocksFromData(
   };
 }
 
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode.apply(null, Array.from(chunk));
+  }
+  return btoa(binary);
+}
+
 /**
- * Parses an RPG character sheet PDF 100% locally in the browser (zero backend / zero paid API).
+ * Parses an RPG character sheet PDF using the free-tier Gemini API on the server (/api/parse-sheet-pdf),
+ * passing both the raw PDF file and pre-extracted AcroForm fields & column-aware lines for maximum accuracy.
  */
 export async function parseSheetPdfInBrowser(file: File): Promise<ParsedPdfSheetResult> {
   const arrayBuffer = await file.arrayBuffer();
   const pdfBytes = new Uint8Array(arrayBuffer);
-  const { fields, lines, pdfTitle } = await extractPdfContentInBrowser(pdfBytes);
+  const { fields, lines } = await extractPdfContentInBrowser(pdfBytes).catch(() => ({
+    fields: [] as ExtractedField[],
+    lines: [] as string[],
+    pdfTitle: '',
+    pageCount: 0,
+  }));
 
-  const corpus = [
-    file.name,
-    pdfTitle,
-    ...fields.map((f) => `${f.cleanLabel} ${f.value}`),
-    ...lines.slice(0, 120),
-  ].join('\n');
+  const pdfBase64 = uint8ArrayToBase64(pdfBytes);
 
-  const system = detectSystem(corpus, pdfTitle);
-  return buildBlocksFromData(fields, lines, system, file.name);
+  const response = await fetch('/api/parse-sheet-pdf', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fileName: file.name,
+      pdfBase64,
+      extractedLines: lines.slice(0, 600),
+      extractedFields: fields.slice(0, 350).map((f) => ({
+        label: f.cleanLabel || f.rawName,
+        value: f.value,
+      })),
+    }),
+  });
+
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    throw new Error(
+      errData.error || `Falha ao interpretar a ficha PDF via Gemini API (HTTP ${response.status}).`
+    );
+  }
+
+  const parsed = await response.json();
+  return {
+    systemName: String(parsed.systemName || 'RPG'),
+    characterName: String(parsed.characterName || cleanTitleFromFileName(file.name) || 'Personagem PDF'),
+    subtitle: String(parsed.subtitle || ''),
+    blocks: Array.isArray(parsed.blocks) ? parsed.blocks : [],
+  };
 }
+
