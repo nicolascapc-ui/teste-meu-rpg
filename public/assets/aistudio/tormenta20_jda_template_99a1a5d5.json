@@ -1,0 +1,555 @@
+{
+  "systemId": "tormenta20_jda",
+  "systemName": "Tormenta 20 (Jogo do Ano)",
+  "version": "1.0.0",
+  "headerFields": [
+    {
+      "id": "personagem",
+      "label": "Personagem",
+      "type": "text",
+      "value": ""
+    },
+    {
+      "id": "classe",
+      "label": "Classe",
+      "type": "text",
+      "value": ""
+    },
+    {
+      "id": "nivel",
+      "label": "Nível",
+      "type": "number",
+      "min": 1,
+      "max": 20,
+      "value": 1
+    },
+    {
+      "id": "raca",
+      "label": "Raça",
+      "type": "text",
+      "value": ""
+    },
+    {
+      "id": "origem",
+      "label": "Origem",
+      "type": "text",
+      "value": ""
+    },
+    {
+      "id": "divindade",
+      "label": "Divindade",
+      "type": "text",
+      "value": ""
+    },
+    {
+      "id": "tamanho",
+      "label": "Tamanho",
+      "type": "select",
+      "options": [
+        "Minúsculo",
+        "Pequeno",
+        "Médio",
+        "Grande",
+        "Enorme",
+        "Colossal"
+      ],
+      "value": "Médio"
+    }
+  ],
+  "attributes": [
+    {
+      "id": "for",
+      "name": "Força (FOR)",
+      "value": 0,
+      "rollFormula": "1d20 + @value"
+    },
+    {
+      "id": "des",
+      "name": "Destreza (DES)",
+      "value": 0,
+      "rollFormula": "1d20 + @value"
+    },
+    {
+      "id": "con",
+      "name": "Constituição (CON)",
+      "value": 0,
+      "rollFormula": "1d20 + @value"
+    },
+    {
+      "id": "int",
+      "name": "Inteligência (INT)",
+      "value": 0,
+      "rollFormula": "1d20 + @value"
+    },
+    {
+      "id": "sab",
+      "name": "Sabedoria (SAB)",
+      "value": 0,
+      "rollFormula": "1d20 + @value"
+    },
+    {
+      "id": "car",
+      "name": "Carisma (CAR)",
+      "value": 0,
+      "rollFormula": "1d20 + @value"
+    }
+  ],
+  "derivedStats": [
+    {
+      "id": "metadeNivel",
+      "label": "Metade do Nível",
+      "formula": "Math.floor(@nivel / 2)"
+    },
+    {
+      "id": "bonusTreinamento",
+      "label": "Bônus de Treinamento",
+      "formula": "@nivel >= 15 ? 6 : (@nivel >= 7 ? 4 : 2)"
+    },
+    {
+      "id": "deslocamentoQuadrados",
+      "label": "Deslocamento (Quadrados 1,5m)",
+      "formula": "Number((@combatStats.deslocamento / 1.5).toFixed(1))"
+    }
+  ],
+  "resources": {
+    "pv": {
+      "label": "Pontos de Vida (PV)",
+      "current": 10,
+      "maxFormula": "@vidaEMana.vidaClasseInicial + (@vidaEMana.vidaPorNivel * (@vidaEMana.nivelClasse1 - 1)) + @vidaEMana.vidaExtra + (@vidaEMana.vidaPorNivel2 * @vidaEMana.nivelClasse2) + (@vidaEMana.vidaPorNivel3 * @vidaEMana.nivelClasse3) + (@vidaEMana.vidaPorNivel4 * @vidaEMana.nivelClasse4) + (@attributes.con.value * @nivel)"
+    },
+    "pm": {
+      "label": "Pontos de Mana (PM)",
+      "current": 3,
+      "maxFormula": "(@vidaEMana.manaPorNivel * @vidaEMana.nivelClasse1) + @vidaEMana.manaExtra + (@vidaEMana.manaPorNivel2 * @vidaEMana.nivelClasse2) + (@vidaEMana.manaPorNivel3 * @vidaEMana.nivelClasse3) + (@vidaEMana.manaPorNivel4 * @vidaEMana.nivelClasse4)"
+    }
+  },
+  "vidaEMana": {
+    "classeInicial": "",
+    "vidaClasseInicial": 10,
+    "nivelClasse1": 1,
+    "vidaPorNivel": 3,
+    "manaPorNivel": 3,
+    "classe2": "",
+    "nivelClasse2": 0,
+    "vidaPorNivel2": 0,
+    "manaPorNivel2": 1,
+    "classe3": "",
+    "nivelClasse3": 0,
+    "vidaPorNivel3": 0,
+    "manaPorNivel3": 1,
+    "classe4": "",
+    "nivelClasse4": 0,
+    "vidaPorNivel4": 0,
+    "manaPorNivel4": 1,
+    "vidaExtra": 0,
+    "manaExtra": 0
+  },
+  "combatStats": {
+    "defesa": 10,
+    "defesaFormula": "10 + @attributes.des.value + @protecoesDefesaTotal + @outrosDefesa",
+    "outrosDefesa": 0,
+    "deslocamento": 9,
+    "penalidadeArmaduraTotal": 0
+  },
+  "protecoes": [],
+  "ataques": [],
+  "skills": [
+    {
+      "id": "acrobacia",
+      "name": "Acrobacia",
+      "attribute": "des",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": true,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.des.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "adestramento",
+      "name": "Adestramento",
+      "attribute": "car",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.car.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "atletismo",
+      "name": "Atletismo",
+      "attribute": "for",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.for.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "atuacao",
+      "name": "Atuação",
+      "attribute": "car",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.car.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "cavalgar",
+      "name": "Cavalgar",
+      "attribute": "des",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.des.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "conhecimento",
+      "name": "Conhecimento",
+      "attribute": "int",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.int.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "cura",
+      "name": "Cura",
+      "attribute": "sab",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.sab.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "diplomacia",
+      "name": "Diplomacia",
+      "attribute": "car",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.car.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "enganacao",
+      "name": "Enganação",
+      "attribute": "car",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.car.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "fortitude",
+      "name": "Fortitude",
+      "attribute": "con",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.con.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "furtividade",
+      "name": "Furtividade",
+      "attribute": "des",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": true,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.des.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "guerra",
+      "name": "Guerra",
+      "attribute": "int",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.int.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "iniciativa",
+      "name": "Iniciativa",
+      "attribute": "des",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.des.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "intimidacao",
+      "name": "Intimidação",
+      "attribute": "car",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.car.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "intuicao",
+      "name": "Intuição",
+      "attribute": "sab",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.sab.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "investigacao",
+      "name": "Investigação",
+      "attribute": "int",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.int.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "jogatina",
+      "name": "Jogatina",
+      "attribute": "car",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.car.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "ladinagem",
+      "name": "Ladinagem",
+      "attribute": "des",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": true,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.des.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "luta",
+      "name": "Luta",
+      "attribute": "for",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.for.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "misticismo",
+      "name": "Misticismo",
+      "attribute": "int",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.int.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "nobreza",
+      "name": "Nobreza",
+      "attribute": "int",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.int.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "oficio_1",
+      "name": "Ofício (Especialidade 1)",
+      "specialty": "",
+      "attribute": "int",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.int.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "oficio_2",
+      "name": "Ofício (Especialidade 2)",
+      "specialty": "",
+      "attribute": "int",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.int.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "oficio_3",
+      "name": "Ofício (Especialidade 3)",
+      "specialty": "",
+      "attribute": "int",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.int.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "oficio_4",
+      "name": "Ofício (Especialidade 4)",
+      "specialty": "",
+      "attribute": "int",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.int.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "percepcao",
+      "name": "Percepção",
+      "attribute": "sab",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.sab.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "pilotagem",
+      "name": "Pilotagem",
+      "attribute": "des",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.des.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "pontaria",
+      "name": "Pontaria",
+      "attribute": "des",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.des.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "reflexos",
+      "name": "Reflexos",
+      "attribute": "des",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.des.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "religiao",
+      "name": "Religião",
+      "attribute": "sab",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.sab.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "sobrevivencia",
+      "name": "Sobrevivência",
+      "attribute": "sab",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.sab.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "vontade",
+      "name": "Vontade",
+      "attribute": "sab",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.sab.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    }
+  ],
+  "habilidadesEPoderes": {
+    "proficiencias": "",
+    "lista": [],
+    "anotacoes": ""
+  },
+  "magias": {
+    "atributoChave": "sab",
+    "dtExtra": 0,
+    "cdMagiaFormula": "10 + @derivedStats.metadeNivel + @attributes[@magias.atributoChave].value + @magias.dtExtra",
+    "anotacoes": "",
+    "lista": []
+  },
+  "inventarioEEconomia": {
+    "dinheiroTotalTibar": 0,
+    "cargaExtra": 0,
+    "cargaMaximaFormula": "5 + (@attributes.for.value * 5) + @inventarioEEconomia.cargaExtra",
+    "itens": [],
+    "transacoes": [],
+    "anotacoes": ""
+  },
+  "antecedente": {
+    "nomeCompleto": "",
+    "idade": "",
+    "altura": "",
+    "genero": "",
+    "dataAniversario": "",
+    "nacionalidade": "",
+    "tracosPersonalidade": "",
+    "descricao": "",
+    "ocupacao": "",
+    "filiacao": "",
+    "gostosEHobbies": "",
+    "comidaFavorita": "",
+    "pessoasImportantes": "",
+    "locaisImportantes": "",
+    "medosEFobias": "",
+    "traumas": "",
+    "maniasEVicios": "",
+    "cicatrizesEFerimentos": "",
+    "historico": ""
+  }
+}

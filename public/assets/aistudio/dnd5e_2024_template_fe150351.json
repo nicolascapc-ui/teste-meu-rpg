@@ -1,0 +1,575 @@
+{
+  "systemId": "dnd5e_2024",
+  "systemName": "D&D 5e (2024 Rules)",
+  "version": "1.0.0",
+  "headerFields": [
+    {
+      "id": "name",
+      "label": "Name",
+      "type": "text",
+      "value": ""
+    },
+    {
+      "id": "background",
+      "label": "Background",
+      "type": "select",
+      "options": [
+        "Acolyte",
+        "Artisan",
+        "Charlatan",
+        "Criminal",
+        "Entertainer",
+        "Farmer",
+        "Guard",
+        "Guide",
+        "Hermit",
+        "Merchant",
+        "Noble",
+        "Sage",
+        "Sailor",
+        "Scribe",
+        "Soldier",
+        "Wayfarer"
+      ],
+      "value": ""
+    },
+    {
+      "id": "class",
+      "label": "Class",
+      "type": "select",
+      "options": [
+        "Barbarian",
+        "Bard",
+        "Cleric",
+        "Druid",
+        "Fighter",
+        "Monk",
+        "Paladin",
+        "Ranger",
+        "Rogue",
+        "Sorcerer",
+        "Warlock",
+        "Wizard"
+      ],
+      "value": ""
+    },
+    {
+      "id": "species",
+      "label": "Species",
+      "type": "select",
+      "options": [
+        "Aasimar",
+        "Dragonborn",
+        "Dwarf",
+        "Elf",
+        "Gnome",
+        "Goliath",
+        "Halfling",
+        "Human",
+        "Orc",
+        "Tiefling"
+      ],
+      "value": ""
+    },
+    {
+      "id": "subclass",
+      "label": "Subclass",
+      "type": "text",
+      "value": ""
+    },
+    {
+      "id": "level",
+      "label": "Level",
+      "type": "number",
+      "min": 1,
+      "max": 20,
+      "value": 1
+    },
+    {
+      "id": "xp",
+      "label": "XP",
+      "type": "number",
+      "value": 0
+    },
+    {
+      "id": "alignment",
+      "label": "Alignment",
+      "type": "select",
+      "options": [
+        "Lawful Good",
+        "Neutral Good",
+        "Chaotic Good",
+        "Lawful Neutral",
+        "Neutral",
+        "Chaotic Neutral",
+        "Lawful Evil",
+        "Neutral Evil",
+        "Chaotic Evil"
+      ],
+      "value": ""
+    },
+    {
+      "id": "size",
+      "label": "Size",
+      "type": "select",
+      "options": [
+        "Small",
+        "Medium",
+        "Large"
+      ],
+      "value": "Medium"
+    }
+  ],
+  "derivedStats": [
+    {
+      "id": "proficiencyBonus",
+      "label": "Proficiency Bonus",
+      "formula": "Math.ceil(@level / 4) + 1",
+      "displayFormat": "+{value}"
+    },
+    {
+      "id": "passivePerception",
+      "label": "Passive Perception",
+      "formula": "10 + @skills.perception.total"
+    }
+  ],
+  "combatStats": {
+    "ac": {
+      "id": "ac",
+      "label": "Armor Class (AC)",
+      "type": "number",
+      "value": 10
+    },
+    "shield": {
+      "id": "shield",
+      "label": "Shield Equipped",
+      "type": "boolean",
+      "value": false
+    },
+    "initiative": {
+      "id": "initiative",
+      "label": "Initiative",
+      "formula": "@attributes.dex.mod",
+      "rollFormula": "1d20 + @initiative"
+    },
+    "speed": {
+      "id": "speed",
+      "label": "Speed",
+      "type": "text",
+      "value": "30 ft."
+    },
+    "heroicInspiration": {
+      "id": "heroicInspiration",
+      "label": "Heroic Inspiration",
+      "type": "boolean",
+      "value": false
+    },
+    "hp": {
+      "current": 10,
+      "max": 10,
+      "temp": 0
+    },
+    "hitDice": {
+      "spent": 0,
+      "max": "1d8"
+    },
+    "deathSaves": {
+      "successes": [
+        false,
+        false,
+        false
+      ],
+      "failures": [
+        false,
+        false,
+        false
+      ]
+    }
+  },
+  "attributes": [
+    {
+      "id": "str",
+      "name": "Strength",
+      "score": 10,
+      "modFormula": "Math.floor((@score - 10) / 2)",
+      "rollFormula": "1d20 + @mod",
+      "savingThrow": {
+        "proficient": false,
+        "formula": "@mod + (@proficient ? @proficiencyBonus : 0)",
+        "rollFormula": "1d20 + @total"
+      }
+    },
+    {
+      "id": "dex",
+      "name": "Dexterity",
+      "score": 10,
+      "modFormula": "Math.floor((@score - 10) / 2)",
+      "rollFormula": "1d20 + @mod",
+      "savingThrow": {
+        "proficient": false,
+        "formula": "@mod + (@proficient ? @proficiencyBonus : 0)",
+        "rollFormula": "1d20 + @total"
+      }
+    },
+    {
+      "id": "con",
+      "name": "Constitution",
+      "score": 10,
+      "modFormula": "Math.floor((@score - 10) / 2)",
+      "rollFormula": "1d20 + @mod",
+      "savingThrow": {
+        "proficient": false,
+        "formula": "@mod + (@proficient ? @proficiencyBonus : 0)",
+        "rollFormula": "1d20 + @total"
+      }
+    },
+    {
+      "id": "int",
+      "name": "Intelligence",
+      "score": 10,
+      "modFormula": "Math.floor((@score - 10) / 2)",
+      "rollFormula": "1d20 + @mod",
+      "savingThrow": {
+        "proficient": false,
+        "formula": "@mod + (@proficient ? @proficiencyBonus : 0)",
+        "rollFormula": "1d20 + @total"
+      }
+    },
+    {
+      "id": "wis",
+      "name": "Wisdom",
+      "score": 10,
+      "modFormula": "Math.floor((@score - 10) / 2)",
+      "rollFormula": "1d20 + @mod",
+      "savingThrow": {
+        "proficient": false,
+        "formula": "@mod + (@proficient ? @proficiencyBonus : 0)",
+        "rollFormula": "1d20 + @total"
+      }
+    },
+    {
+      "id": "cha",
+      "name": "Charisma",
+      "score": 10,
+      "modFormula": "Math.floor((@score - 10) / 2)",
+      "rollFormula": "1d20 + @mod",
+      "savingThrow": {
+        "proficient": false,
+        "formula": "@mod + (@proficient ? @proficiencyBonus : 0)",
+        "rollFormula": "1d20 + @total"
+      }
+    }
+  ],
+  "skills": [
+    {
+      "id": "acrobatics",
+      "name": "Acrobatics",
+      "attribute": "dex",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.dex.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "animal_handling",
+      "name": "Animal Handling",
+      "attribute": "wis",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.wis.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "arcana",
+      "name": "Arcana",
+      "attribute": "int",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.int.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "athletics",
+      "name": "Athletics",
+      "attribute": "str",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.str.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "deception",
+      "name": "Deception",
+      "attribute": "cha",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.cha.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "history",
+      "name": "History",
+      "attribute": "int",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.int.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "insight",
+      "name": "Insight",
+      "attribute": "wis",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.wis.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "intimidation",
+      "name": "Intimidation",
+      "attribute": "cha",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.cha.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "investigation",
+      "name": "Investigation",
+      "attribute": "int",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.int.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "medicine",
+      "name": "Medicine",
+      "attribute": "wis",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.wis.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "nature",
+      "name": "Nature",
+      "attribute": "int",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.int.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "perception",
+      "name": "Perception",
+      "attribute": "wis",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.wis.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "performance",
+      "name": "Performance",
+      "attribute": "cha",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.cha.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "persuasion",
+      "name": "Persuasion",
+      "attribute": "cha",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.cha.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "religion",
+      "name": "Religion",
+      "attribute": "int",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.int.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "sleight_of_hand",
+      "name": "Sleight of Hand",
+      "attribute": "dex",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.dex.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "stealth",
+      "name": "Stealth",
+      "attribute": "dex",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.dex.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "survival",
+      "name": "Survival",
+      "attribute": "wis",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.wis.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    }
+  ],
+  "proficienciesAndTraining": {
+    "armorTraining": {
+      "light": false,
+      "medium": false,
+      "heavy": false,
+      "shields": false
+    },
+    "weapons": "",
+    "tools": "",
+    "languages": "Common"
+  },
+  "attacks": [
+    {
+      "name": "Unarmed Strike",
+      "attackBonusFormula": "@attributes.str.mod + @proficiencyBonus",
+      "attackRollFormula": "1d20 + @attackBonus",
+      "damageFormula": "1 + @attributes.str.mod",
+      "notes": "Bludgeoning"
+    }
+  ],
+  "features": {
+    "classFeatures": [],
+    "speciesTraits": [],
+    "feats": []
+  },
+  "spellcasting": {
+    "ability": "",
+    "modifierFormula": "@ability == 'int' ? @attributes.int.mod : (@ability == 'wis' ? @attributes.wis.mod : (@ability == 'cha' ? @attributes.cha.mod : 0))",
+    "saveDCFormula": "8 + @proficiencyBonus + @modifier",
+    "attackBonusFormula": "@proficiencyBonus + @modifier",
+    "attackRollFormula": "1d20 + @attackBonus",
+    "spellSlots": {
+      "1": {
+        "total": 0,
+        "expended": 0
+      },
+      "2": {
+        "total": 0,
+        "expended": 0
+      },
+      "3": {
+        "total": 0,
+        "expended": 0
+      },
+      "4": {
+        "total": 0,
+        "expended": 0
+      },
+      "5": {
+        "total": 0,
+        "expended": 0
+      },
+      "6": {
+        "total": 0,
+        "expended": 0
+      },
+      "7": {
+        "total": 0,
+        "expended": 0
+      },
+      "8": {
+        "total": 0,
+        "expended": 0
+      },
+      "9": {
+        "total": 0,
+        "expended": 0
+      }
+    },
+    "spells": []
+  },
+  "inventory": {
+    "coins": {
+      "cp": 0,
+      "sp": 0,
+      "ep": 0,
+      "gp": 0,
+      "pp": 0
+    },
+    "attunement": [
+      "",
+      "",
+      ""
+    ],
+    "items": []
+  },
+  "bio": {
+    "appearance": "",
+    "backstoryAndPersonality": ""
+  },
+  "referenceLists": {
+    "subclassesByClass": {
+      "Barbarian": [
+        "The Berserker",
+        "The Wild Heart",
+        "The World Tree",
+        "The Zealot"
+      ],
+      "Bard": [
+        "Dance",
+        "Glamour",
+        "Lore",
+        "Valor"
+      ],
+      "Cleric": [
+        "Life",
+        "Light",
+        "Trickery",
+        "War"
+      ],
+      "Druid": [
+        "Land",
+        "Moon",
+        "Sea",
+        "Stars"
+      ],
+      "Fighter": [
+        "Battle Master",
+        "Champion",
+        "Eldritch Knight",
+        "Psi Warrior"
+      ],
+      "Monk": [
+        "Mercy",
+        "Shadow",
+        "The Elements",
+        "The Open Hand"
+      ],
+      "Paladin": [
+        "Devotion",
+        "Glory",
+        "The Ancients",
+        "Vengeance"
+      ],
+      "Ranger": [
+        "Beast Master",
+        "Fey Wanderer",
+        "Gloom Stalker",
+        "Hunter"
+      ],
+      "Rogue": [
+        "Arcane Trickster",
+        "Assassin",
+        "Soulknife",
+        "Thief"
+      ],
+      "Sorcerer": [
+        "Aberrant",
+        "Clockwork",
+        "Draconic",
+        "Wild Magic"
+      ],
+      "Warlock": [
+        "Archfey",
+        "Celestial",
+        "Fiend",
+        "Great Old One"
+      ],
+      "Wizard": [
+        "Abjurer",
+        "Diviner",
+        "Evoker",
+        "Illusionist"
+      ]
+    }
+  }
+}

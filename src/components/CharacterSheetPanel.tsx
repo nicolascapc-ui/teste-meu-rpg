@@ -75,6 +75,11 @@ import {
   savePersonalCharacter,
 } from '../lib/personalCharactersStore';
 import { exportCharacterSheetToPdf } from '../lib/sheetPdfExporter';
+import {
+  buildOfficialSystemSheet,
+  OFFICIAL_SYSTEM_TEMPLATES,
+  type OfficialSystemId,
+} from '../lib/officialSystemTemplates';
 import { FormulaAutocompleteInput } from './FormulaAutocompleteInput';
 import { FormulaHelperPopover } from './FormulaHelperPopover';
 
@@ -314,8 +319,10 @@ export function CharacterSheetPanel({
   const [selectedId, setSelectedId] = useState<string>(sheets[0]?.id || '');
   const [showNewDrawer, setShowNewDrawer] = useState(false);
   const [newCreationTab, setNewCreationTab] = useState<
-    'scratch' | 'personal' | 'templates' | 'pdf'
+    'scratch' | 'systems' | 'personal' | 'templates' | 'pdf'
   >('scratch');
+  const [creatingOfficialSystemId, setCreatingOfficialSystemId] =
+    useState<OfficialSystemId | null>(null);
   const [scratchStructureMode, setScratchStructureMode] = useState<'empty' | 'guided'>('empty');
   const [scratchSectionsCsv, setScratchSectionsCsv] = useState(
     'Atributos, Combate, Inventário, História'
@@ -608,6 +615,42 @@ export function CharacterSheetPanel({
         ? 'Ficha criada do zero! Adicione abas, atributos e widgets livremente.'
         : 'Ficha personalizada criada com estrutura base.'
     );
+  }
+
+  async function handleCreateOfficialSystemSheet(systemId: OfficialSystemId) {
+    setCreatingOfficialSystemId(systemId);
+    try {
+      const { meta, blocks } = buildOfficialSystemSheet(systemId);
+      const assignedMember =
+        isGM && newAssignedPlayerUid
+          ? campaignMembers.find((m) => m.uid === newAssignedPlayerUid)
+          : undefined;
+
+      const charName = newName.trim() || `Novo Personagem (${meta.shortName})`;
+      const id = await onCreateSheet({
+        ownerUid: assignedMember ? assignedMember.uid : currentUserUid || undefined,
+        ownerName: assignedMember ? assignedMember.displayName : currentUserName || undefined,
+        visibility: newInitialVisibility,
+        name: charName,
+        subtitle: meta.editionLabel,
+        systemName: meta.name,
+        mode: 'modular',
+        blocks,
+      });
+
+      if (id) {
+        setSelectedId(id);
+        setActiveSectionTab('all');
+        setNewName('');
+        setNewSystem('');
+        setShowNewDrawer(false);
+        onNotify(`Ficha criada no sistema ${meta.name}!`);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao criar ficha do sistema.');
+    } finally {
+      setCreatingOfficialSystemId(null);
+    }
   }
 
   async function handleImportPersonalCharacterToSession(char: CharacterSheet) {
@@ -1022,31 +1065,52 @@ export function CharacterSheetPanel({
       if (b.id !== blockId) return b;
       const merged = { ...b, ...patch };
       // Automatically keep item/attribute formula in sync when attribute link, diceType, or bonus changes
+      // (Avoid overwriting custom formulas or double-counting `{outros}` on derived attributes!)
+      const hasDerivedValFormula = Boolean(merged.valueFormula?.trim());
       if (
-        (merged.type === 'item' || merged.type === 'attribute') &&
+        merged.type === 'item' &&
         ('linkedAttribute' in patch ||
           'secondaryAttribute' in patch ||
           'diceType' in patch ||
-          'bonus' in patch ||
-          (merged.type === 'attribute' && 'label' in patch))
+          'bonus' in patch)
       ) {
         merged.formula = buildAutoItemFormula({
           diceType: merged.diceType || '1d20',
-          linkedAttribute:
-            merged.type === 'attribute' ? merged.label : merged.linkedAttribute,
+          linkedAttribute: merged.linkedAttribute,
           secondaryAttribute: merged.secondaryAttribute,
           bonus: merged.bonus,
+        });
+      } else if (
+        merged.type === 'attribute' &&
+        !merged.boxOnly &&
+        ('diceType' in patch ||
+          (!hasDerivedValFormula && 'bonus' in patch) ||
+          ('label' in patch && !('formula' in patch)))
+      ) {
+        merged.formula = buildAutoItemFormula({
+          diceType: merged.diceType || '1d20',
+          linkedAttribute: merged.label,
+          secondaryAttribute: merged.secondaryAttribute,
+          bonus: hasDerivedValFormula ? 0 : merged.bonus,
         });
       }
       return merged;
     });
-    // Auto-recalculate any dynamic modifier attributes (`valueFormula`) and resource bars (`maxFormula`)
+    // Auto-recalculate any dynamic modifier attributes (`valueFormula`), conditional rules, table vars, and resource bars (`maxFormula`)
     const blocks =
       'value' in patch ||
       'text' in patch ||
       'valueFormula' in patch ||
       'maxFormula' in patch ||
-      'label' in patch
+      'label' in patch ||
+      'marked' in patch ||
+      'bonus' in patch ||
+      'current' in patch ||
+      'max' in patch ||
+      'count' in patch ||
+      'tableRows' in patch ||
+      'tableHeaders' in patch ||
+      'checklistItems' in patch
         ? recalculateDerivedBars(mapped)
         : mapped;
     patchSheet({ ...activeSheet, blocks });
@@ -2439,13 +2503,14 @@ export function CharacterSheetPanel({
                             {/* Minimalist Variable Box View (Variable Name Above + Pure Number or Text Box Below) */}
                             {isBoxOnly ? (
                               <div className="space-y-1.5">
-                                {/* Variable Name Above the Box */}
+                                {/* Variable Name Above the Box (Numeric boxes roll simple check on title click!) */}
                                 <div className="flex items-center justify-between gap-1 px-0.5">
                                   {isEditingLabel ? (
                                     <input
                                       type="text"
                                       value={block.label}
                                       autoFocus
+                                      onFocus={(e) => e.currentTarget.select()}
                                       onChange={(e) =>
                                         updateBlock(block.id, { label: e.target.value })
                                       }
@@ -2458,6 +2523,35 @@ export function CharacterSheetPanel({
                                       placeholder="Nome da variável..."
                                       className="w-full px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wider border vtt-border vtt-surface text-center"
                                     />
+                                  ) : boxMode === 'number' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const checkFormula =
+                                          block.formula?.trim() ||
+                                          buildAutoItemFormula({
+                                            diceType:
+                                              block.diceType || systemProfile.baseDie || '1d20',
+                                            linkedAttribute: block.label,
+                                          });
+                                        void onRollFromSheet({
+                                          sheetName: activeSheet.name,
+                                          label: block.label,
+                                          formula: checkFormula,
+                                          blocks: activeSheet.blocks,
+                                          critMin: block.critMin ?? sheetDefaultCrit.critMin,
+                                          critMultiplier:
+                                            block.critMultiplier ??
+                                            sheetDefaultCrit.critMultiplier,
+                                          fumbleMax: block.fumbleMax ?? sheetDefaultCrit.fumbleMax,
+                                        });
+                                      }}
+                                      className="flex-1 text-[11px] font-bold uppercase tracking-wider vtt-muted hover:vtt-accent-text text-center truncate cursor-pointer transition-colors inline-flex items-center justify-center gap-1 group/title"
+                                      title={`Clique para rolar teste de ${block.label} · use {${block.label}} em fórmulas`}
+                                    >
+                                      <span className="truncate">{block.label}</span>
+                                      <Dices className="w-3 h-3 shrink-0 opacity-0 group-hover/title:opacity-100 transition-opacity" />
+                                    </button>
                                   ) : (
                                     <button
                                       type="button"
@@ -2487,13 +2581,23 @@ export function CharacterSheetPanel({
                                   </button>
                                 </div>
 
-                                {/* The Minimalist Variable Box */}
+                                {/* The Minimalist Variable Box (Double-click edits directly without opening Detalhes) */}
                                 <div
-                                  className="relative border-2 vtt-border vtt-canvas px-3 py-3 min-h-[54px] flex items-center justify-center transition-colors"
+                                  className="relative border-2 vtt-border vtt-canvas px-3 py-3 min-h-[54px] flex items-center justify-center transition-colors select-none"
                                   style={
                                     block.boxBorderColor
                                       ? { borderColor: block.boxBorderColor }
                                       : undefined
+                                  }
+                                  onDoubleClick={() => {
+                                    if (!hasFormula) {
+                                      setInlineEditValueId(block.id);
+                                    }
+                                  }}
+                                  title={
+                                    hasFormula
+                                      ? `Calculado por fórmula (${block.valueFormula}) · abra Detalhes para editar`
+                                      : 'Duplo clique para editar rapidamente'
                                   }
                                 >
                                   {hasFormula && (
@@ -2511,6 +2615,7 @@ export function CharacterSheetPanel({
                                         type="text"
                                         value={block.text || ''}
                                         autoFocus
+                                        onFocus={(e) => e.currentTarget.select()}
                                         onChange={(e) =>
                                           updateBlock(block.id, { text: e.target.value })
                                         }
@@ -2521,33 +2626,23 @@ export function CharacterSheetPanel({
                                           }
                                         }}
                                         placeholder="Digite o texto..."
-                                        className="w-full px-1.5 py-0.5 text-sm sm:text-base font-bold font-typewriter text-center bg-transparent border-b vtt-border focus:outline-none"
+                                        className="w-full px-1.5 py-0.5 text-sm sm:text-base font-bold font-typewriter text-center bg-transparent border-b vtt-border focus:outline-none select-text"
                                       />
                                     ) : (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (!hasFormula) {
-                                            setInlineEditValueId(block.id);
-                                          } else {
-                                            setExpandedItemConfigId(block.id);
-                                          }
-                                        }}
-                                        title={
-                                          hasFormula
-                                            ? `Calculado por fórmula (${block.valueFormula}) · clique para ver detalhes`
-                                            : 'Clique para editar o texto diretamente'
-                                        }
-                                        className="w-full text-sm sm:text-base font-bold font-typewriter text-center break-words cursor-text hover:vtt-accent-text transition-colors"
+                                      <span
+                                        className={`w-full text-sm sm:text-base font-bold font-typewriter text-center break-words transition-colors ${
+                                          !hasFormula ? 'cursor-text hover:vtt-accent-text' : ''
+                                        }`}
                                       >
                                         {block.text?.trim() ? block.text : '—'}
-                                      </button>
+                                      </span>
                                     )
                                   ) : isEditingValue && !hasFormula ? (
                                     <input
                                       type="number"
                                       value={valNum}
                                       autoFocus
+                                      onFocus={(e) => e.currentTarget.select()}
                                       onChange={(e) =>
                                         updateBlock(block.id, { value: Number(e.target.value) })
                                       }
@@ -2557,27 +2652,16 @@ export function CharacterSheetPanel({
                                           setInlineEditValueId(null);
                                         }
                                       }}
-                                      className="w-20 px-1.5 py-0.5 text-xl sm:text-2xl font-bold font-mono tabular-nums text-center bg-transparent border-b vtt-border focus:outline-none"
+                                      className="w-20 px-1.5 py-0.5 text-xl sm:text-2xl font-bold font-mono tabular-nums text-center bg-transparent border-b vtt-border focus:outline-none select-text"
                                     />
                                   ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        if (!hasFormula) {
-                                          setInlineEditValueId(block.id);
-                                        } else {
-                                          setExpandedItemConfigId(block.id);
-                                        }
-                                      }}
-                                      title={
-                                        hasFormula
-                                          ? `Calculado por fórmula (${block.valueFormula}) · clique para editar fórmula`
-                                          : 'Clique para digitar o número diretamente'
-                                      }
-                                      className="w-full text-xl sm:text-2xl font-bold font-mono tabular-nums text-center cursor-text hover:vtt-accent-text transition-colors"
+                                    <span
+                                      className={`w-full text-xl sm:text-2xl font-bold font-mono tabular-nums text-center transition-colors ${
+                                        !hasFormula ? 'cursor-text hover:vtt-accent-text' : ''
+                                      }`}
                                     >
                                       {valNum}
-                                    </button>
+                                    </span>
                                   )}
                                 </div>
                               </div>
@@ -2915,10 +2999,30 @@ export function CharacterSheetPanel({
                                         sheet={activeSheet}
                                         campaignSystem={campaignSystem}
                                         mode="derived"
-                                        placeholder="Ex: 10 + {Destreza} ou 2 + floor(({Nível} - 1) / 4)"
+                                        placeholder="Ex: if {Nível} >= 5 then 4 else 2 · ou {Proteções.Defesa}"
                                         className="w-full px-3 py-2 text-xs border vtt-border vtt-surface font-mono"
                                       />
                                     </div>
+
+                                    {boxMode === 'number' && (
+                                      <div className="space-y-1.5">
+                                        <span className="text-xs vtt-muted block">
+                                          Fórmula ao clicar no título (opcional — padrão:{' '}
+                                          {systemProfile.baseDie || '1d20'} + {'{' + block.label + '}'})
+                                        </span>
+                                        <FormulaAutocompleteInput
+                                          value={block.formula || ''}
+                                          onChange={(nextVal) =>
+                                            updateBlock(block.id, { formula: nextVal })
+                                          }
+                                          sheet={activeSheet}
+                                          campaignSystem={campaignSystem}
+                                          mode="roll"
+                                          placeholder={`Ex: 1d20 + {${block.label}} ou 1d100 <= {${block.label}} * 5`}
+                                          className="w-full px-3 py-2 text-xs border vtt-border vtt-surface font-mono"
+                                        />
+                                      </div>
+                                    )}
 
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                       <div className="space-y-1.5">
@@ -3141,7 +3245,22 @@ export function CharacterSheetPanel({
                                       />
                                     </div>
 
-                                    <div className="grid grid-cols-3 gap-3">
+                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                                      <label className="space-y-1">
+                                        <span className="text-[11px] vtt-muted block">
+                                          Outros ({'{outros}'})
+                                        </span>
+                                        <input
+                                          type="number"
+                                          value={block.bonus ?? 0}
+                                          onChange={(e) =>
+                                            updateBlock(block.id, {
+                                              bonus: Number(e.target.value) || 0,
+                                            })
+                                          }
+                                          className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-surface text-center tabular-nums"
+                                        />
+                                      </label>
                                       <label className="space-y-1">
                                         <span className="text-[11px] vtt-muted block">Crítico</span>
                                         <input
@@ -4001,10 +4120,15 @@ export function CharacterSheetPanel({
                                   </tr>
                                 </thead>
                                 <tbody>
-                                  {(block.tableRows || []).map((row, rowIdx) => (
-                                    <tr key={rowIdx} className="vtt-surface">
-                                      {(block.tableHeaders || ['Nome', 'Rolagem', 'Notas']).map(
-                                        (_, colIdx) => {
+                                  {(block.tableRows || []).map((row, rowIdx) => {
+                                    const tableHeaders = block.tableHeaders || [
+                                      'Nome',
+                                      'Rolagem',
+                                      'Notas',
+                                    ];
+                                    return (
+                                      <tr key={rowIdx} className="vtt-surface">
+                                        {tableHeaders.map((_, colIdx) => {
                                           const cellVal = row[colIdx] || '';
                                           const cellDice = tokenizeTextWithInlineDice(
                                             cellVal
@@ -4015,6 +4139,62 @@ export function CharacterSheetPanel({
                                                 label?: string;
                                               }
                                             | undefined;
+                                          const counterMatch = !cellDice
+                                            ? cellVal.trim().match(/^(-?\d+)\s*\/\s*(-?\d+)$/)
+                                            : null;
+
+                                          const adjustCellCounter = (delta: number) => {
+                                            if (!counterMatch) return;
+                                            const cur = Number(counterMatch[1]);
+                                            const maxVal = Number(counterMatch[2]);
+                                            const nextCur =
+                                              maxVal > 0
+                                                ? Math.min(maxVal, Math.max(0, cur + delta))
+                                                : Math.max(0, cur + delta);
+                                            const nextRows = (block.tableRows || []).map(
+                                              (r, rIdx) => {
+                                                if (rIdx !== rowIdx) return r;
+                                                const copy = [...r];
+                                                copy[colIdx] = `${nextCur}/${maxVal}`;
+                                                return copy;
+                                              }
+                                            );
+                                            updateBlock(block.id, { tableRows: nextRows });
+                                          };
+
+                                          const resolveRowLocalFormula = (rawFormula: string) =>
+                                            rawFormula.replace(
+                                              /@?\{([^}]+)\}/g,
+                                              (full, rawKey: string) => {
+                                                const normKey = rawKey
+                                                  .trim()
+                                                  .toLowerCase()
+                                                  .normalize('NFD')
+                                                  .replace(/[\u0300-\u036f]/g, '')
+                                                  .replace(/[^a-z0-9]/g, '');
+                                                const matchCol = tableHeaders.findIndex(
+                                                  (h) =>
+                                                    h
+                                                      .trim()
+                                                      .toLowerCase()
+                                                      .normalize('NFD')
+                                                      .replace(/[\u0300-\u036f]/g, '')
+                                                      .replace(/[^a-z0-9]/g, '') === normKey
+                                                );
+                                                if (matchCol !== -1) {
+                                                  const cellStr = (row[matchCol] || '').trim();
+                                                  const numMatch = cellStr.match(
+                                                    /^([+-]?\d+(?:[.,]\d+)?)/
+                                                  );
+                                                  if (numMatch) {
+                                                    return numMatch[1].replace(',', '.');
+                                                  }
+                                                  return cellStr || '0';
+                                                }
+                                                return full;
+                                              }
+                                            );
+
                                           return (
                                             <td
                                               key={colIdx}
@@ -4037,9 +4217,31 @@ export function CharacterSheetPanel({
                                                       tableRows: nextRows,
                                                     });
                                                   }}
-                                                  placeholder="Texto ou 1d20..."
-                                                  className="flex-1 min-w-[70px] bg-transparent text-xs"
+                                                  placeholder="Texto, 2/4 ou 1d20..."
+                                                  className="flex-1 min-w-[68px] bg-transparent text-xs tabular-nums"
                                                 />
+                                                {counterMatch && (
+                                                  <div className="flex items-center gap-0.5 shrink-0">
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => adjustCellCounter(-1)}
+                                                      className="w-5 h-5 flex items-center justify-center border vtt-border vtt-canvas text-[11px] font-bold vtt-muted hover:vtt-text"
+                                                      title="Diminuir contador"
+                                                      aria-label="Diminuir contador"
+                                                    >
+                                                      -
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => adjustCellCounter(1)}
+                                                      className="w-5 h-5 flex items-center justify-center border vtt-border vtt-canvas text-[11px] font-bold vtt-muted hover:vtt-text"
+                                                      title="Aumentar contador"
+                                                      aria-label="Aumentar contador"
+                                                    >
+                                                      +
+                                                    </button>
+                                                  </div>
+                                                )}
                                                 {cellDice && (
                                                   <button
                                                     type="button"
@@ -4050,7 +4252,9 @@ export function CharacterSheetPanel({
                                                           row[0]?.trim() ||
                                                           cellDice.label ||
                                                           block.label,
-                                                        formula: cellDice.formula,
+                                                        formula: resolveRowLocalFormula(
+                                                          cellDice.formula
+                                                        ),
                                                         blocks: activeSheet.blocks,
                                                         critMin: sheetDefaultCrit.critMin,
                                                         critMultiplier:
@@ -4067,70 +4271,75 @@ export function CharacterSheetPanel({
                                               </div>
                                             </td>
                                           );
-                                        }
-                                      )}
-                                      <td className="border vtt-border p-1 text-center">
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            const nextRows = (block.tableRows || []).filter(
-                                              (_, rIdx) => rIdx !== rowIdx
-                                            );
-                                            updateBlock(block.id, { tableRows: nextRows });
-                                          }}
-                                          className="p-0.5 vtt-muted hover:text-red-500"
-                                          aria-label="Remover linha"
-                                        >
-                                          <X className="w-3.5 h-3.5" />
-                                        </button>
-                                      </td>
-                                    </tr>
-                                  ))}
+                                        })}
+                                        <td className="border vtt-border p-1 text-center">
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              const nextRows = (block.tableRows || []).filter(
+                                                (_, rIdx) => rIdx !== rowIdx
+                                              );
+                                              updateBlock(block.id, { tableRows: nextRows });
+                                            }}
+                                            className="p-0.5 vtt-muted hover:text-red-500"
+                                            aria-label="Remover linha"
+                                          >
+                                            <X className="w-3.5 h-3.5" />
+                                          </button>
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
                                 </tbody>
                               </table>
-                              <div className="flex items-center gap-3">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const cols = (
-                                      block.tableHeaders || ['Nome', 'Rolagem', 'Notas']
-                                    ).length;
-                                    const nextRows = [
-                                      ...(block.tableRows || []),
-                                      Array.from({ length: cols }, () => ''),
-                                    ];
-                                    updateBlock(block.id, { tableRows: nextRows });
-                                  }}
-                                  className="text-xs font-medium vtt-accent-text hover:underline"
-                                >
-                                  + Linha
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const curHeaders = block.tableHeaders || [
-                                      'Nome',
-                                      'Rolagem',
-                                      'Notas',
-                                    ];
-                                    if (curHeaders.length >= 6) return;
-                                    const nextHeaders = [
-                                      ...curHeaders,
-                                      `Coluna ${curHeaders.length + 1}`,
-                                    ];
-                                    const nextRows = (block.tableRows || []).map((r) => [
-                                      ...r,
-                                      '',
-                                    ]);
-                                    updateBlock(block.id, {
-                                      tableHeaders: nextHeaders,
-                                      tableRows: nextRows,
-                                    });
-                                  }}
-                                  className="text-xs vtt-muted hover:opacity-100"
-                                >
-                                  + Coluna
-                                </button>
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-3">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const cols = (
+                                        block.tableHeaders || ['Nome', 'Rolagem', 'Notas']
+                                      ).length;
+                                      const nextRows = [
+                                        ...(block.tableRows || []),
+                                        Array.from({ length: cols }, () => ''),
+                                      ];
+                                      updateBlock(block.id, { tableRows: nextRows });
+                                    }}
+                                    className="text-xs font-medium vtt-accent-text hover:underline"
+                                  >
+                                    + Linha
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const curHeaders = block.tableHeaders || [
+                                        'Nome',
+                                        'Rolagem',
+                                        'Notas',
+                                      ];
+                                      if (curHeaders.length >= 6) return;
+                                      const nextHeaders = [
+                                        ...curHeaders,
+                                        `Coluna ${curHeaders.length + 1}`,
+                                      ];
+                                      const nextRows = (block.tableRows || []).map((r) => [
+                                        ...r,
+                                        '',
+                                      ]);
+                                      updateBlock(block.id, {
+                                        tableHeaders: nextHeaders,
+                                        tableRows: nextRows,
+                                      });
+                                    }}
+                                    className="text-xs vtt-muted hover:opacity-100"
+                                  >
+                                    + Coluna
+                                  </button>
+                                </div>
+                                <span className="text-[10px] font-mono vtt-muted">
+                                  Use {'{' + block.label + '.Coluna}'} em fórmulas · 2/4 cria contador
+                                </span>
                               </div>
                             </div>
                           )}
@@ -4412,6 +4621,17 @@ export function CharacterSheetPanel({
               >
                 Criar do Zero
               </button>
+              <button
+                type="button"
+                onClick={() => setNewCreationTab('systems')}
+                className={`pb-1 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors ${
+                  newCreationTab === 'systems'
+                    ? 'vtt-accent-text border-current'
+                    : 'vtt-muted border-transparent hover:opacity-100'
+                }`}
+              >
+                Sistemas Prontos ({OFFICIAL_SYSTEM_TEMPLATES.length})
+              </button>
               {!isOutOfSessionVault && (
                 <button
                   type="button"
@@ -4656,7 +4876,103 @@ export function CharacterSheetPanel({
             </form>
           )}
 
-          {/* TAB 2: MEUS PERSONAGENS */}
+          {/* TAB 2: SISTEMAS PRONTOS (Curated Official Automated Sheets) */}
+          {newCreationTab === 'systems' && (
+            <div className="vtt-surface p-6 space-y-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-semibold">Nome do Personagem</span>
+                  <input
+                    type="text"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    maxLength={100}
+                    placeholder="Ex: Lyra, Arthur, Dr. Vance..."
+                    className="w-full px-3.5 py-2.5 text-xs border vtt-border vtt-canvas"
+                  />
+                </label>
+
+                {!isOutOfSessionVault && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="block space-y-1.5">
+                      <span className="text-xs font-semibold">Visibilidade</span>
+                      <select
+                        value={newInitialVisibility}
+                        onChange={(e) =>
+                          setNewInitialVisibility(e.target.value as SheetVisibility)
+                        }
+                        className="w-full px-3 py-2.5 text-xs border vtt-border vtt-canvas"
+                      >
+                        <option value="private">Privada</option>
+                        <option value="public">Pública</option>
+                        {isGM && <option value="claimable">Reivindicável</option>}
+                        {isGM && <option value="gm_hidden">Oculta (Só Mestre)</option>}
+                      </select>
+                    </label>
+
+                    {isGM && campaignMembers.length > 0 && (
+                      <label className="block space-y-1.5">
+                        <span className="text-xs font-semibold">Jogador</span>
+                        <select
+                          value={newAssignedPlayerUid}
+                          onChange={(e) => setNewAssignedPlayerUid(e.target.value)}
+                          className="w-full px-3 py-2.5 text-xs border vtt-border vtt-canvas"
+                        >
+                          <option value="">Sem vínculo</option>
+                          {campaignMembers.map((m) => (
+                            <option key={m.uid} value={m.uid}>
+                              {m.displayName}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-4">
+                {OFFICIAL_SYSTEM_TEMPLATES.map((sys) => {
+                  const isBusy = creatingOfficialSystemId === sys.id;
+                  return (
+                    <div
+                      key={sys.id}
+                      className="p-5 vtt-canvas border vtt-border flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors"
+                    >
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="flex items-center gap-2.5 flex-wrap">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: sys.accentColor }}
+                          />
+                          <h4 className="text-sm font-bold font-typewriter">{sys.name}</h4>
+                          <span className="text-[11px] font-mono vtt-muted">
+                            {sys.editionLabel}
+                          </span>
+                        </div>
+                        <p className="text-xs vtt-muted leading-relaxed">{sys.description}</p>
+                        <p className="text-[11px] font-mono vtt-muted pt-0.5">
+                          {sys.highlights.join(' · ')}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={Boolean(creatingOfficialSystemId)}
+                        onClick={() => void handleCreateOfficialSystemSheet(sys.id)}
+                        className="px-4 py-2.5 text-xs font-semibold vtt-accent-btn shrink-0 disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+                      >
+                        {isBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        <span>{isBusy ? 'Criando...' : 'Criar Ficha'}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: MEUS PERSONAGENS */}
           {newCreationTab === 'personal' && !isOutOfSessionVault && (
             <div className="vtt-surface p-6 space-y-4">
               {personalCharacters.length === 0 ? (

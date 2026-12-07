@@ -594,71 +594,429 @@ export function analyzeSheetSystem(
   return SYSTEM_PROFILES.custom;
 }
 
+export interface SheetFormulaContext {
+  selfBlock?: SheetBlock;
+  rowVars?: Record<string, string | number>;
+}
+
+export type SheetResolvedValue = {
+  value: number;
+  text?: string;
+  isText?: boolean;
+  resolvedName: string;
+};
+
 /**
- * Looks up a numeric value from sheet blocks by full name, normalized name,
- * 3-letter abbreviation, or `.max` / `.atual` suffix.
+ * Parses a numeric value from a table cell string.
+ * Supports plain numbers (`12`, `-2`, `+4`, `1,5`) and counter cells (`2/4` -> current `2` or max `4`).
  */
-export function lookupSheetValue(
-  refKey: string,
+export function parseNumericCellValue(raw: string, wantMax = false): number | null {
+  const s = (raw || '').trim();
+  if (!s) return null;
+  const counterMatch = s.match(/^(-?\d+(?:[.,]\d+)?)\s*\/\s*(-?\d+(?:[.,]\d+)?)$/);
+  if (counterMatch) {
+    const picked = wantMax ? counterMatch[2] : counterMatch[1];
+    const n = Number(picked.replace(',', '.'));
+    return Number.isFinite(n) ? n : null;
+  }
+  const cleanNum = s.replace(/^\+/, '').replace(',', '.');
+  if (/^-?\d+(?:\.\d+)?$/.test(cleanNum)) {
+    const n = Number(cleanNum);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function lookupTableVariable(
+  rawBaseKey: string,
+  wantMax: boolean,
   blocks: SheetBlock[]
-): { value: number; resolvedName: string } | null {
+): SheetResolvedValue | null {
+  const tables = blocks.filter((b) => b.type === 'table');
+  if (tables.length === 0) return null;
+
+  const parts = rawBaseKey
+    .split('.')
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const resolveCell = (
+    tbl: SheetBlock,
+    rowIdx: number,
+    colIdx: number
+  ): SheetResolvedValue | null => {
+    const rows = tbl.tableRows || [];
+    const headers = tbl.tableHeaders || [];
+    const row = rows[rowIdx];
+    if (!row) return null;
+    const raw = (row[colIdx] ?? '').trim();
+    const num = parseNumericCellValue(raw, wantMax);
+    const rowLabel = row[0]?.trim() || `#${rowIdx + 1}`;
+    const colLabel = headers[colIdx]?.trim() || `Col ${colIdx + 1}`;
+    if (num !== null) {
+      return {
+        value: num,
+        text: raw,
+        isText: false,
+        resolvedName: `${tbl.label}.${rowLabel}.${colLabel}`,
+      };
+    }
+    return {
+      value: 0,
+      text: raw,
+      isText: true,
+      resolvedName: `${tbl.label}.${rowLabel}.${colLabel}`,
+    };
+  };
+
+  const aggregateColumn = (
+    tbl: SheetBlock,
+    colIdx: number,
+    agg: 'sum' | 'max' | 'min' | 'avg' | 'count'
+  ): SheetResolvedValue => {
+    const rows = tbl.tableRows || [];
+    const headers = tbl.tableHeaders || [];
+    const nums: number[] = [];
+    let nonEmptyCount = 0;
+    for (const r of rows) {
+      const cell = (r[colIdx] ?? '').trim();
+      if (cell) nonEmptyCount++;
+      const n = parseNumericCellValue(cell, wantMax);
+      if (n !== null) nums.push(n);
+    }
+    let val = 0;
+    if (agg === 'sum') val = nums.reduce((acc, v) => acc + v, 0);
+    else if (agg === 'max') val = nums.length ? Math.max(...nums) : 0;
+    else if (agg === 'min') val = nums.length ? Math.min(...nums) : 0;
+    else if (agg === 'avg') val = nums.length ? nums.reduce((acc, v) => acc + v, 0) / nums.length : 0;
+    else if (agg === 'count') val = nonEmptyCount;
+    const colLabel = headers[colIdx]?.trim() || `Col ${colIdx + 1}`;
+    return {
+      value: Number.isFinite(val) ? Number(val.toFixed(2)) : 0,
+      isText: false,
+      resolvedName: `${tbl.label}.${colLabel}`,
+    };
+  };
+
+  const findColumnIdx = (tbl: SheetBlock, key: string): number => {
+    const headers = tbl.tableHeaders || [];
+    if (/^\d+$/.test(key)) {
+      const idx = Number(key) - 1;
+      if (idx >= 0 && idx < headers.length) return idx;
+    }
+    const nk = normalizeSheetKey(key);
+    let idx = headers.findIndex((h) => normalizeSheetKey(h) === nk);
+    if (idx !== -1) return idx;
+    if (nk.length >= 3) {
+      idx = headers.findIndex((h) => normalizeSheetKey(h).startsWith(nk));
+    }
+    return idx;
+  };
+
+  const findRowIdx = (tbl: SheetBlock, key: string): number => {
+    const rows = tbl.tableRows || [];
+    if (/^\d+$/.test(key)) {
+      const idx = Number(key) - 1;
+      if (idx >= 0 && idx < rows.length) return idx;
+    }
+    const nk = normalizeSheetKey(key);
+    let idx = rows.findIndex((r) => normalizeSheetKey(r[0] || '') === nk);
+    if (idx !== -1) return idx;
+    if (nk.length >= 3) {
+      idx = rows.findIndex((r) => normalizeSheetKey(r[0] || '').startsWith(nk));
+    }
+    return idx;
+  };
+
+  const findTable = (key: string): SheetBlock | undefined => {
+    const nk = normalizeSheetKey(key);
+    return (
+      tables.find((t) => normalizeSheetKey(t.label) === nk) ||
+      (nk.length >= 3 ? tables.find((t) => normalizeSheetKey(t.label).startsWith(nk)) : undefined)
+    );
+  };
+
+  const parseAggKeyword = (raw: string): 'sum' | 'max' | 'min' | 'avg' | 'count' | null => {
+    const k = normalizeSheetKey(raw);
+    if (k === 'soma' || k === 'sum' || k === 'total') return 'sum';
+    if (k === 'max' || k === 'maior') return 'max';
+    if (k === 'min' || k === 'menor') return 'min';
+    if (k === 'media' || k === 'avg') return 'avg';
+    if (k === 'contar' || k === 'count' || k === 'qtd') return 'count';
+    return null;
+  };
+
+  // Case A: `{Table.Part2.Part3}` (e.g. `{Proteções.Defesa.soma}` or `{Proteções.Escudo.Defesa}` or `{Proteções.1.2}`)
+  if (parts.length >= 3) {
+    const tbl = findTable(parts[0]);
+    if (tbl) {
+      const agg = parseAggKeyword(parts[2]);
+      if (agg) {
+        const colIdx = findColumnIdx(tbl, parts[1]);
+        if (colIdx !== -1) return aggregateColumn(tbl, colIdx, agg);
+      }
+      const rowIdx = findRowIdx(tbl, parts[1]);
+      const colIdx = findColumnIdx(tbl, parts[2]);
+      if (rowIdx !== -1 && colIdx !== -1) {
+        return resolveCell(tbl, rowIdx, colIdx);
+      }
+    }
+  }
+
+  // Case B: `{Table.Part2}` (row name -> col 1 value, OR column header -> column sum!)
+  // OR `{RowName.ColHeader}` across any table!
+  if (parts.length === 2) {
+    const tbl = findTable(parts[0]);
+    if (tbl) {
+      const rowIdx = findRowIdx(tbl, parts[1]);
+      if (rowIdx !== -1) {
+        // Pick col 1 by default (or first numeric column after col 0)
+        const row = (tbl.tableRows || [])[rowIdx] || [];
+        let targetCol = 1;
+        if (row.length > 2 && parseNumericCellValue(row[1] || '', wantMax) === null) {
+          const firstNumCol = row.findIndex(
+            (c, idx) => idx > 0 && parseNumericCellValue(c, wantMax) !== null
+          );
+          if (firstNumCol !== -1) targetCol = firstNumCol;
+        }
+        return resolveCell(tbl, rowIdx, Math.min(targetCol, Math.max(0, row.length - 1)));
+      }
+      const colIdx = findColumnIdx(tbl, parts[1]);
+      if (colIdx !== -1) {
+        return aggregateColumn(tbl, colIdx, 'sum');
+      }
+    }
+
+    // Fallback: `{RowName.ColHeader}` across all tables
+    for (const t of tables) {
+      const rowIdx = findRowIdx(t, parts[0]);
+      const colIdx = findColumnIdx(t, parts[1]);
+      if (rowIdx !== -1 && colIdx !== -1) {
+        return resolveCell(t, rowIdx, colIdx);
+      }
+    }
+  }
+
+  // Case C: Single key `{RowName}` matching a row in any table (e.g. `{PO}` or `{PV Inicial Classe}`)
+  if (parts.length === 1) {
+    for (const t of tables) {
+      const rowIdx = findRowIdx(t, parts[0]);
+      if (rowIdx !== -1) {
+        const row = (t.tableRows || [])[rowIdx] || [];
+        if (row.length >= 2) {
+          let targetCol = 1;
+          if (row.length > 2 && parseNumericCellValue(row[1] || '', wantMax) === null) {
+            const firstNumCol = row.findIndex(
+              (c, idx) => idx > 0 && parseNumericCellValue(c, wantMax) !== null
+            );
+            if (firstNumCol !== -1) targetCol = firstNumCol;
+          }
+          return resolveCell(t, rowIdx, targetCol);
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Looks up a typed (numeric or text) value from sheet blocks:
+ * - Self-context variables (`{marcado}`, `{treinado}`, `{outros}`, `{bonus}`) and table-row variables
+ * - Attributes & Minimalist Variable Boxes (numeric OR text)
+ * - Resource Bars (`{Vida}`, `{Vida.max}`)
+ * - Counters (`{Cargas}`, `{Cargas.max}`) & Checklists (`{Checklist}`, `{Checklist.Item}`)
+ * - Interactive Tables (`{Tabela.Linha.Coluna}`, `{Tabela.Coluna}`, `{Tabela.Coluna.soma}`, `{Tabela.Linha}`)
+ */
+export function lookupSheetTypedValue(
+  refKey: string,
+  blocks: SheetBlock[],
+  context?: SheetFormulaContext
+): SheetResolvedValue | null {
   const trimmed = refKey.trim();
   if (!trimmed) return null;
 
+  // 0. Table-row local variables (when rolling from a table row, e.g. `{Base}`, `{Pontos}`)
+  if (context?.rowVars) {
+    const normTrim = normalizeSheetKey(trimmed);
+    for (const [rk, rv] of Object.entries(context.rowVars)) {
+      if (normalizeSheetKey(rk) === normTrim) {
+        if (typeof rv === 'number') {
+          return { value: rv, isText: false, resolvedName: rk };
+        }
+        const parsed = parseNumericCellValue(String(rv));
+        if (parsed !== null) {
+          return { value: parsed, text: String(rv), isText: false, resolvedName: rk };
+        }
+        return { value: 0, text: String(rv), isText: true, resolvedName: rk };
+      }
+    }
+  }
+
+  // 0b. Self-block properties (`{marcado}`, `{treinado}`, `{prof}`, `{outros}`, `{bonus}`, `{self.marcado}`)
+  const normRaw = normalizeSheetKey(trimmed);
+  if (context?.selfBlock) {
+    if (
+      normRaw === 'marcado' ||
+      normRaw === 'treinado' ||
+      normRaw === 'prof' ||
+      normRaw === 'proficiente' ||
+      normRaw === 'selfmarcado' ||
+      normRaw === 'selftreinado'
+    ) {
+      const m = context.selfBlock.marked ? 1 : 0;
+      return { value: m, isText: false, resolvedName: `${context.selfBlock.label} (Marcado)` };
+    }
+    if (
+      normRaw === 'outros' ||
+      normRaw === 'bonus' ||
+      normRaw === 'selfoutros' ||
+      normRaw === 'selfbonus'
+    ) {
+      const bVal = Number(context.selfBlock.bonus ?? 0);
+      return {
+        value: Number.isFinite(bVal) ? bVal : 0,
+        isText: false,
+        resolvedName: `${context.selfBlock.label} (Outros)`,
+      };
+    }
+  }
+
   let wantMax = false;
+  let wantMarked = false;
   let baseKey = trimmed;
   if (/\.max$/i.test(baseKey)) {
     wantMax = true;
     baseKey = baseKey.replace(/\.max$/i, '');
   } else if (/\.(atual|cur|current|val)$/i.test(baseKey)) {
     baseKey = baseKey.replace(/\.(atual|cur|current|val)$/i, '');
+  } else if (/\.(marcado|treinado|prof|proficiente)$/i.test(baseKey)) {
+    wantMarked = true;
+    baseKey = baseKey.replace(/\.(marcado|treinado|prof|proficiente)$/i, '');
+  }
+
+  // Check dotted table or checklist references first when `.` is present
+  if (baseKey.includes('.')) {
+    const tblHit = lookupTableVariable(baseKey, wantMax, blocks);
+    if (tblHit) return tblHit;
+
+    // Checklist item: `{ChecklistName.ItemLabel}` -> 1 if checked else 0
+    const [chkName, itemName] = baseKey.split('.').map((s) => s.trim());
+    if (chkName && itemName) {
+      const chkBlock = blocks.find(
+        (b) => b.type === 'checklist' && normalizeSheetKey(b.label) === normalizeSheetKey(chkName)
+      );
+      if (chkBlock) {
+        const it = (chkBlock.checklistItems || []).find(
+          (ci) => normalizeSheetKey(ci.label) === normalizeSheetKey(itemName)
+        );
+        if (it) {
+          return {
+            value: it.checked ? 1 : 0,
+            isText: false,
+            resolvedName: `${chkBlock.label}.${it.label}`,
+          };
+        }
+      }
+    }
   }
 
   const normKey = normalizeSheetKey(baseKey);
   if (!normKey) return null;
 
-  const extractVal = (b: SheetBlock): number => {
-    if (b.type === 'bar') {
-      return wantMax ? Number(b.max ?? 0) : Number(b.current ?? 0);
+  const extractBlockResult = (b: SheetBlock): SheetResolvedValue => {
+    if (wantMarked) {
+      return {
+        value: b.marked ? 1 : 0,
+        isText: false,
+        resolvedName: `${b.label} (Marcado)`,
+      };
     }
-    return Number(b.value ?? 0);
+    if (b.type === 'bar') {
+      return {
+        value: wantMax ? Number(b.max ?? 0) : Number(b.current ?? 0),
+        isText: false,
+        resolvedName: wantMax ? `${b.label} Máx` : b.label,
+      };
+    }
+    if (b.type === 'counter') {
+      return {
+        value: wantMax ? Number(b.maxCount ?? 0) : Number(b.count ?? 0),
+        isText: false,
+        resolvedName: wantMax ? `${b.label} Máx` : b.label,
+      };
+    }
+    if (b.type === 'checklist') {
+      const items = b.checklistItems || [];
+      const checkedCount = items.filter((ci) => ci.checked).length;
+      return {
+        value: wantMax ? items.length : checkedCount,
+        isText: false,
+        resolvedName: b.label,
+      };
+    }
+    if (b.type === 'attribute' && b.boxOnly && b.boxMode === 'text') {
+      const txt = (b.text || '').trim();
+      const parsedNum = parseNumericCellValue(txt, wantMax);
+      return {
+        value: parsedNum ?? 0,
+        text: txt,
+        isText: parsedNum === null,
+        resolvedName: b.label,
+      };
+    }
+    return {
+      value: Number(b.value ?? 0),
+      isText: false,
+      resolvedName: b.label,
+    };
   };
 
-  // 1. Exact normalized match
-  const exact = blocks.find(
-    (b) => (b.type === 'attribute' || b.type === 'bar') && normalizeSheetKey(b.label) === normKey
-  );
+  const isValueBlock = (b: SheetBlock) =>
+    b.type === 'attribute' || b.type === 'bar' || b.type === 'counter' || b.type === 'checklist';
+
+  // 1. Exact normalized match on attributes / bars / counters / checklists
+  const exact = blocks.find((b) => isValueBlock(b) && normalizeSheetKey(b.label) === normKey);
   if (exact) {
-    return { value: extractVal(exact), resolvedName: wantMax ? `${exact.label} Máx` : exact.label };
+    return extractBlockResult(exact);
   }
 
   // 2. Alias / abbreviation lookup (e.g. "for" -> "Força", "vig" -> "Vigor", "pv" -> "Vida")
   const aliasCandidates = KNOWN_ABBR_ALIASES[normKey] || [];
   if (aliasCandidates.length > 0) {
     const aliasMatch = blocks.find((b) => {
-      if (b.type !== 'attribute' && b.type !== 'bar') return false;
+      if (!isValueBlock(b)) return false;
       const bn = normalizeSheetKey(b.label);
       return aliasCandidates.some((c) => bn === c || bn.startsWith(c));
     });
     if (aliasMatch) {
-      return {
-        value: extractVal(aliasMatch),
-        resolvedName: wantMax ? `${aliasMatch.label} Máx` : aliasMatch.label,
-      };
+      return extractBlockResult(aliasMatch);
     }
   }
 
   // 3. Prefix match (min 3 chars)
   if (normKey.length >= 3) {
     const prefixMatch = blocks.find(
-      (b) =>
-        (b.type === 'attribute' || b.type === 'bar') &&
-        normalizeSheetKey(b.label).startsWith(normKey)
+      (b) => isValueBlock(b) && normalizeSheetKey(b.label).startsWith(normKey)
     );
     if (prefixMatch) {
+      return extractBlockResult(prefixMatch);
+    }
+  }
+
+  // 4. Fallback: single-key lookup inside tables (e.g., `{PO}` from Moedas table)
+  const tableRowFallback = lookupTableVariable(baseKey, wantMax, blocks);
+  if (tableRowFallback) return tableRowFallback;
+
+  // 5. Fallback: checklist item by direct label (e.g. `{Escudo}`)
+  for (const b of blocks) {
+    if (b.type !== 'checklist') continue;
+    const it = (b.checklistItems || []).find((ci) => normalizeSheetKey(ci.label) === normKey);
+    if (it) {
       return {
-        value: extractVal(prefixMatch),
-        resolvedName: wantMax ? `${prefixMatch.label} Máx` : prefixMatch.label,
+        value: it.checked ? 1 : 0,
+        isText: false,
+        resolvedName: it.label,
       };
     }
   }
@@ -667,47 +1025,129 @@ export function lookupSheetValue(
 }
 
 /**
- * Resolves all `{Attr}` and `{Bar.max}` placeholders in a formula string
+ * Looks up a numeric value from sheet blocks by full name, normalized name,
+ * 3-letter abbreviation, table reference, or `.max` / `.atual` suffix.
+ */
+export function lookupSheetValue(
+  refKey: string,
+  blocks: SheetBlock[],
+  context?: SheetFormulaContext
+): { value: number; resolvedName: string; text?: string; isText?: boolean } | null {
+  return lookupSheetTypedValue(refKey, blocks, context);
+}
+
+/**
+ * Resolves all `{Attr}`, `{Bar.max}`, and `{Tabela.Linha.Coluna}` placeholders in a formula string
  * and returns the resolved expression + list of named substitutions.
  */
 export function resolveSheetPlaceholders(
   formula: string,
-  blocks: SheetBlock[]
+  blocks: SheetBlock[],
+  context?: SheetFormulaContext
 ): {
   resolved: string;
-  substitutions: Array<{ token: string; name: string; value: number }>;
+  substitutions: Array<{ token: string; name: string; value: number; text?: string }>;
 } {
-  const substitutions: Array<{ token: string; name: string; value: number }> = [];
+  const substitutions: Array<{ token: string; name: string; value: number; text?: string }> = [];
   const resolved = formula.replace(/@?\{([^}]+)\}/g, (full, rawKey: string) => {
-    const found = lookupSheetValue(rawKey, blocks);
+    const found = lookupSheetTypedValue(rawKey, blocks, context);
     if (!found) return '0';
     substitutions.push({
       token: full,
       name: found.resolvedName,
       value: found.value,
+      text: found.text,
     });
+    if (found.isText && found.text !== undefined) {
+      return JSON.stringify(found.text);
+    }
     return String(found.value);
   });
   return { resolved, substitutions };
 }
 
+type EvalVal = number | string;
+
+function isTruthyEvalVal(v: EvalVal): boolean {
+  if (typeof v === 'number') return v !== 0 && Number.isFinite(v);
+  const s = v.trim().toLowerCase();
+  return s !== '' && s !== '0' && s !== 'false' && s !== 'nao' && s !== 'não';
+}
+
+function toNumEvalVal(v: EvalVal): number {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  const parsed = Number(v.trim().replace(',', '.'));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function compareEvalVals(
+  left: EvalVal,
+  right: EvalVal,
+  op: '>' | '<' | '>=' | '<=' | '=' | '!='
+): number {
+  if (typeof left === 'string' || typeof right === 'string') {
+    const ls = String(left).trim();
+    const rs = String(right).trim();
+    const ln = Number(ls.replace(',', '.'));
+    const rn = Number(rs.replace(',', '.'));
+    if (ls !== '' && rs !== '' && Number.isFinite(ln) && Number.isFinite(rn)) {
+      if (op === '>') return ln > rn ? 1 : 0;
+      if (op === '<') return ln < rn ? 1 : 0;
+      if (op === '>=') return ln >= rn ? 1 : 0;
+      if (op === '<=') return ln <= rn ? 1 : 0;
+      if (op === '=') return ln === rn ? 1 : 0;
+      return ln !== rn ? 1 : 0;
+    }
+    const lNorm = normalizeSheetKey(ls);
+    const rNorm = normalizeSheetKey(rs);
+    if (op === '=') return lNorm === rNorm ? 1 : 0;
+    if (op === '!=') return lNorm !== rNorm ? 1 : 0;
+    if (op === '>') return lNorm > rNorm ? 1 : 0;
+    if (op === '<') return lNorm < rNorm ? 1 : 0;
+    if (op === '>=') return lNorm >= rNorm ? 1 : 0;
+    return lNorm <= rNorm ? 1 : 0;
+  }
+  if (op === '>') return left > right ? 1 : 0;
+  if (op === '<') return left < right ? 1 : 0;
+  if (op === '>=') return left >= right ? 1 : 0;
+  if (op === '<=') return left <= right ? 1 : 0;
+  if (op === '=') return left === right ? 1 : 0;
+  return left !== right ? 1 : 0;
+}
+
 /**
- * Safe mathematical expression evaluator (no eval / no Function) supporting:
- * numbers, +, -, *, /, %, **, comparisons (> < >= <= = !=), parentheses,
- * floor(), ceil(), round(), max(), min(), abs(), if(cond, a, b),
- * and `{Attribute}` / `@{Attribute}` / `{Bar.max}` references.
+ * Safe expression & simple-programming evaluator (zero eval / zero Function).
+ * Supports:
+ * - Numbers, Strings (`"..."` / `'...'`), `{Attr}`, `{Bar.max}`, `{Tabela.Linha.Coluna}`, `{Tabela.Coluna}`
+ * - Arithmetic: +, -, *, /, %, **
+ * - Comparisons: >, <, >=, <=, =, ==, !=, <> (numeric OR case/accent-insensitive text)
+ * - Logic: and / && / e, or / || / ou, not / ! / nao
+ * - Conditionals:
+ *   - `if <cond> then <expr> else <expr>` (also `else if` / `elif`, optional comma before `then`, optional `else`)
+ *   - Portuguese: `se <cond> entao <expr> senao se <cond> entao <expr> senao <expr>`
+ *   - Ternary: `<cond> ? <a> : <b>`
+ *   - Function: `if(cond, a, b)`
+ * - Built-ins: floor(), ceil(), round(), abs(), min(), max(), sum(), avg(), count()
  */
-export function evaluateDerivedFormula(
+export function evaluateDerivedExpression(
   formula: string,
-  blocks: SheetBlock[]
-): number | null {
+  blocks: SheetBlock[],
+  context?: SheetFormulaContext
+): EvalVal | null {
   if (!formula || !formula.trim()) return null;
-  const { resolved } = resolveSheetPlaceholders(formula, blocks);
+  const { resolved } = resolveSheetPlaceholders(formula, blocks, context);
 
   type Token =
     | { type: 'num'; val: number }
+    | { type: 'str'; val: string }
     | { type: 'op'; val: '+' | '-' | '*' | '/' | '%' | '**' }
     | { type: 'cmp'; val: '>' | '<' | '>=' | '<=' | '=' | '!=' }
+    | { type: 'and' }
+    | { type: 'or' }
+    | { type: 'not' }
+    | { type: 'kw'; val: 'if' | 'then' | 'else' | 'elif' }
+    | { type: 'qmark' }
+    | { type: 'colon' }
     | { type: 'lparen' }
     | { type: 'rparen' }
     | { type: 'comma' }
@@ -722,7 +1162,25 @@ export function evaluateDerivedFormula(
       i++;
       continue;
     }
-    if (/[0-9.]/.test(ch)) {
+    // Quoted strings ("..." or '...')
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      let strVal = '';
+      while (i < src.length && src[i] !== quote) {
+        if (src[i] === '\\' && i + 1 < src.length) {
+          i++;
+          strVal += src[i++];
+        } else {
+          strVal += src[i++];
+        }
+      }
+      if (i < src.length && src[i] === quote) i++;
+      tokens.push({ type: 'str', val: strVal });
+      continue;
+    }
+    // Numbers
+    if (/[0-9]/.test(ch) || (ch === '.' && /[0-9]/.test(src[i + 1] || ''))) {
       let numStr = '';
       while (i < src.length && /[0-9.]/.test(src[i])) {
         numStr += src[i++];
@@ -732,12 +1190,69 @@ export function evaluateDerivedFormula(
       tokens.push({ type: 'num', val: n });
       continue;
     }
-    if (/[a-zA-Z_]/.test(ch)) {
+    // Identifiers & Keywords (with Portuguese accents normalized)
+    if (/[a-zA-ZÀ-ÿ_]/.test(ch)) {
       let id = '';
-      while (i < src.length && /[a-zA-Z0-9_]/.test(src[i])) {
+      while (i < src.length && /[a-zA-ZÀ-ÿ0-9_]/.test(src[i])) {
         id += src[i++];
       }
-      tokens.push({ type: 'ident', val: id.toLowerCase() });
+      const norm = id
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      if (norm === 'if' || norm === 'se') {
+        // Distinguish `if(...)` function call from `if cond then ...` keyword!
+        let look = i;
+        while (look < src.length && /\s/.test(src[look])) look++;
+        // Check if it looks like `if(cond, a, b)` vs `if (cond) then ...`
+        if (src[look] === '(') {
+          // Scan ahead inside parens to see if there's a top-level comma -> function call!
+          let depth = 0;
+          let hasTopComma = false;
+          for (let j = look; j < src.length; j++) {
+            const c = src[j];
+            if (c === '"' || c === "'") {
+              const q = c;
+              j++;
+              while (j < src.length && src[j] !== q) j++;
+              continue;
+            }
+            if (c === '(') depth++;
+            else if (c === ')') {
+              depth--;
+              if (depth === 0) break;
+            } else if (c === ',' && depth === 1) {
+              hasTopComma = true;
+              break;
+            }
+          }
+          if (hasTopComma) {
+            tokens.push({ type: 'ident', val: 'if' });
+          } else {
+            tokens.push({ type: 'kw', val: 'if' });
+          }
+        } else {
+          tokens.push({ type: 'kw', val: 'if' });
+        }
+      } else if (norm === 'then' || norm === 'entao') {
+        tokens.push({ type: 'kw', val: 'then' });
+      } else if (norm === 'else' || norm === 'senao') {
+        tokens.push({ type: 'kw', val: 'else' });
+      } else if (norm === 'elif' || norm === 'elseif') {
+        tokens.push({ type: 'kw', val: 'elif' });
+      } else if (norm === 'and' || norm === 'e') {
+        tokens.push({ type: 'and' });
+      } else if (norm === 'or' || norm === 'ou') {
+        tokens.push({ type: 'or' });
+      } else if (norm === 'not' || norm === 'nao') {
+        tokens.push({ type: 'not' });
+      } else if (norm === 'true' || norm === 'sim' || norm === 'verdadeiro') {
+        tokens.push({ type: 'num', val: 1 });
+      } else if (norm === 'false' || norm === 'falso') {
+        tokens.push({ type: 'num', val: 0 });
+      } else {
+        tokens.push({ type: 'ident', val: norm });
+      }
       continue;
     }
     const two = src.slice(i, i + 2);
@@ -746,9 +1261,27 @@ export function evaluateDerivedFormula(
       i += 2;
       continue;
     }
-    if (two === '>=' || two === '<=' || two === '!=' || two === '==') {
-      tokens.push({ type: 'cmp', val: two === '==' ? '=' : (two as '>=' | '<=' | '!=') });
+    if (two === '&&') {
+      tokens.push({ type: 'and' });
       i += 2;
+      continue;
+    }
+    if (two === '||') {
+      tokens.push({ type: 'or' });
+      i += 2;
+      continue;
+    }
+    if (two === '>=' || two === '<=' || two === '!=' || two === '<>' || two === '==') {
+      tokens.push({
+        type: 'cmp',
+        val: two === '==' ? '=' : two === '<>' ? '!=' : (two as '>=' | '<=' | '!='),
+      });
+      i += 2;
+      continue;
+    }
+    if (ch === '!') {
+      tokens.push({ type: 'not' });
+      i++;
       continue;
     }
     if (ch === '+' || ch === '-' || ch === '*' || ch === '/' || ch === '%') {
@@ -758,6 +1291,16 @@ export function evaluateDerivedFormula(
     }
     if (ch === '>' || ch === '<' || ch === '=') {
       tokens.push({ type: 'cmp', val: ch });
+      i++;
+      continue;
+    }
+    if (ch === '?') {
+      tokens.push({ type: 'qmark' });
+      i++;
+      continue;
+    }
+    if (ch === ':') {
+      tokens.push({ type: 'colon' });
       i++;
       continue;
     }
@@ -783,22 +1326,79 @@ export function evaluateDerivedFormula(
   const peek = () => tokens[pos];
   const consume = () => tokens[pos++];
 
-  const parseComparison = (): number => {
-    let left = parseExpr();
-    while (peek()?.type === 'cmp') {
-      const op = (consume() as { type: 'cmp'; val: '>' | '<' | '>=' | '<=' | '=' | '!=' }).val;
-      const right = parseExpr();
-      if (op === '>') left = left > right ? 1 : 0;
-      else if (op === '<') left = left < right ? 1 : 0;
-      else if (op === '>=') left = left >= right ? 1 : 0;
-      else if (op === '<=') left = left <= right ? 1 : 0;
-      else if (op === '=') left = left === right ? 1 : 0;
-      else left = left !== right ? 1 : 0;
+  const parseTop = (): EvalVal => parseConditional();
+
+  const parseConditional = (): EvalVal => {
+    const t = peek();
+    if (t?.type === 'kw' && t.val === 'if') {
+      consume(); // 'if'
+      const cond = parseOr();
+      // Allow optional comma before `then` (e.g. `if X = Y, then A else B`)
+      if (peek()?.type === 'comma') consume();
+      const maybeThen = peek();
+      if (maybeThen?.type === 'kw' && maybeThen.val === 'then') {
+        consume();
+      }
+      const thenBranch = parseConditional();
+      if (peek()?.type === 'comma') consume();
+      let elseBranch: EvalVal = 0;
+      const next = peek();
+      if (next?.type === 'kw' && next.val === 'elif') {
+        // Rewrite elif as nested if
+        tokens[pos] = { type: 'kw', val: 'if' };
+        elseBranch = parseConditional();
+      } else if (next?.type === 'kw' && next.val === 'else') {
+        consume();
+        elseBranch = parseConditional();
+      }
+      return isTruthyEvalVal(cond) ? thenBranch : elseBranch;
+    }
+
+    const expr = parseOr();
+    if (peek()?.type === 'qmark') {
+      consume();
+      const thenBranch = parseConditional();
+      if (peek()?.type === 'colon') {
+        consume();
+        const elseBranch = parseConditional();
+        return isTruthyEvalVal(expr) ? thenBranch : elseBranch;
+      }
+      return isTruthyEvalVal(expr) ? thenBranch : 0;
+    }
+    return expr;
+  };
+
+  const parseOr = (): EvalVal => {
+    let left = parseAnd();
+    while (peek()?.type === 'or') {
+      consume();
+      const right = parseAnd();
+      left = isTruthyEvalVal(left) || isTruthyEvalVal(right) ? 1 : 0;
     }
     return left;
   };
 
-  const parseExpr = (): number => {
+  const parseAnd = (): EvalVal => {
+    let left = parseComparison();
+    while (peek()?.type === 'and') {
+      consume();
+      const right = parseComparison();
+      left = isTruthyEvalVal(left) && isTruthyEvalVal(right) ? 1 : 0;
+    }
+    return left;
+  };
+
+  const parseComparison = (): EvalVal => {
+    let left = parseExpr();
+    while (peek()?.type === 'cmp') {
+      const op = (consume() as { type: 'cmp'; val: '>' | '<' | '>=' | '<=' | '=' | '!=' }).val;
+      const right = parseExpr();
+      left = compareEvalVals(left, right, op);
+    }
+    return left;
+  };
+
+  const parseExpr = (): EvalVal => {
     let left = parseTerm();
     while (
       peek()?.type === 'op' &&
@@ -806,12 +1406,18 @@ export function evaluateDerivedFormula(
     ) {
       const op = (consume() as { type: 'op'; val: '+' | '-' }).val;
       const right = parseTerm();
-      left = op === '+' ? left + right : left - right;
+      if (op === '+' && (typeof left === 'string' || typeof right === 'string')) {
+        left = `${left}${right}`;
+      } else {
+        const l = toNumEvalVal(left);
+        const r = toNumEvalVal(right);
+        left = op === '+' ? l + r : l - r;
+      }
     }
     return left;
   };
 
-  const parseTerm = (): number => {
+  const parseTerm = (): EvalVal => {
     let left = parsePower();
     while (
       peek()?.type === 'op' &&
@@ -821,42 +1427,52 @@ export function evaluateDerivedFormula(
     ) {
       const op = (consume() as { type: 'op'; val: '*' | '/' | '%' }).val;
       const right = parsePower();
-      if (op === '/') left = right === 0 ? 0 : left / right;
-      else if (op === '%') left = right === 0 ? 0 : left % right;
-      else left = left * right;
+      const l = toNumEvalVal(left);
+      const r = toNumEvalVal(right);
+      if (op === '/') left = r === 0 ? 0 : l / r;
+      else if (op === '%') left = r === 0 ? 0 : l % r;
+      else left = l * r;
     }
     return left;
   };
 
-  const parsePower = (): number => {
+  const parsePower = (): EvalVal => {
     const base = parseUnary();
     if (peek()?.type === 'op' && (peek() as { val: string }).val === '**') {
       consume();
-      return Math.pow(base, parsePower());
+      return Math.pow(toNumEvalVal(base), toNumEvalVal(parsePower()));
     }
     return base;
   };
 
-  const parseUnary = (): number => {
+  const parseUnary = (): EvalVal => {
     const t = peek();
+    if (t?.type === 'not') {
+      consume();
+      return isTruthyEvalVal(parseUnary()) ? 0 : 1;
+    }
     if (t?.type === 'op' && (t.val === '+' || t.val === '-')) {
       consume();
-      const val = parseUnary();
+      const val = toNumEvalVal(parseUnary());
       return t.val === '-' ? -val : val;
     }
     return parsePrimary();
   };
 
-  const parsePrimary = (): number => {
+  const parsePrimary = (): EvalVal => {
     const t = peek();
     if (!t) return NaN;
     if (t.type === 'num') {
       consume();
       return t.val;
     }
+    if (t.type === 'str') {
+      consume();
+      return t.val;
+    }
     if (t.type === 'lparen') {
       consume();
-      const val = parseComparison();
+      const val = parseTop();
       if (peek()?.type === 'rparen') consume();
       return val;
     }
@@ -865,35 +1481,164 @@ export function evaluateDerivedFormula(
       const fn = t.val;
       if (peek()?.type === 'lparen') {
         consume();
-        const args: number[] = [];
+        const args: EvalVal[] = [];
         if (peek()?.type !== 'rparen') {
-          args.push(parseComparison());
+          args.push(parseTop());
           while (peek()?.type === 'comma') {
             consume();
-            args.push(parseComparison());
+            args.push(parseTop());
           }
         }
         if (peek()?.type === 'rparen') consume();
-        if (fn === 'floor') return Math.floor(args[0] ?? 0);
-        if (fn === 'ceil') return Math.ceil(args[0] ?? 0);
-        if (fn === 'round') return Math.round(args[0] ?? 0);
-        if (fn === 'abs') return Math.abs(args[0] ?? 0);
-        if (fn === 'max') return args.length ? Math.max(...args) : 0;
-        if (fn === 'min') return args.length ? Math.min(...args) : 0;
-        if (fn === 'if') return (args[0] ?? 0) !== 0 ? (args[1] ?? 0) : (args[2] ?? 0);
+        const numArgs = args.map(toNumEvalVal);
+        if (fn === 'floor') return Math.floor(numArgs[0] ?? 0);
+        if (fn === 'ceil') return Math.ceil(numArgs[0] ?? 0);
+        if (fn === 'round') return Math.round(numArgs[0] ?? 0);
+        if (fn === 'abs') return Math.abs(numArgs[0] ?? 0);
+        if (fn === 'max') return numArgs.length ? Math.max(...numArgs) : 0;
+        if (fn === 'min') return numArgs.length ? Math.min(...numArgs) : 0;
+        if (fn === 'sum' || fn === 'soma') return numArgs.reduce((acc, v) => acc + v, 0);
+        if (fn === 'avg' || fn === 'media') {
+          return numArgs.length ? numArgs.reduce((acc, v) => acc + v, 0) / numArgs.length : 0;
+        }
+        if (fn === 'count' || fn === 'contar') return args.length;
+        if (fn === 'if' || fn === 'se') {
+          return isTruthyEvalVal(args[0] ?? 0) ? (args[1] ?? 0) : (args[2] ?? 0);
+        }
       }
-      return NaN;
+      // Bare identifier (e.g. unquoted word in comparison like `if {Classe} = Barbaro then 12`)
+      return fn;
     }
     return NaN;
   };
 
   try {
-    const result = parseComparison();
-    if (!Number.isFinite(result) || pos < tokens.length) return null;
-    return Math.round(result);
+    const result = parseTop();
+    if (pos < tokens.length) return null;
+    if (typeof result === 'number') {
+      if (!Number.isFinite(result)) return null;
+      return Math.round(result);
+    }
+    return result;
   } catch {
     return null;
   }
+}
+
+/**
+ * Evaluates a numeric derived formula (returns rounded number or null).
+ */
+export function evaluateDerivedFormula(
+  formula: string,
+  blocks: SheetBlock[],
+  context?: SheetFormulaContext
+): number | null {
+  const res = evaluateDerivedExpression(formula, blocks, context);
+  if (typeof res === 'number' && Number.isFinite(res)) return res;
+  if (typeof res === 'string') {
+    const parsed = parseNumericCellValue(res);
+    if (parsed !== null) return Math.round(parsed);
+  }
+  return null;
+}
+
+/**
+ * Parses and executes simple assignment rules like:
+ *   `if {Classe} = "Bárbaro", then {Dado de Vida} = 12`
+ *   `if {Nível} >= 5 then {Ataques} = 2 else {Ataques} = 1`
+ *   `se {Escudo} = 1 entao {Defesa} = 12 + {Destreza}`
+ * Multiple rules can be separated by `;` or newlines.
+ */
+function tryExecuteAssignmentRules(
+  formula: string,
+  blocks: SheetBlock[],
+  selfBlock: SheetBlock
+): { matchedRules: boolean; nextBlocks: SheetBlock[]; changed: boolean; appliedCount: number } {
+  // Quick check: must contain `then {Target} =` or `entao {Target} =`
+  if (!/(?:then|ent[aã]o)\s+@?\{[^}]+\}\s*=/i.test(formula)) {
+    return { matchedRules: false, nextBlocks: blocks, changed: false, appliedCount: 0 };
+  }
+
+  const statements = formula
+    .split(/[;\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  let working = blocks;
+  let changed = false;
+  let appliedCount = 0;
+
+  const applyAssignment = (targetKey: string, valueExpr: string) => {
+    const evaluated = evaluateDerivedExpression(valueExpr, working, { selfBlock });
+    if (evaluated === null) return;
+    const normTarget = normalizeSheetKey(targetKey);
+    const targetIdx = working.findIndex(
+      (b) =>
+        (b.type === 'attribute' || b.type === 'bar') &&
+        normalizeSheetKey(b.label) === normTarget
+    );
+    if (targetIdx === -1) return;
+    const target = working[targetIdx];
+    if (target.type === 'attribute') {
+      if (target.boxOnly && target.boxMode === 'text') {
+        const nextText = String(evaluated);
+        if (target.text !== nextText) {
+          working = working.map((b, i) => (i === targetIdx ? { ...b, text: nextText } : b));
+          changed = true;
+        }
+      } else {
+        const nextNum = typeof evaluated === 'number' ? evaluated : toNumEvalVal(evaluated);
+        if (target.value !== nextNum) {
+          working = working.map((b, i) => (i === targetIdx ? { ...b, value: nextNum } : b));
+          changed = true;
+        }
+      }
+      appliedCount++;
+    } else if (target.type === 'bar') {
+      const nextMax = Math.max(
+        1,
+        typeof evaluated === 'number' ? evaluated : toNumEvalVal(evaluated)
+      );
+      if (target.max !== nextMax) {
+        const prevMax = target.max ?? nextMax;
+        const prevCur = target.current ?? nextMax;
+        const nextCur = prevCur >= prevMax ? nextMax : Math.min(nextMax, Math.max(0, prevCur));
+        working = working.map((b, i) =>
+          i === targetIdx ? { ...b, max: nextMax, current: nextCur } : b
+        );
+        changed = true;
+      }
+      appliedCount++;
+    }
+  };
+
+  for (const stmt of statements) {
+    // Pattern: `if <cond>[,] then {<target>} = <thenExpr> [else {<elseTarget>} = <elseExpr>]`
+    const ruleMatch = stmt.match(
+      /^(?:if|se)\s+(.+?)\s*,?\s*(?:then|ent[aã]o)\s+@?\{([^}]+)\}\s*=\s*(.+)$/i
+    );
+    if (!ruleMatch) continue;
+    const condExpr = ruleMatch[1].trim();
+    const thenTarget = ruleMatch[2].trim();
+    const rest = ruleMatch[3].trim();
+
+    // Check optional `else {Target} = <expr>`
+    const elseMatch = rest.match(
+      /^(.+?)\s+(?:else|sen[aã]o)\s+@?\{([^}]+)\}\s*=\s*(.+)$/i
+    );
+    const thenValExpr = elseMatch ? elseMatch[1].trim() : rest;
+    const elseTarget = elseMatch ? elseMatch[2].trim() : null;
+    const elseValExpr = elseMatch ? elseMatch[3].trim() : null;
+
+    const condResult = evaluateDerivedExpression(condExpr, working, { selfBlock });
+    if (condResult !== null && isTruthyEvalVal(condResult)) {
+      applyAssignment(thenTarget, thenValExpr);
+    } else if (elseTarget && elseValExpr) {
+      applyAssignment(elseTarget, elseValExpr);
+    }
+  }
+
+  return { matchedRules: true, nextBlocks: working, changed, appliedCount };
 }
 
 /**
@@ -974,18 +1719,29 @@ export function getSheetFormulaSuggestions(
     return 0;
   };
 
-  // 1. Live attributes & skills from the current character sheet (highest priority!)
+  // 1. Live attributes, skills, bars, counters & interactive tables from the current character sheet
   for (const b of blocks) {
     if (b.type === 'attribute') {
+      const isTextVar = Boolean(b.boxOnly && b.boxMode === 'text');
       const val = Number(b.value ?? 0);
-      const valStr = val >= 0 ? `+${val}` : String(val);
+      const valStr = isTextVar
+        ? b.text?.trim()
+          ? `"${b.text.trim()}"`
+          : '""'
+        : val >= 0
+          ? `+${val}`
+          : String(val);
       const score = matchScore(b.label);
       if (score > 0 || fragment.insideBraces) {
         pushScored(score + 20, {
           id: `attr_${b.id}`,
           insertText: `{${b.label}}`,
           label: b.label,
-          detail: b.diceType ? `Atributo (${b.diceType})` : 'Atributo da ficha',
+          detail: isTextVar
+            ? 'Variável de texto da ficha'
+            : b.diceType
+              ? `Atributo (${b.diceType})`
+              : 'Variável numérica da ficha',
           category: 'atributo',
           liveValue: valStr,
         });
@@ -1011,6 +1767,67 @@ export function getSheetFormulaSuggestions(
           liveValue: String(b.max ?? 0),
         });
       }
+    } else if (b.type === 'counter') {
+      const score = matchScore(b.label);
+      if (score > 0 || fragment.insideBraces) {
+        pushScored(score + 10, {
+          id: `counter_${b.id}`,
+          insertText: `{${b.label}}`,
+          label: b.label,
+          detail: 'Contador da ficha',
+          category: 'recurso',
+          liveValue: `${b.count ?? 0}/${b.maxCount ?? 0}`,
+        });
+      }
+    } else if (b.type === 'table' && b.tableHeaders && b.tableHeaders.length > 0) {
+      const tName = b.label.trim();
+      const rows = b.tableRows || [];
+      // Suggest column aggregates `{Tabela.Coluna}`
+      b.tableHeaders.forEach((hdr, colIdx) => {
+        const hName = hdr.trim();
+        if (!hName) return;
+        const ref = `${tName}.${hName}`;
+        const score = Math.max(matchScore(ref), matchScore(tName) > 0 ? 55 : 0);
+        if (score > 0 || fragment.insideBraces) {
+          let colSum = 0;
+          let numCount = 0;
+          for (const row of rows) {
+            const p = parseNumericCellValue(row[colIdx] ?? '');
+            if (p !== null) {
+              colSum += p;
+              numCount++;
+            }
+          }
+          if (numCount > 0 || colIdx > 0) {
+            pushScored(score + 6, {
+              id: `tbl_col_${b.id}_${colIdx}`,
+              insertText: `{${ref}}`,
+              label: `${tName} · ${hName}`,
+              detail: `Soma da coluna "${hName}" da tabela`,
+              category: 'recurso',
+              liveValue: numCount > 0 ? String(Math.round(colSum * 100) / 100) : '0',
+            });
+          }
+        }
+      });
+      // Suggest named rows `{Tabela.Linha}` (if query matches or inside braces)
+      rows.slice(0, 10).forEach((row, rIdx) => {
+        const rowKey = (row[0] || '').trim();
+        if (!rowKey || row.length < 2) return;
+        const ref = `${tName}.${rowKey}`;
+        const score = Math.max(matchScore(ref), matchScore(rowKey));
+        if (score > 0) {
+          const valPreview = (row[1] || '').trim();
+          pushScored(score + 4, {
+            id: `tbl_row_${b.id}_${rIdx}`,
+            insertText: `{${ref}}`,
+            label: `${tName} · ${rowKey}`,
+            detail: `Valor da linha "${rowKey}" na tabela`,
+            category: 'recurso',
+            liveValue: valPreview || '0',
+          });
+        }
+      });
     }
   }
 
@@ -1182,19 +1999,35 @@ export function getSheetFormulaSuggestions(
     }
   }
 
-  // 3. Derived math helpers (when editing bar maxFormula)
+  // 3. Derived math & conditional programming helpers (when editing valueFormula / maxFormula)
   if (mode === 'derived' && !fragment.insideBraces) {
     const mathHelpers = [
+      {
+        insertText: 'if {Nível} >= 5 then 4 else 2',
+        label: 'if X >= Y then A else B',
+        detail: 'Condicional: calcula valor conforme regra',
+      },
+      {
+        insertText: 'if {Classe} = "Bárbaro", then {Dado de Vida} = 12',
+        label: 'if X = Y, then {Z} = F',
+        detail: 'Regra: altera outra variável da ficha automaticamente',
+      },
+      { insertText: 'if(', label: 'if(cond, sim, não)', detail: 'Escolhe valor conforme condição' },
       { insertText: 'floor(', label: 'floor(...)', detail: 'Arredonda para baixo' },
       { insertText: 'ceil(', label: 'ceil(...)', detail: 'Arredonda para cima' },
       { insertText: 'round(', label: 'round(...)', detail: 'Arredonda para o inteiro mais próximo' },
       { insertText: 'max(', label: 'max(a, b)', detail: 'Maior entre dois valores' },
       { insertText: 'min(', label: 'min(a, b)', detail: 'Menor entre dois valores' },
       { insertText: 'abs(', label: 'abs(...)', detail: 'Valor absoluto (sempre positivo)' },
-      { insertText: 'if(', label: 'if(cond, sim, não)', detail: 'Escolhe valor conforme condição' },
+      { insertText: '{marcado}', label: '{marcado}', detail: '1 se perícia marcada/treinada, 0 se não' },
+      { insertText: '{outros}', label: '{outros}', detail: 'Bônus extra do próprio bloco' },
     ];
     for (const m of mathHelpers) {
-      if (!qNorm || m.label.toLowerCase().startsWith(qNorm)) {
+      if (
+        !qNorm ||
+        normalizeSheetKey(m.label).includes(qNorm) ||
+        normalizeSheetKey(m.insertText).includes(qNorm)
+      ) {
         pushScored(qNorm ? 65 : 8, {
           id: `math_${m.insertText}`,
           insertText: m.insertText,
@@ -1279,83 +2112,130 @@ export function getSystemFieldSuggestions(
 }
 
 /**
- * Recalculates any dynamic modifier attributes (`valueFormula`) in cascade and then
- * any resource bars (`maxFormula`) when attributes change.
+ * Recalculates dynamic modifier attributes (`valueFormula`), conditional assignment rules
+ * (`if X = Y, then {Z} = F`), text variable formulas, and resource bars (`maxFormula`) in cascade.
+ * Runs up to 4 fixed-point passes so multi-step dependencies settle cleanly.
  */
 export function recalculateDerivedBars(blocks: SheetBlock[]): SheetBlock[] {
   let working = blocks;
   let anyChanged = false;
 
-  // Pass 1 & 2: Dynamic Modifiers & Minimalist Variable Boxes (attributes with valueFormula)
-  for (let pass = 0; pass < 2; pass++) {
+  // Passes 1–4: Attributes, Conditional Rules & Text Variable Boxes
+  for (let pass = 0; pass < 4; pass++) {
     let passChanged = false;
-    working = working.map((b) => {
-      if (b.type !== 'attribute' || !b.valueFormula?.trim()) return b;
-      const computed = evaluateDerivedFormula(b.valueFormula, working);
-      if (computed !== null && Number.isFinite(computed)) {
-        const nextText = b.boxMode === 'text' ? String(computed) : b.text;
-        if (computed !== b.value || nextText !== b.text) {
+
+    for (let idx = 0; idx < working.length; idx++) {
+      const b = working[idx];
+      if (b.type !== 'attribute' || !b.valueFormula?.trim()) continue;
+
+      // 1. Direct assignment rules (`if {X} = Y, then {Z} = F`)
+      const ruleRes = tryExecuteAssignmentRules(b.valueFormula, working, b);
+      if (ruleRes.matchedRules) {
+        if (ruleRes.changed) {
+          working = ruleRes.nextBlocks;
           passChanged = true;
           anyChanged = true;
-          return {
-            ...b,
-            value: computed,
-            ...(b.boxMode === 'text' ? { text: String(computed) } : {}),
-          };
         }
-        return b;
+        const curSelf = working[idx];
+        const summaryVal = ruleRes.appliedCount;
+        if (curSelf.boxOnly && curSelf.boxMode === 'text') {
+          const nextText = summaryVal > 0 ? `${summaryVal} regra(s) ativa(s)` : 'Inativa';
+          if (curSelf.text !== nextText) {
+            working = working.map((item, i) => (i === idx ? { ...item, text: nextText } : item));
+            passChanged = true;
+            anyChanged = true;
+          }
+        } else if (curSelf.value !== summaryVal) {
+          working = working.map((item, i) => (i === idx ? { ...item, value: summaryVal } : item));
+          passChanged = true;
+          anyChanged = true;
+        }
+        continue;
       }
 
-      // For text-mode variable boxes whose formula contains string interpolation like "Nível {Nível} ({Classe})"
+      // 2. General expression (numeric OR string, including `if ... then ... else ...` and table variables)
+      const evaluated = evaluateDerivedExpression(b.valueFormula, working, { selfBlock: b });
+      if (evaluated !== null) {
+        if (typeof evaluated === 'number' && Number.isFinite(evaluated)) {
+          const nextText = b.boxMode === 'text' ? String(evaluated) : b.text;
+          if (evaluated !== b.value || nextText !== b.text) {
+            working = working.map((item, i) =>
+              i === idx
+                ? {
+                    ...item,
+                    value: evaluated,
+                    ...(item.boxMode === 'text' ? { text: String(evaluated) } : {}),
+                  }
+                : item
+            );
+            passChanged = true;
+            anyChanged = true;
+          }
+          continue;
+        }
+        if (typeof evaluated === 'string') {
+          if (b.boxMode === 'text') {
+            if (b.text !== evaluated) {
+              working = working.map((item, i) => (i === idx ? { ...item, text: evaluated } : item));
+              passChanged = true;
+              anyChanged = true;
+            }
+            continue;
+          }
+          const parsedNum = parseNumericCellValue(evaluated);
+          if (parsedNum !== null) {
+            const rounded = Math.round(parsedNum);
+            if (rounded !== b.value) {
+              working = working.map((item, i) => (i === idx ? { ...item, value: rounded } : item));
+              passChanged = true;
+              anyChanged = true;
+            }
+            continue;
+          }
+        }
+      }
+
+      // 3. Fallback for text-mode variable boxes using template interpolation like "Nível {Nível} ({Classe})"
       if (b.boxMode === 'text' && b.valueFormula.includes('{')) {
         const interpolated = b.valueFormula.replace(/@?\{([^}]+)\}/g, (_full, rawKey: string) => {
-          const normK = normalizeSheetKey(rawKey);
-          const textMatch = working.find(
-            (w) =>
-              w.id !== b.id &&
-              w.type === 'attribute' &&
-              w.boxMode === 'text' &&
-              normalizeSheetKey(w.label) === normK
-          );
-          if (textMatch) return textMatch.text || '';
-          const numFound = lookupSheetValue(rawKey, working);
-          return numFound ? String(numFound.value) : '0';
+          const typed = lookupSheetTypedValue(rawKey, working, { selfBlock: b });
+          if (typed) {
+            return typed.isText ? typed.text ?? '' : String(typed.value);
+          }
+          return '0';
         });
         if (interpolated !== b.text) {
+          working = working.map((item, i) => (i === idx ? { ...item, text: interpolated } : item));
           passChanged = true;
           anyChanged = true;
-          return {
-            ...b,
-            text: interpolated,
-          };
         }
+      }
+    }
+
+    // Recalculate Resource Bars with maxFormula inside the pass so attributes referencing `{Vida.max}` also converge
+    working = working.map((b) => {
+      if (b.type !== 'bar' || !b.maxFormula?.trim()) return b;
+      const computed = evaluateDerivedFormula(b.maxFormula, working, { selfBlock: b });
+      if (computed === null || computed <= 0) return b;
+      const clampedMax = Math.max(1, computed);
+      if (clampedMax !== b.max) {
+        passChanged = true;
+        anyChanged = true;
+        const prevMax = b.max ?? clampedMax;
+        const prevCur = b.current ?? clampedMax;
+        const nextCur =
+          prevCur >= prevMax ? clampedMax : Math.min(clampedMax, Math.max(0, prevCur));
+        return {
+          ...b,
+          max: clampedMax,
+          current: nextCur,
+        };
       }
       return b;
     });
+
     if (!passChanged) break;
   }
-
-  // Pass 3: Resource Bars with maxFormula
-  working = working.map((b) => {
-    if (b.type !== 'bar' || !b.maxFormula?.trim()) return b;
-    const computed = evaluateDerivedFormula(b.maxFormula, working);
-    if (computed === null || computed <= 0) return b;
-    const clampedMax = Math.max(1, computed);
-    if (clampedMax !== b.max) {
-      anyChanged = true;
-      const prevMax = b.max ?? clampedMax;
-      const prevCur = b.current ?? clampedMax;
-      // Preserve current HP/resource ratio or keep full if it was full
-      const nextCur =
-        prevCur >= prevMax ? clampedMax : Math.min(clampedMax, Math.max(0, prevCur));
-      return {
-        ...b,
-        max: clampedMax,
-        current: nextCur,
-      };
-    }
-    return b;
-  });
 
   return anyChanged ? working : blocks;
 }
@@ -1541,7 +2421,7 @@ export type InlineDiceSegment =
 export function tokenizeTextWithInlineDice(input: string): InlineDiceSegment[] {
   if (!input) return [];
   const pattern =
-    /\[([^[\]\n]{2,80})\]|(\b\d*d\d+(?:k\d*|kl\d*|d\d*|dh\d*|!p|!!|!|ro?[<>=\d]+|cs[<>=\d]+|cf[<>=\d]+|s[ad]?|[><=]\d+|f[><=]\d+)*(?:\s*[+-]\s*(?:\{[^}\n]+\}|\d+))*)/gi;
+    /\[([^[\]\n]{2,80})\]|(\b\d*d100\s*<=?\s*(?:\{[^}\n]+\}|\d+)(?:\s*[+\-*/]\s*(?:\{[^}\n]+\}|\d+))*|\b\d*d\d+(?:k\d*|kl\d*|d\d*|dh\d*|!p|!!|!|ro?[<>=\d]+|cs[<>=\d]+|cf[<>=\d]+|s[ad]?|[><=]\d+|f[><=]\d+)*(?:\s*[+-]\s*(?:\{[^}\n]+\}|\d+))*)/gi;
 
   const segments: InlineDiceSegment[] = [];
   let lastIndex = 0;

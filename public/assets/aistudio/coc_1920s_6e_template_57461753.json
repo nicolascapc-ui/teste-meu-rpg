@@ -1,0 +1,723 @@
+{
+  "systemId": "coc_1920s_6e",
+  "systemName": "Call of Cthulhu (6th Edition - 1920s)",
+  "version": "1.0.0",
+  "note": "Converted from the 6th Edition 1920s Investigator Sheet (characteristics 3-18 scale, x5 rolls, 99 - Cthulhu Mythos max sanity).",
+  "headerFields": [
+    {
+      "id": "investigatorName",
+      "label": "Investigator Name",
+      "type": "text",
+      "value": ""
+    },
+    {
+      "id": "occupation",
+      "label": "Occupation",
+      "type": "text",
+      "value": ""
+    },
+    {
+      "id": "collegesDegrees",
+      "label": "Colleges, Degrees",
+      "type": "text",
+      "value": ""
+    },
+    {
+      "id": "birthplace",
+      "label": "Birthplace",
+      "type": "text",
+      "value": ""
+    },
+    {
+      "id": "mentalDisorders",
+      "label": "Mental Disorders",
+      "type": "text",
+      "value": ""
+    },
+    {
+      "id": "sex",
+      "label": "Sex",
+      "type": "text",
+      "value": ""
+    },
+    {
+      "id": "age",
+      "label": "Age",
+      "type": "number",
+      "value": 25
+    },
+    {
+      "id": "playerName",
+      "label": "Player Name",
+      "type": "text",
+      "value": ""
+    },
+    {
+      "id": "campaign",
+      "label": "Scenario / Campaign",
+      "type": "text",
+      "value": ""
+    }
+  ],
+  "characteristics": [
+    {
+      "id": "str",
+      "name": "Strength (STR)",
+      "value": 10
+    },
+    {
+      "id": "dex",
+      "name": "Dexterity (DEX)",
+      "value": 10
+    },
+    {
+      "id": "app",
+      "name": "Appearance (APP)",
+      "value": 10
+    },
+    {
+      "id": "siz",
+      "name": "Size (SIZ)",
+      "value": 10
+    },
+    {
+      "id": "con",
+      "name": "Constitution (CON)",
+      "value": 10
+    },
+    {
+      "id": "pow",
+      "name": "Power (POW)",
+      "value": 10
+    },
+    {
+      "id": "int",
+      "name": "Intelligence (INT)",
+      "value": 10
+    },
+    {
+      "id": "edu",
+      "name": "Education (EDU)",
+      "value": 10
+    }
+  ],
+  "characteristicRolls": [
+    {
+      "id": "luck",
+      "name": "Luck",
+      "formula": "@characteristics.pow * 5",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "idea",
+      "name": "Idea",
+      "formula": "@characteristics.int * 5",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "know",
+      "name": "Know",
+      "formula": "@characteristics.edu * 5",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "sanityRoll",
+      "name": "Sanity (SAN)",
+      "formula": "@characteristics.pow * 5",
+      "rollFormula": "1d100 <= @resources.sanity.current"
+    }
+  ],
+  "derivedStats": [
+    {
+      "id": "eduSkillPoints",
+      "label": "Occupation Skill Points (EDU x 20)",
+      "formula": "@characteristics.edu * 20"
+    },
+    {
+      "id": "intSkillPoints",
+      "label": "Personal Interest Points (INT x 10)",
+      "formula": "@characteristics.int * 10"
+    },
+    {
+      "id": "magicRegainHours",
+      "label": "Magic Regain (1 pt every X hours)",
+      "formula": "Number((24 / @characteristics.pow).toFixed(1))"
+    },
+    {
+      "id": "damageBonus",
+      "label": "Damage Bonus (DB)",
+      "formula": "(@characteristics.str + @characteristics.siz) <= 12 ? '-1d6' : ((@characteristics.str + @characteristics.siz) <= 16 ? '-1d4' : ((@characteristics.str + @characteristics.siz) <= 24 ? '+0' : ((@characteristics.str + @characteristics.siz) <= 32 ? '+1d4' : ((@characteristics.str + @characteristics.siz) <= 40 ? '+1d6' : ((@characteristics.str + @characteristics.siz) <= 56 ? '+2d6' : ((@characteristics.str + @characteristics.siz) <= 72 ? '+3d6' : ((@characteristics.str + @characteristics.siz) <= 88 ? '+4d6' : '+' + (4 + Math.ceil(((@characteristics.str + @characteristics.siz) - 88) / 16)) + 'd6')))))))"
+    }
+  ],
+  "resources": {
+    "hitPoints": {
+      "label": "Hit Points",
+      "current": 10,
+      "maxFormula": "Math.ceil((@characteristics.con + @characteristics.siz) / 2)"
+    },
+    "magicPoints": {
+      "label": "Magic Points",
+      "current": 10,
+      "maxFormula": "@characteristics.pow"
+    },
+    "sanity": {
+      "label": "Sanity Points",
+      "current": 50,
+      "startingFormula": "@characteristics.pow * 5",
+      "maxFormula": "99 - @skills.cthulhu_mythos.total"
+    }
+  },
+  "skills": [
+    {
+      "id": "accounting",
+      "name": "Accounting",
+      "base": 10,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "anthropology",
+      "name": "Anthropology",
+      "base": 1,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "archaeology",
+      "name": "Archaeology",
+      "base": 1,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "art_1",
+      "name": "Art (Specialty 1)",
+      "specialty": "",
+      "base": 5,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "art_2",
+      "name": "Art (Specialty 2)",
+      "specialty": "",
+      "base": 5,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "astronomy",
+      "name": "Astronomy",
+      "base": 1,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "bargain",
+      "name": "Bargain",
+      "base": 5,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "biology",
+      "name": "Biology",
+      "base": 1,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "chemistry",
+      "name": "Chemistry",
+      "base": 1,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "climb",
+      "name": "Climb",
+      "base": 40,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "conceal",
+      "name": "Conceal",
+      "base": 15,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "craft_1",
+      "name": "Craft (Specialty 1)",
+      "specialty": "",
+      "base": 5,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "craft_2",
+      "name": "Craft (Specialty 2)",
+      "specialty": "",
+      "base": 5,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "credit_rating",
+      "name": "Credit Rating",
+      "base": 15,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "cthulhu_mythos",
+      "name": "Cthulhu Mythos",
+      "base": 0,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "disguise",
+      "name": "Disguise",
+      "base": 1,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "dodge",
+      "name": "Dodge",
+      "baseFormula": "@characteristics.dex * 2",
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "drive_auto",
+      "name": "Drive Auto",
+      "base": 20,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "electrical_repair",
+      "name": "Electrical Repair",
+      "base": 10,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "fast_talk",
+      "name": "Fast Talk",
+      "base": 5,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "first_aid",
+      "name": "First Aid",
+      "base": 30,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "geology",
+      "name": "Geology",
+      "base": 1,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "hide",
+      "name": "Hide",
+      "base": 10,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "history",
+      "name": "History",
+      "base": 20,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "jump",
+      "name": "Jump",
+      "base": 25,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "law",
+      "name": "Law",
+      "base": 5,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "library_use",
+      "name": "Library Use",
+      "base": 25,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "listen",
+      "name": "Listen",
+      "base": 25,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "locksmith",
+      "name": "Locksmith",
+      "base": 1,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "martial_arts",
+      "name": "Martial Arts",
+      "base": 1,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "mechanical_repair",
+      "name": "Mechanical Repair",
+      "base": 20,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "medicine",
+      "name": "Medicine",
+      "base": 5,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "natural_history",
+      "name": "Natural History",
+      "base": 10,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "navigate",
+      "name": "Navigate",
+      "base": 10,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "occult",
+      "name": "Occult",
+      "base": 5,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "heavy_machinery",
+      "name": "Heavy Machinery",
+      "base": 1,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "other_language_1",
+      "name": "Other Language (1)",
+      "specialty": "",
+      "base": 1,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "other_language_2",
+      "name": "Other Language (2)",
+      "specialty": "",
+      "base": 1,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "other_language_3",
+      "name": "Other Language (3)",
+      "specialty": "",
+      "base": 1,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "own_language",
+      "name": "Own Language",
+      "specialty": "",
+      "baseFormula": "@characteristics.edu * 5",
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "persuade",
+      "name": "Persuade",
+      "base": 15,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "pharmacy",
+      "name": "Pharmacy",
+      "base": 1,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "photography",
+      "name": "Photography",
+      "base": 10,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "physics",
+      "name": "Physics",
+      "base": 1,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "pilot_1",
+      "name": "Pilot (Specialty 1)",
+      "specialty": "",
+      "base": 1,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "pilot_2",
+      "name": "Pilot (Specialty 2)",
+      "specialty": "",
+      "base": 1,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "psychoanalysis",
+      "name": "Psychoanalysis",
+      "base": 1,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "psychology",
+      "name": "Psychology",
+      "base": 5,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "ride",
+      "name": "Ride",
+      "base": 5,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "sneak",
+      "name": "Sneak",
+      "base": 10,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "spot_hidden",
+      "name": "Spot Hidden",
+      "base": 25,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "swim",
+      "name": "Swim",
+      "base": 25,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "throw",
+      "name": "Throw",
+      "base": 25,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "track",
+      "name": "Track",
+      "base": 10,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "handgun",
+      "name": "Firearms: Handgun",
+      "base": 20,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "machine_gun",
+      "name": "Firearms: Machine Gun",
+      "base": 15,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "rifle",
+      "name": "Firearms: Rifle",
+      "base": 25,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "shotgun",
+      "name": "Firearms: Shotgun",
+      "base": 30,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    },
+    {
+      "id": "smg",
+      "name": "Firearms: SMG",
+      "base": 15,
+      "points": 0,
+      "totalFormula": "@base + @points",
+      "rollFormula": "1d100 <= @total"
+    }
+  ],
+  "weapons": {
+    "melee": [
+      {
+        "name": "Fist",
+        "skillPercent": 50,
+        "rollFormula": "1d100 <= @skillPercent",
+        "damage": "1d4 + @derivedStats.damageBonus",
+        "hands": 1,
+        "range": "Touch",
+        "attacksPerRound": 1,
+        "hp": "n/a"
+      },
+      {
+        "name": "Grapple",
+        "skillPercent": 25,
+        "rollFormula": "1d100 <= @skillPercent",
+        "damage": "Special",
+        "hands": 2,
+        "range": "Touch",
+        "attacksPerRound": 1,
+        "hp": "n/a"
+      },
+      {
+        "name": "Head",
+        "skillPercent": 10,
+        "rollFormula": "1d100 <= @skillPercent",
+        "damage": "1d4 + @derivedStats.damageBonus",
+        "hands": 0,
+        "range": "Touch",
+        "attacksPerRound": 1,
+        "hp": "n/a"
+      },
+      {
+        "name": "Kick",
+        "skillPercent": 25,
+        "rollFormula": "1d100 <= @skillPercent",
+        "damage": "1d6 + @derivedStats.damageBonus",
+        "hands": 0,
+        "range": "Touch",
+        "attacksPerRound": 1,
+        "hp": "n/a"
+      }
+    ],
+    "firearms": []
+  },
+  "detailsAndBackground": {
+    "residence": "",
+    "personalDescription": "",
+    "familyAndFriends": "",
+    "episodesOfInsanity": "",
+    "woundsAndInjuries": "",
+    "marksAndScars": "",
+    "investigatorHistory": "",
+    "investigativeHistory": "",
+    "notes": ""
+  },
+  "financesAndGear": {
+    "income": "",
+    "cashOnHand": "",
+    "savings": "",
+    "personalProperty": "",
+    "realEstate": "",
+    "adventuringGearAndPossessions": []
+  },
+  "mythosAndMagic": {
+    "mythosTomesRead": [],
+    "magicalArtifacts": [],
+    "spellsKnown": []
+  }
+}

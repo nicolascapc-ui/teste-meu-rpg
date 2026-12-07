@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { CharacterSheet } from '../types/vtt';
 import { previewFormulaBonus } from '../lib/diceEngine';
 import {
-  evaluateDerivedFormula,
+  evaluateDerivedExpression,
   getSheetFormulaSuggestions,
   type FormulaSuggestion,
 } from '../lib/sheetIntelligence';
@@ -109,11 +109,18 @@ export function FormulaAutocompleteInput({
     if (!showPreview || !value.trim()) return null;
     const blocks = sheet?.blocks || [];
     if (mode === 'derived') {
-      const computed = evaluateDerivedFormula(value, blocks);
+      if (/(?:then|ent[aã]o)\s+@?\{[^}]+\}\s*=/i.test(value)) {
+        return {
+          headline: 'Regra condicional ativa',
+          varsText: 'Atualiza a variável destino automaticamente',
+          explanation: '',
+        };
+      }
+      const computed = evaluateDerivedExpression(value, blocks);
       if (computed === null) return null;
       const preview = previewFormulaBonus(value, blocks);
       return {
-        headline: `= ${computed}`,
+        headline: typeof computed === 'string' ? `= "${computed}"` : `= ${computed}`,
         varsText:
           preview.variables.length > 0
             ? preview.variables

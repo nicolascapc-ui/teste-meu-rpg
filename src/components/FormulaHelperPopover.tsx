@@ -102,9 +102,24 @@ const DERIVED_RECIPES: RecipeItem[] = [
     formula: 'max(1, {Constituição} + 5)',
   },
   {
-    title: 'Condicional por Nível',
-    subtitle: 'Muda o bônus se atributo for alto',
-    formula: 'if({Vigor} >= 3, 20 + {Vigor} * 4, 15 + {Vigor} * 2)',
+    title: 'Condicional (if ... then ... else)',
+    subtitle: 'Muda o valor conforme condição ou texto',
+    formula: 'if {Nível} >= 5 then 4 else 2',
+  },
+  {
+    title: 'Regra de Atribuição (then {Z} = F)',
+    subtitle: 'Altera outra variável automaticamente',
+    formula: 'if {Classe} = "Bárbaro", then {Dado de Vida} = 12',
+  },
+  {
+    title: 'Soma de Coluna da Tabela',
+    subtitle: 'Puxa a soma de uma coluna de tabela',
+    formula: '10 + {Destreza} + {Proteções.Defesa}',
+  },
+  {
+    title: 'Bônus por Treino ({marcado})',
+    subtitle: 'Soma bônus se perícia estiver marcada',
+    formula: '{Destreza} + if({marcado} = 1, {Bônus de Proficiência}, 0) + {outros}',
   },
 ];
 
@@ -129,7 +144,10 @@ const OPERATOR_GUIDE: Array<{ code: string; desc: string }> = [
   { code: 'r1 / ro1', desc: 'Rerrola resultados (r = sempre, ro = apenas uma vez).' },
   { code: 'floor() / ceil() / round()', desc: 'Arredonda para baixo, para cima ou para o inteiro mais próximo.' },
   { code: 'min() / max() / abs()', desc: 'Escolhe o menor, o maior ou o valor absoluto.' },
-  { code: 'if(d20 > 10, d8, d4)', desc: 'Condicional inteligente: só rola o dado da opção escolhida.' },
+  { code: 'if {X} = Y then A else B', desc: 'Condicional legível (aceita "se ... entao ... senao" e textos entre aspas).' },
+  { code: 'if {X} = Y, then {Z} = F', desc: 'Regra que altera outra variável da ficha automaticamente.' },
+  { code: '{Tabela.Coluna} / {Tabela.Linha}', desc: 'Usa valores ou soma de colunas de qualquer tabela como variável.' },
+  { code: '{marcado} / {outros}', desc: '1 se perícia marcada/treinada e bônus extra do próprio bloco.' },
   { code: '{Força} ou @{Força}', desc: 'Puxa automaticamente o valor da ficha do personagem.' },
   { code: '[Fogo]', desc: 'Adiciona um rótulo descritivo ao trecho da rolagem.' },
 ];

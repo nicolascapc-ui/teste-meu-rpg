@@ -1,5 +1,9 @@
 import type { RollOutcome, SheetBlock } from '../types/vtt';
-import { lookupSheetValue } from './sheetIntelligence';
+import {
+  evaluateDerivedFormula,
+  lookupSheetTypedValue,
+  type SheetFormulaContext,
+} from './sheetIntelligence';
 
 export type RollMode = 'normal' | 'advantage' | 'disadvantage';
 
@@ -72,12 +76,15 @@ export function buildAutoItemFormula(params: {
 }
 
 /**
- * Resolves both `{Atributo}` / `{Barra.max}` and Quest Portal `@{Atributo}` references
- * while preserving grouped rolls like `{2d6, 1d8}k1`.
+ * Resolves `{Atributo}`, `{Barra.max}`, `{Tabela.Linha.Coluna}`, `{Tabela.Coluna}`,
+ * row-local variables, and Quest Portal `@{Atributo}` references while preserving
+ * grouped rolls like `{2d6, 1d8}k1`.
+ * Also expands text variable boxes that contain dice/modifier tokens (e.g., `+1d4`, `-1d6`, `+0`).
  */
 export function resolveSheetFormulaWithNotes(
   formula: string,
-  blocks: SheetBlock[] = []
+  blocks: SheetBlock[] = [],
+  context?: SheetFormulaContext
 ): {
   resolved: string;
   namedRefs: Array<{ name: string; value: number }>;
@@ -92,30 +99,40 @@ export function resolveSheetFormulaWithNotes(
       const inner = rawInside.trim();
       // Preserve grouped rolls like `{2d6, 1d8}k1` or `{1d6 + 2, 1d8}` when not prefixed with `@`
       if (!atPrefix) {
-        const looksLikeGroupedRoll =
-          inner.includes(',') ||
-          /(?:^|[\s(+-])\d*d\d+/i.test(inner) ||
-          /[+\-*/%()]/.test(inner);
+        const looksLikeGroupedRoll = inner.includes(',') || /^\s*\d*d\d+/i.test(inner);
         if (looksLikeGroupedRoll) {
           return fullMatch;
         }
       }
-      const found = lookupSheetValue(inner, blocks);
+      const found = lookupSheetTypedValue(inner, blocks, context);
       if (found) {
+        // Support dice/modifier strings stored in text variable boxes (e.g., CoC Damage Bonus `+1d4`, `-1d6`, `+0`)
+        if (found.isText && found.text) {
+          const cleanText = found.text.trim();
+          if (/^[+-]?\s*(?:\d*d\d+|\d+)(?:\s*[+-]\s*(?:\d*d\d+|\d+))*$/i.test(cleanText)) {
+            return cleanText;
+          }
+        }
         namedRefs.push({ name: found.resolvedName, value: found.value });
         return String(found.value);
       }
       return '0';
     })
+    .replace(/\+\s*\+/g, '+ ')
     .replace(/\+\s*-/g, '- ')
+    .replace(/-\s*\+/g, '- ')
     .replace(/-\s*-/g, '+ ')
     .trim();
 
   return { resolved, namedRefs };
 }
 
-export function resolveSheetFormula(formula: string, blocks: SheetBlock[] = []): string {
-  return resolveSheetFormulaWithNotes(formula, blocks).resolved;
+export function resolveSheetFormula(
+  formula: string,
+  blocks: SheetBlock[] = [],
+  context?: SheetFormulaContext
+): string {
+  return resolveSheetFormulaWithNotes(formula, blocks, context).resolved;
 }
 
 function rollDie(sides: number): number {
@@ -1208,6 +1225,7 @@ export function evaluateDiceFormula(
   rawInput: string,
   options: {
     blocks?: SheetBlock[];
+    rowVars?: Record<string, string | number>;
     mode?: RollMode;
     forceExplode?: boolean;
     critMin?: number;
@@ -1228,18 +1246,23 @@ export function evaluateDiceFormula(
 
   const { resolved, namedRefs } = resolveSheetFormulaWithNotes(
     formulaWithBonus,
-    options.blocks || []
+    options.blocks || [],
+    options.rowVars ? { rowVars: options.rowVars } : undefined
   );
 
   const effectiveCritMin = inlineCritMin ?? options.critMin;
   const effectiveFumbleMax = inlineFumbleMax ?? options.fumbleMax;
   const effectiveCritMult = inlineCritMultiplier ?? options.critMultiplier;
 
-  // 1. Special Call of Cthulhu / Percentile d100 target check: e.g. `1d100<=65` or `d100<40`
-  const compactNoSpaces = resolved.replace(/\s+/g, '');
-  const d100Match = compactNoSpaces.match(/^(\d*)d100(<=|<)(-?\d+)$/i);
-  if (d100Match && (!d100Match[1] || Number(d100Match[1]) === 1)) {
-    const target = Math.max(1, Number(d100Match[3]));
+  // 1. Special Call of Cthulhu / Percentile d100 target check: e.g. `1d100<=65`, `1d100 <= 25 + 10`, `1d100 <= 10 * 2 + 5`
+  const d100ExprMatch = resolved.trim().match(/^(\d*)d100\s*(<=|<)\s*(.+)$/i);
+  const d100RhsVal =
+    d100ExprMatch && (!d100ExprMatch[1] || Number(d100ExprMatch[1]) === 1)
+      ? evaluateDerivedFormula(d100ExprMatch[3].trim(), options.blocks || [])
+      : null;
+  if (d100ExprMatch && d100RhsVal !== null && Number.isFinite(d100RhsVal)) {
+    const d100Match = [d100ExprMatch[0], d100ExprMatch[1], d100ExprMatch[2], String(d100RhsVal)];
+    const target = Math.max(1, Math.round(d100RhsVal));
     const strictLess = d100Match[2] === '<';
     let roll = rollDie(100);
     let modeNote = '';
