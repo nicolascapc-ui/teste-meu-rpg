@@ -519,6 +519,10 @@ const KNOWN_ABBR_ALIASES: Record<string, string[]> = {
   ocu: ['ocultismo', 'arcana', 'arcanismo', 'misticismo'],
   inv: ['investigacao', 'inv'],
   per: ['percepcao', 'per'],
+  nivel: ['nivel', 'level', 'lvl', 'niv', 'nex', 'grau'],
+  lvl: ['nivel', 'level', 'lvl', 'niv', 'nex', 'grau'],
+  niv: ['nivel', 'level', 'lvl', 'niv', 'nex', 'grau'],
+  nex: ['nex', 'nivel', 'exposicao', 'level'],
 };
 
 /**
@@ -1282,20 +1286,49 @@ export function recalculateDerivedBars(blocks: SheetBlock[]): SheetBlock[] {
   let working = blocks;
   let anyChanged = false;
 
-  // Pass 1 & 2: Dynamic Modifiers (attributes with valueFormula)
+  // Pass 1 & 2: Dynamic Modifiers & Minimalist Variable Boxes (attributes with valueFormula)
   for (let pass = 0; pass < 2; pass++) {
     let passChanged = false;
     working = working.map((b) => {
       if (b.type !== 'attribute' || !b.valueFormula?.trim()) return b;
       const computed = evaluateDerivedFormula(b.valueFormula, working);
-      if (computed === null || !Number.isFinite(computed)) return b;
-      if (computed !== b.value) {
-        passChanged = true;
-        anyChanged = true;
-        return {
-          ...b,
-          value: computed,
-        };
+      if (computed !== null && Number.isFinite(computed)) {
+        const nextText = b.boxMode === 'text' ? String(computed) : b.text;
+        if (computed !== b.value || nextText !== b.text) {
+          passChanged = true;
+          anyChanged = true;
+          return {
+            ...b,
+            value: computed,
+            ...(b.boxMode === 'text' ? { text: String(computed) } : {}),
+          };
+        }
+        return b;
+      }
+
+      // For text-mode variable boxes whose formula contains string interpolation like "Nível {Nível} ({Classe})"
+      if (b.boxMode === 'text' && b.valueFormula.includes('{')) {
+        const interpolated = b.valueFormula.replace(/@?\{([^}]+)\}/g, (_full, rawKey: string) => {
+          const normK = normalizeSheetKey(rawKey);
+          const textMatch = working.find(
+            (w) =>
+              w.id !== b.id &&
+              w.type === 'attribute' &&
+              w.boxMode === 'text' &&
+              normalizeSheetKey(w.label) === normK
+          );
+          if (textMatch) return textMatch.text || '';
+          const numFound = lookupSheetValue(rawKey, working);
+          return numFound ? String(numFound.value) : '0';
+        });
+        if (interpolated !== b.text) {
+          passChanged = true;
+          anyChanged = true;
+          return {
+            ...b,
+            text: interpolated,
+          };
+        }
       }
       return b;
     });
@@ -1362,16 +1395,18 @@ export interface SheetVttLinkedStats {
   hpBlock: SheetBlock | null;
   manaBlock: SheetBlock | null;
   acBlock: SheetBlock | null;
+  levelBlock: SheetBlock | null;
   initiativeBlock: SheetBlock | null;
   hpCurrent: number;
   hpMax: number;
   acValue: number | null;
+  levelValue: number | null;
   initiativeValue: number | null;
   initiativeFormula: string;
 }
 
 /**
- * Extracts VTT-linked stats (Vida/PV, Mana/PE/SAN, CA/Defesa, Iniciativa) from a sheet,
+ * Extracts VTT-linked stats (Vida/PV, Mana/PE/SAN, CA/Defesa, Nível, Iniciativa) from a sheet,
  * respecting explicit `vttRole` bindings first and falling back to smart label matching.
  */
 export function extractSheetVttStats(
@@ -1419,6 +1454,19 @@ export function extractSheetVttStats(
     }) ||
     null;
 
+  const levelBlock =
+    attrs.find((b) => {
+      const k = normalizeSheetKey(b.label);
+      return (
+        k === 'nivel' ||
+        k === 'level' ||
+        k === 'lvl' ||
+        k === 'niv' ||
+        k === 'nex' ||
+        k.startsWith('nivel')
+      );
+    }) || null;
+
   const initiativeBlock =
     blocks.find(
       (b) => (b.type === 'attribute' || b.type === 'item') && b.vttRole === 'initiative'
@@ -1436,6 +1484,7 @@ export function extractSheetVttStats(
   const hpCurrent = hpBlock ? Number(hpBlock.current ?? 20) : 20;
   const hpMax = hpBlock ? Math.max(1, Number(hpBlock.max ?? 20)) : 20;
   const acValue = acBlock ? Number(acBlock.value ?? 10) : null;
+  const levelValue = levelBlock ? Number(levelBlock.value ?? 1) : null;
   const initiativeValue =
     initiativeBlock && initiativeBlock.type === 'attribute'
       ? Number(initiativeBlock.value ?? 0)
@@ -1467,10 +1516,12 @@ export function extractSheetVttStats(
     hpBlock,
     manaBlock,
     acBlock,
+    levelBlock,
     initiativeBlock,
     hpCurrent,
     hpMax,
     acValue,
+    levelValue,
     initiativeValue,
     initiativeFormula,
   };

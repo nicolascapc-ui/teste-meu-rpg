@@ -16,7 +16,11 @@ function sanitizeTemplateBlock(raw: unknown, idx: number): SheetBlock | null {
     b.type === 'attribute' ||
     b.type === 'item' ||
     b.type === 'counter' ||
-    b.type === 'text'
+    b.type === 'text' ||
+    b.type === 'callout' ||
+    b.type === 'table' ||
+    b.type === 'checklist' ||
+    b.type === 'divider'
       ? b.type
       : null;
   if (!type) return null;
@@ -32,6 +36,15 @@ function sanitizeTemplateBlock(raw: unknown, idx: number): SheetBlock | null {
 
   if (typeof b.section === 'string' && b.section.trim()) {
     clean.section = b.section.trim().slice(0, 60);
+  }
+  if (
+    b.vttRole === 'hp' ||
+    b.vttRole === 'mana' ||
+    b.vttRole === 'ac' ||
+    b.vttRole === 'initiative' ||
+    b.vttRole === 'none'
+  ) {
+    clean.vttRole = b.vttRole;
   }
 
   if (type === 'bar') {
@@ -55,6 +68,24 @@ function sanitizeTemplateBlock(raw: unknown, idx: number): SheetBlock | null {
         : '1d20';
     if (typeof b.formula === 'string' && b.formula.trim()) {
       clean.formula = b.formula.trim().slice(0, 140);
+    }
+    if (typeof b.valueFormula === 'string' && b.valueFormula.trim()) {
+      clean.valueFormula = b.valueFormula.trim().slice(0, 140);
+    }
+    if (typeof b.boxOnly === 'boolean') clean.boxOnly = b.boxOnly;
+    if (b.boxMode === 'number' || b.boxMode === 'text') clean.boxMode = b.boxMode;
+    if (b.boxCols === 1 || b.boxCols === 2 || b.boxCols === 3 || b.boxCols === 4) {
+      clean.boxCols = b.boxCols;
+    }
+    if (typeof b.boxBorderColor === 'string' && b.boxBorderColor.trim()) {
+      clean.boxBorderColor = b.boxBorderColor.trim().slice(0, 24);
+    }
+    if (typeof b.text === 'string' && b.text.trim()) {
+      clean.text = b.text.trim().slice(0, 200);
+    }
+    if (typeof b.marked === 'boolean') clean.marked = b.marked;
+    if (typeof b.attrTag === 'string' && b.attrTag.trim()) {
+      clean.attrTag = b.attrTag.trim().slice(0, 32);
     }
     if (typeof b.critMin === 'number' && Number.isFinite(b.critMin)) clean.critMin = b.critMin;
     if (typeof b.critMultiplier === 'number' && Number.isFinite(b.critMultiplier)) {
@@ -97,7 +128,35 @@ function sanitizeTemplateBlock(raw: unknown, idx: number): SheetBlock | null {
     const maxCount = Math.max(1, Math.min(20, Number(b.maxCount ?? 5) || 5));
     clean.maxCount = maxCount;
     clean.count = Math.max(0, Math.min(maxCount, Number(b.count ?? 0) || 0));
-  } else if (type === 'text') {
+  } else if (type === 'checklist') {
+    clean.checklistItems = Array.isArray(b.checklistItems)
+      ? b.checklistItems.slice(0, 30).map((it, i) => ({
+          id: `chk_${idx}_${i}`,
+          label: String(it?.label || 'Item').slice(0, 80),
+          checked: Boolean(it?.checked),
+        }))
+      : [];
+  } else if (type === 'table') {
+    clean.tableHeaders = Array.isArray(b.tableHeaders)
+      ? b.tableHeaders.slice(0, 8).map((h) => String(h || '').slice(0, 40))
+      : ['Nome', 'Rolagem', 'Notas'];
+    clean.tableRows = Array.isArray(b.tableRows)
+      ? b.tableRows.slice(0, 30).map((r) =>
+          Array.isArray(r) ? r.slice(0, 8).map((c) => String(c || '').slice(0, 120)) : []
+        )
+      : [];
+  } else if (type === 'callout') {
+    clean.text = typeof b.text === 'string' ? b.text.slice(0, 1200) : '';
+    if (
+      b.calloutTone === 'neutral' ||
+      b.calloutTone === 'amber' ||
+      b.calloutTone === 'crimson' ||
+      b.calloutTone === 'emerald' ||
+      b.calloutTone === 'sky'
+    ) {
+      clean.calloutTone = b.calloutTone;
+    }
+  } else if (type === 'text' || type === 'divider') {
     clean.text = typeof b.text === 'string' ? b.text.slice(0, 1200) : '';
   }
 

@@ -306,6 +306,14 @@ export interface SheetBlock {
   marked?: boolean;
   /** Governing attribute tag parsed from sheet, e.g. 'Mente' from [Mente] or (FOR) */
   attrTag?: string;
+  /** Minimalist variable box mode: renders the variable name above a clean box containing only the number or text (no roll button) */
+  boxOnly?: boolean;
+  /** Whether the minimalist variable box stores a numeric variable ('number', default) or a text variable ('text') */
+  boxMode?: 'number' | 'text';
+  /** How many minimalist variable boxes sit side-by-side per row (1, 2, 3, or 4; default 3) */
+  boxCols?: 1 | 2 | 3 | 4;
+  /** Custom selectable border color for the minimalist variable box */
+  boxBorderColor?: string;
 }
 
 export type SheetVisibility = 'private' | 'public' | 'gm_hidden' | 'claimable';

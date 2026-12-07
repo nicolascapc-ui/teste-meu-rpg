@@ -51,11 +51,18 @@ export function exportCharacterSheetToPdf(sheet: CharacterSheet): void {
         }</div>`;
       } else if (b.type === 'attribute') {
         const val = b.value ?? 0;
+        const displayVal = b.boxOnly
+          ? b.boxMode === 'text'
+            ? escapeHtml(b.text || '—')
+            : String(val)
+          : val >= 0
+            ? `+${val}`
+            : String(val);
         blocksHtml += `<div class="block"><div class="row"><strong>${escapeHtml(
           b.label
-        )}</strong><span class="badge">${val >= 0 ? `+${val}` : val}</span></div>${
+        )}</strong><span class="badge">${displayVal}</span></div>${
           b.valueFormula
-            ? `<div class="muted">Modificador Dinâmico: ${escapeHtml(b.valueFormula)}</div>`
+            ? `<div class="muted">Fórmula: ${escapeHtml(b.valueFormula)}</div>`
             : ''
         }</div>`;
       } else if (b.type === 'item') {

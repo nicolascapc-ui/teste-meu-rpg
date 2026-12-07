@@ -165,6 +165,20 @@ export const ITEM_DICE_OPTIONS: Array<{ id: string; label: string }> = [
   { id: '1d4', label: '1d4 + Atributo' },
 ];
 
+export const VARIABLE_BOX_BORDER_COLORS: Array<{
+  id: string;
+  label: string;
+  color: string;
+}> = [
+  { id: '', label: 'Padrão', color: '' },
+  { id: '#d97706', label: 'Dourado', color: '#d97706' },
+  { id: '#dc2626', label: 'Rubi', color: '#dc2626' },
+  { id: '#059669', label: 'Esmeralda', color: '#059669' },
+  { id: '#0284c7', label: 'Safira', color: '#0284c7' },
+  { id: '#7c3aed', label: 'Ametista', color: '#7c3aed' },
+  { id: '#94a3b8', label: 'Prata', color: '#94a3b8' },
+];
+
 function buildStarterBlocksForPreset(
   preset: SystemDicePresetId,
   customAttrsCsv: string
@@ -182,6 +196,42 @@ function buildStarterBlocksForPreset(
         : ['Força', 'Agilidade', 'Intelecto', 'Vigor', 'Presença'];
 
   const defaultVal = preset === '1d100' ? 50 : 2;
+
+  const topVariableBoxes: SheetBlock[] = [
+    {
+      id: `blk_${ts}_var_lvl`,
+      type: 'attribute',
+      section: 'Recursos',
+      label: 'Nível',
+      value: 1,
+      boxOnly: true,
+      boxMode: 'number',
+      boxCols: 3,
+      boxBorderColor: '#d97706',
+    },
+    {
+      id: `blk_${ts}_var_ac`,
+      type: 'attribute',
+      section: 'Recursos',
+      label: 'Defesa / CA',
+      vttRole: 'ac',
+      value: 10,
+      boxOnly: true,
+      boxMode: 'number',
+      boxCols: 3,
+    },
+    {
+      id: `blk_${ts}_var_class`,
+      type: 'attribute',
+      section: 'Recursos',
+      label: 'Classe / Origem',
+      value: 0,
+      text: 'Aventureiro',
+      boxOnly: true,
+      boxMode: 'text',
+      boxCols: 3,
+    },
+  ];
 
   const bars: SheetBlock[] = [
     {
@@ -237,7 +287,7 @@ function buildStarterBlocksForPreset(
     text: 'Rola automaticamente usando o atributo escolhido.',
   };
 
-  return [...bars, ...attrs, starterItem];
+  return [...topVariableBoxes, ...bars, ...attrs, starterItem];
 }
 
 export function CharacterSheetPanel({
@@ -467,7 +517,7 @@ export function CharacterSheetPanel({
 
     let initialBlocks: SheetBlock[] = [];
     if (scratchStructureMode === 'empty') {
-      // Criar do Zero (Quest Portal style): create clean custom category sections ready to edit
+      // Criar do Zero (Quest Portal style): start with Nível + variable boxes and clean custom category sections
       const ts = Date.now().toString(36);
       const secList = scratchSectionsCsv
         .split(',')
@@ -475,6 +525,39 @@ export function CharacterSheetPanel({
         .filter(Boolean);
       const sections = secList.length > 0 ? secList : ['Principal'];
       initialBlocks = [
+        {
+          id: `blk_${ts}_var_lvl`,
+          type: 'attribute',
+          section: sections[0],
+          label: 'Nível',
+          value: 1,
+          boxOnly: true,
+          boxMode: 'number',
+          boxCols: 3,
+          boxBorderColor: '#d97706',
+        },
+        {
+          id: `blk_${ts}_var_ac`,
+          type: 'attribute',
+          section: sections[0],
+          label: 'Defesa / CA',
+          vttRole: 'ac',
+          value: 10,
+          boxOnly: true,
+          boxMode: 'number',
+          boxCols: 3,
+        },
+        {
+          id: `blk_${ts}_var_class`,
+          type: 'attribute',
+          section: sections[0],
+          label: 'Classe / Origem',
+          value: 0,
+          text: 'Personalizado',
+          boxOnly: true,
+          boxMode: 'text',
+          boxCols: 3,
+        },
         {
           id: `blk_${ts}_hp`,
           type: 'bar',
@@ -492,7 +575,7 @@ export function CharacterSheetPanel({
           label: `Notas de ${secName}`,
           text:
             idx === 0
-              ? 'Escreva livremente ou insira fórmulas clicáveis como [1d20 + 2] ou [Espada: 1d8 + 3]. Use "+ Adicionar Elemento" para criar atributos, modificadores dinâmicos, tabelas e caixas de seleção.'
+              ? 'Escreva livremente ou insira fórmulas clicáveis como [1d20 + {Nível}] ou [Espada: 1d8 + 3]. Use "+ Adicionar" para inserir Caixas de Variável (números ou texto lado a lado), atributos roláveis, barras e tabelas.'
               : '',
         })),
       ];
@@ -960,12 +1043,106 @@ export function CharacterSheetPanel({
     // Auto-recalculate any dynamic modifier attributes (`valueFormula`) and resource bars (`maxFormula`)
     const blocks =
       'value' in patch ||
+      'text' in patch ||
       'valueFormula' in patch ||
       'maxFormula' in patch ||
       'label' in patch
         ? recalculateDerivedBars(mapped)
         : mapped;
     patchSheet({ ...activeSheet, blocks });
+  }
+
+  function addVariableBox(
+    presetKind: 'number' | 'text' | 'level' = 'number',
+    explicitSection?: string,
+    insertAfterIndex?: number,
+    cols: 1 | 2 | 3 | 4 = 3
+  ) {
+    if (!activeSheet) return;
+    const id = `var_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    const targetSec =
+      explicitSection?.trim() ||
+      addBlockTargetSection.trim() ||
+      (activeSectionTab !== 'all' ? activeSectionTab : 'Atributos');
+
+    const newBox: SheetBlock =
+      presetKind === 'level'
+        ? {
+            id,
+            type: 'attribute',
+            section: targetSec,
+            label: 'Nível',
+            value: 1,
+            boxOnly: true,
+            boxMode: 'number',
+            boxCols: cols,
+            boxBorderColor: '#d97706',
+          }
+        : presetKind === 'text'
+          ? {
+              id,
+              type: 'attribute',
+              section: targetSec,
+              label: 'Variável de Texto',
+              value: 0,
+              text: 'Valor',
+              boxOnly: true,
+              boxMode: 'text',
+              boxCols: cols,
+            }
+          : {
+              id,
+              type: 'attribute',
+              section: targetSec,
+              label: 'Nova Variável',
+              value: 10,
+              boxOnly: true,
+              boxMode: 'number',
+              boxCols: cols,
+            };
+
+    const rawCopy = [...activeSheet.blocks];
+    if (
+      typeof insertAfterIndex === 'number' &&
+      insertAfterIndex >= 0 &&
+      insertAfterIndex < rawCopy.length
+    ) {
+      rawCopy.splice(insertAfterIndex + 1, 0, newBox);
+    } else {
+      rawCopy.push(newBox);
+    }
+    const nextBlocks = recalculateDerivedBars(rawCopy);
+    patchSheet({ ...activeSheet, blocks: nextBlocks });
+    setOpenSectionQuickAdd(null);
+    if (presetKind !== 'level') {
+      setInlineEditLabelId(id);
+    }
+  }
+
+  function handleStepSheetLevel(delta: number) {
+    if (!activeSheet) return;
+    if (vttStats.levelBlock) {
+      const nextLvl = Math.max(0, (vttStats.levelBlock.value ?? 1) + delta);
+      updateBlock(vttStats.levelBlock.id, { value: nextLvl });
+      return;
+    }
+    // If the sheet doesn't have a Nível block yet, create one at the top of the first section
+    const id = `var_lvl_${Date.now().toString(36)}`;
+    const firstSec = activeSheet.blocks[0]?.section || 'Atributos';
+    const lvlBlock: SheetBlock = {
+      id,
+      type: 'attribute',
+      section: firstSec,
+      label: 'Nível',
+      value: Math.max(1, 1 + delta),
+      boxOnly: true,
+      boxMode: 'number',
+      boxCols: 3,
+      boxBorderColor: '#d97706',
+    };
+    const nextBlocks = recalculateDerivedBars([lvlBlock, ...activeSheet.blocks]);
+    patchSheet({ ...activeSheet, blocks: nextBlocks });
+    onNotify('Caixa de Nível adicionada à ficha!');
   }
 
   function handleQuickAddAttribute(e: React.FormEvent) {
@@ -1908,17 +2085,41 @@ export function CharacterSheetPanel({
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                 <button
                   type="button"
-                  onClick={() => addBlock('item')}
-                  className="py-2.5 px-3 text-xs font-medium vtt-surface hover:vtt-subtle text-left"
+                  onClick={() => addVariableBox('number')}
+                  className="py-2.5 px-3 text-xs font-semibold border border-amber-500/40 vtt-surface hover:vtt-subtle text-left"
+                  title="Caixa minimalista só com um número (direto ou por fórmula) e o título acima"
                 >
-                  + Ação / Rolagem
+                  + Caixa de Número (Só Valor)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addVariableBox('text')}
+                  className="py-2.5 px-3 text-xs font-semibold border border-amber-500/40 vtt-surface hover:vtt-subtle text-left"
+                  title="Caixa minimalista para guardar variáveis de texto com o título acima"
+                >
+                  + Caixa de Texto (Variável)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addVariableBox('level')}
+                  className="py-2.5 px-3 text-xs font-semibold border border-amber-500/40 vtt-surface hover:vtt-subtle text-left"
+                  title="Adiciona uma caixa de Nível ({Nível}) para usar em fórmulas"
+                >
+                  + Caixa de Nível
                 </button>
                 <button
                   type="button"
                   onClick={() => addBlock('attribute')}
                   className="py-2.5 px-3 text-xs font-medium vtt-surface hover:vtt-subtle text-left"
                 >
-                  + Atributo
+                  + Atributo / Perícia (Rolável)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addBlock('item')}
+                  className="py-2.5 px-3 text-xs font-medium vtt-surface hover:vtt-subtle text-left"
+                >
+                  + Ação / Rolagem
                 </button>
                 <button
                   type="button"
@@ -2104,9 +2305,30 @@ export function CharacterSheetPanel({
                       </button>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => addVariableBox('number', group.section)}
+                        className="px-2.5 py-1.5 text-xs font-semibold border border-amber-500/50 vtt-surface hover:vtt-accent-btn hover:border-transparent transition-colors"
+                      >
+                        + Caixa de Número
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => addVariableBox('text', group.section)}
+                        className="px-2.5 py-1.5 text-xs font-semibold border border-amber-500/50 vtt-surface hover:vtt-accent-btn hover:border-transparent transition-colors"
+                      >
+                        + Caixa de Texto
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => addVariableBox('level', group.section)}
+                        className="px-2.5 py-1.5 text-xs font-semibold border border-amber-500/50 vtt-surface hover:vtt-accent-btn hover:border-transparent transition-colors"
+                      >
+                        + Nível
+                      </button>
                       {(
                         [
-                          ['attribute', '+ Atributo / Perícia'],
+                          ['attribute', '+ Atributo / Perícia (Rolável)'],
                           ['item', '+ Ação / Rolagem'],
                           ['text', '+ Texto / Notas'],
                           ['callout', '+ Destaque'],
@@ -2131,7 +2353,7 @@ export function CharacterSheetPanel({
                 )}
 
                 {!isCollapsed && (
-                  <div className="space-y-4">
+                  <div className="grid grid-cols-12 gap-3.5 items-start">
                     {group.items.map(({ block, index }) => {
                       const isItemExpanded = expandedItemConfigId === block.id;
                       const autoItemFormula =
@@ -2156,7 +2378,7 @@ export function CharacterSheetPanel({
                         return (
                           <div
                             key={block.id}
-                            className="pt-4 pb-2 border-b vtt-border flex items-center justify-between gap-3 group"
+                            className="col-span-12 pt-4 pb-2 border-b vtt-border flex items-center justify-between gap-3 group"
                           >
                             <div className="flex-1 min-w-0 flex items-center gap-3">
                               <input
@@ -2186,161 +2408,372 @@ export function CharacterSheetPanel({
                         );
                       }
 
-                      /* 1. CRPG ATTRIBUTE CARD (Baldur's Gate 3 / Witcher Medallion Row + Notion Inline Edit) */
+                      /* 1. ATTRIBUTE CARD OR MINIMALIST VARIABLE BOX (Numeric/Text, Side-by-Side Row, Border Color, Formula) */
                       if (block.type === 'attribute') {
                         const valNum = block.value ?? 0;
                         const isEditingLabel = inlineEditLabelId === block.id;
                         const isEditingValue = inlineEditValueId === block.id;
+                        const isBoxOnly = Boolean(block.boxOnly);
+                        const boxMode = block.boxMode || 'number';
+                        const boxCols = block.boxCols ?? 3;
+                        const hasFormula = Boolean(block.valueFormula?.trim());
+
+                        const colSpanClass =
+                          isItemExpanded || !isBoxOnly || boxCols === 1
+                            ? 'col-span-12'
+                            : boxCols === 2
+                              ? 'col-span-6'
+                              : boxCols === 4
+                                ? 'col-span-6 sm:col-span-3'
+                                : 'col-span-6 sm:col-span-4';
+
                         return (
                           <div
                             key={block.id}
-                            className="p-5 vtt-canvas space-y-3 group transition-colors"
+                            className={`${colSpanClass} ${
+                              isBoxOnly && !isItemExpanded
+                                ? 'space-y-1.5 group'
+                                : 'p-5 vtt-canvas space-y-3 group transition-colors'
+                            }`}
                           >
-                            {isEditingLabel && (
-                              <div className="flex items-center gap-2 pb-1 border-b vtt-border">
-                                <input
-                                  type="text"
-                                  value={block.label}
-                                  autoFocus
-                                  onChange={(e) =>
-                                    updateBlock(block.id, { label: e.target.value })
-                                  }
-                                  onBlur={() => setInlineEditLabelId(null)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter' || e.key === 'Escape') {
-                                      setInlineEditLabelId(null);
-                                    }
-                                  }}
-                                  placeholder="Nome do atributo ou perícia..."
-                                  className="w-full px-2.5 py-1.5 text-sm font-bold border vtt-border vtt-surface"
-                                />
-                              </div>
-                            )}
+                            {/* Minimalist Variable Box View (Variable Name Above + Pure Number or Text Box Below) */}
+                            {isBoxOnly ? (
+                              <div className="space-y-1.5">
+                                {/* Variable Name Above the Box */}
+                                <div className="flex items-center justify-between gap-1 px-0.5">
+                                  {isEditingLabel ? (
+                                    <input
+                                      type="text"
+                                      value={block.label}
+                                      autoFocus
+                                      onChange={(e) =>
+                                        updateBlock(block.id, { label: e.target.value })
+                                      }
+                                      onBlur={() => setInlineEditLabelId(null)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === 'Escape') {
+                                          setInlineEditLabelId(null);
+                                        }
+                                      }}
+                                      placeholder="Nome da variável..."
+                                      className="w-full px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wider border vtt-border vtt-surface text-center"
+                                    />
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setInlineEditLabelId(block.id)}
+                                      className="flex-1 text-[11px] font-bold uppercase tracking-wider vtt-muted hover:vtt-text text-center truncate cursor-text transition-colors"
+                                      title={`${block.label} (clique para renomear · use {${block.label}} em fórmulas)`}
+                                    >
+                                      {block.label}
+                                    </button>
+                                  )}
 
-                            <div className="flex items-center justify-between gap-3">
-                              {/* Element 1: Optional Marker Toggle + Clickable Tabular Value + Full Wrapping Skill/Attribute Name */}
-                              <div className="flex items-center gap-3 min-w-0 flex-1">
-                                {block.marked !== undefined && (
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      updateBlock(block.id, { marked: !block.marked })
+                                      setExpandedItemConfigId((cur) =>
+                                        cur === block.id ? null : block.id
+                                      )
                                     }
-                                    title={
-                                      block.marked
-                                        ? 'Marcado / Treinado na ficha (clique para desmarcar)'
-                                        : 'Não marcado na ficha (clique para marcar)'
-                                    }
-                                    aria-label={
-                                      block.marked ? 'Marcado na ficha' : 'Não marcado na ficha'
-                                    }
-                                    className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
-                                      block.marked
-                                        ? 'vtt-accent-btn border-transparent shadow-sm'
-                                        : 'vtt-border vtt-surface vtt-muted hover:opacity-100'
+                                    className={`text-[10px] font-medium shrink-0 transition-opacity ${
+                                      isItemExpanded
+                                        ? 'vtt-accent-text opacity-100'
+                                        : 'vtt-muted opacity-0 group-hover:opacity-100 focus:opacity-100'
                                     }`}
+                                    title="Configurar fórmula, cor da borda e colunas por fileira"
                                   >
-                                    {block.marked && (
-                                      <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                                    )}
+                                    {isItemExpanded ? 'Fechar' : 'Detalhes'}
                                   </button>
-                                )}
+                                </div>
 
-                                {isEditingValue && !block.valueFormula?.trim() ? (
-                                  <input
-                                    type="number"
-                                    value={valNum}
-                                    autoFocus
-                                    onChange={(e) =>
-                                      updateBlock(block.id, { value: Number(e.target.value) })
-                                    }
-                                    onBlur={() => setInlineEditValueId(null)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter' || e.key === 'Escape') {
-                                        setInlineEditValueId(null);
-                                      }
-                                    }}
-                                    className="w-14 px-1.5 py-0.5 text-lg font-bold font-mono tabular-nums text-center border vtt-border vtt-surface vtt-accent-text shrink-0"
-                                  />
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (!block.valueFormula?.trim()) {
-                                        setInlineEditValueId(block.id);
-                                      }
-                                    }}
-                                    title="Clique para editar o valor rapidamente"
-                                    className="text-xl font-bold font-mono tabular-nums vtt-accent-text shrink-0 hover:underline cursor-text"
-                                  >
-                                    {valNum >= 0 ? `+${valNum}` : valNum}
-                                  </button>
-                                )}
-
-                                <div className="min-w-0 flex-1">
-                                  <p
-                                    onClick={() => setInlineEditLabelId(block.id)}
-                                    className="text-sm font-bold leading-snug break-words cursor-text hover:vtt-accent-text transition-colors"
-                                    title={`${block.label} (clique para renomear)`}
-                                  >
-                                    {block.label}
-                                  </p>
-                                  {block.attrTag && (
+                                {/* The Minimalist Variable Box */}
+                                <div
+                                  className="relative border-2 vtt-border vtt-canvas px-3 py-3 min-h-[54px] flex items-center justify-center transition-colors"
+                                  style={
+                                    block.boxBorderColor
+                                      ? { borderColor: block.boxBorderColor }
+                                      : undefined
+                                  }
+                                >
+                                  {hasFormula && (
                                     <span
-                                      className="inline-block mt-0.5 text-[11px] font-mono vtt-muted"
-                                      title={`Atributo base: ${block.attrTag}`}
+                                      className="absolute top-1 right-1.5 text-[9px] font-mono vtt-muted opacity-70"
+                                      title={`Calculado por fórmula: ${block.valueFormula}`}
                                     >
-                                      [{block.attrTag}]
+                                      fx
                                     </span>
+                                  )}
+
+                                  {boxMode === 'text' ? (
+                                    isEditingValue && !hasFormula ? (
+                                      <input
+                                        type="text"
+                                        value={block.text || ''}
+                                        autoFocus
+                                        onChange={(e) =>
+                                          updateBlock(block.id, { text: e.target.value })
+                                        }
+                                        onBlur={() => setInlineEditValueId(null)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter' || e.key === 'Escape') {
+                                            setInlineEditValueId(null);
+                                          }
+                                        }}
+                                        placeholder="Digite o texto..."
+                                        className="w-full px-1.5 py-0.5 text-sm sm:text-base font-bold font-typewriter text-center bg-transparent border-b vtt-border focus:outline-none"
+                                      />
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (!hasFormula) {
+                                            setInlineEditValueId(block.id);
+                                          } else {
+                                            setExpandedItemConfigId(block.id);
+                                          }
+                                        }}
+                                        title={
+                                          hasFormula
+                                            ? `Calculado por fórmula (${block.valueFormula}) · clique para ver detalhes`
+                                            : 'Clique para editar o texto diretamente'
+                                        }
+                                        className="w-full text-sm sm:text-base font-bold font-typewriter text-center break-words cursor-text hover:vtt-accent-text transition-colors"
+                                      >
+                                        {block.text?.trim() ? block.text : '—'}
+                                      </button>
+                                    )
+                                  ) : isEditingValue && !hasFormula ? (
+                                    <input
+                                      type="number"
+                                      value={valNum}
+                                      autoFocus
+                                      onChange={(e) =>
+                                        updateBlock(block.id, { value: Number(e.target.value) })
+                                      }
+                                      onBlur={() => setInlineEditValueId(null)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === 'Escape') {
+                                          setInlineEditValueId(null);
+                                        }
+                                      }}
+                                      className="w-20 px-1.5 py-0.5 text-xl sm:text-2xl font-bold font-mono tabular-nums text-center bg-transparent border-b vtt-border focus:outline-none"
+                                    />
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (!hasFormula) {
+                                          setInlineEditValueId(block.id);
+                                        } else {
+                                          setExpandedItemConfigId(block.id);
+                                        }
+                                      }}
+                                      title={
+                                        hasFormula
+                                          ? `Calculado por fórmula (${block.valueFormula}) · clique para editar fórmula`
+                                          : 'Clique para digitar o número diretamente'
+                                      }
+                                      className="w-full text-xl sm:text-2xl font-bold font-mono tabular-nums text-center cursor-text hover:vtt-accent-text transition-colors"
+                                    >
+                                      {valNum}
+                                    </button>
                                   )}
                                 </div>
                               </div>
+                            ) : (
+                              /* Standard Rollable Attribute / Skill Card */
+                              <>
+                                {isEditingLabel && (
+                                  <div className="flex items-center gap-2 pb-1 border-b vtt-border">
+                                    <input
+                                      type="text"
+                                      value={block.label}
+                                      autoFocus
+                                      onChange={(e) =>
+                                        updateBlock(block.id, { label: e.target.value })
+                                      }
+                                      onBlur={() => setInlineEditLabelId(null)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === 'Escape') {
+                                          setInlineEditLabelId(null);
+                                        }
+                                      }}
+                                      placeholder="Nome do atributo ou perícia..."
+                                      className="w-full px-2.5 py-1.5 text-sm font-bold border vtt-border vtt-surface"
+                                    />
+                                  </div>
+                                )}
 
-                              {/* Element 2: 1 Primary CTA ("Rolar") + Element 3: Discrete "Detalhes" link */}
-                              <div className="flex items-center gap-2.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void onRollFromSheet({
-                                      sheetName: activeSheet.name,
-                                      label: block.label,
-                                      formula: autoItemFormula,
-                                      blocks: activeSheet.blocks,
-                                      critMin: block.critMin ?? sheetDefaultCrit.critMin,
-                                      critMultiplier:
-                                        block.critMultiplier ?? sheetDefaultCrit.critMultiplier,
-                                      fumbleMax: block.fumbleMax ?? sheetDefaultCrit.fumbleMax,
-                                    })
-                                  }
-                                  className="px-3.5 py-2 text-xs font-semibold vtt-accent-btn flex items-center gap-1.5 whitespace-nowrap"
-                                >
-                                  <Dices className="w-3.5 h-3.5" />
-                                  Rolar
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setExpandedItemConfigId((cur) =>
-                                      cur === block.id ? null : block.id
-                                    )
-                                  }
-                                  className={`text-xs font-medium ${
-                                    isItemExpanded
-                                      ? 'vtt-accent-text'
-                                      : 'vtt-muted hover:opacity-100'
-                                  }`}
-                                >
-                                  {isItemExpanded ? 'Fechar' : 'Detalhes'}
-                                </button>
-                              </div>
-                            </div>
+                                <div className="flex items-center justify-between gap-3">
+                                  {/* Element 1: Optional Marker Toggle + Clickable Tabular Value + Full Wrapping Skill/Attribute Name */}
+                                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                                    {block.marked !== undefined && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateBlock(block.id, { marked: !block.marked })
+                                        }
+                                        title={
+                                          block.marked
+                                            ? 'Marcado / Treinado na ficha (clique para desmarcar)'
+                                            : 'Não marcado na ficha (clique para marcar)'
+                                        }
+                                        aria-label={
+                                          block.marked ? 'Marcado na ficha' : 'Não marcado na ficha'
+                                        }
+                                        className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
+                                          block.marked
+                                            ? 'vtt-accent-btn border-transparent shadow-sm'
+                                            : 'vtt-border vtt-surface vtt-muted hover:opacity-100'
+                                        }`}
+                                      >
+                                        {block.marked && (
+                                          <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                                        )}
+                                      </button>
+                                    )}
 
-                            {/* Progressive Disclosure: Name, Section, Attribute Value Stepper, Dice Rule, Formulas & VTT Role */}
+                                    {isEditingValue && !block.valueFormula?.trim() ? (
+                                      <input
+                                        type="number"
+                                        value={valNum}
+                                        autoFocus
+                                        onChange={(e) =>
+                                          updateBlock(block.id, { value: Number(e.target.value) })
+                                        }
+                                        onBlur={() => setInlineEditValueId(null)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter' || e.key === 'Escape') {
+                                            setInlineEditValueId(null);
+                                          }
+                                        }}
+                                        className="w-14 px-1.5 py-0.5 text-lg font-bold font-mono tabular-nums text-center border vtt-border vtt-surface vtt-accent-text shrink-0"
+                                      />
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (!block.valueFormula?.trim()) {
+                                            setInlineEditValueId(block.id);
+                                          }
+                                        }}
+                                        title="Clique para editar o valor rapidamente"
+                                        className="text-xl font-bold font-mono tabular-nums vtt-accent-text shrink-0 hover:underline cursor-text"
+                                      >
+                                        {valNum >= 0 ? `+${valNum}` : valNum}
+                                      </button>
+                                    )}
+
+                                    <div className="min-w-0 flex-1">
+                                      <p
+                                        onClick={() => setInlineEditLabelId(block.id)}
+                                        className="text-sm font-bold leading-snug break-words cursor-text hover:vtt-accent-text transition-colors"
+                                        title={`${block.label} (clique para renomear)`}
+                                      >
+                                        {block.label}
+                                      </p>
+                                      {block.attrTag && (
+                                        <span
+                                          className="inline-block mt-0.5 text-[11px] font-mono vtt-muted"
+                                          title={`Atributo base: ${block.attrTag}`}
+                                        >
+                                          [{block.attrTag}]
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  {/* Element 2: 1 Primary CTA ("Rolar") + Element 3: Discrete "Detalhes" link */}
+                                  <div className="flex items-center gap-2.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void onRollFromSheet({
+                                          sheetName: activeSheet.name,
+                                          label: block.label,
+                                          formula: autoItemFormula,
+                                          blocks: activeSheet.blocks,
+                                          critMin: block.critMin ?? sheetDefaultCrit.critMin,
+                                          critMultiplier:
+                                            block.critMultiplier ?? sheetDefaultCrit.critMultiplier,
+                                          fumbleMax: block.fumbleMax ?? sheetDefaultCrit.fumbleMax,
+                                        })
+                                      }
+                                      className="px-3.5 py-2 text-xs font-semibold vtt-accent-btn flex items-center gap-1.5 whitespace-nowrap"
+                                    >
+                                      <Dices className="w-3.5 h-3.5" />
+                                      Rolar
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedItemConfigId((cur) =>
+                                          cur === block.id ? null : block.id
+                                        )
+                                      }
+                                      className={`text-xs font-medium ${
+                                        isItemExpanded
+                                          ? 'vtt-accent-text'
+                                          : 'vtt-muted hover:opacity-100'
+                                      }`}
+                                    >
+                                      {isItemExpanded ? 'Fechar' : 'Detalhes'}
+                                    </button>
+                                  </div>
+                                </div>
+                              </>
+                            )}
+
+                            {/* Progressive Disclosure: Visual Mode Toggle (Minimalist Box vs Rollable), Formula, Border Color, Columns per Row */}
                             {isItemExpanded && (
                               <div className="pt-4 border-t vtt-border space-y-4">
+                                {/* Visual Format Switcher */}
+                                <div className="space-y-1.5">
+                                  <span className="text-xs vtt-muted block">
+                                    Formato do Atributo / Variável
+                                  </span>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateBlock(block.id, {
+                                          boxOnly: true,
+                                          boxMode: block.boxMode || 'number',
+                                          boxCols: block.boxCols ?? 3,
+                                        })
+                                      }
+                                      className={`px-3 py-2 text-xs font-semibold border text-left transition-colors ${
+                                        isBoxOnly
+                                          ? 'vtt-accent-btn border-transparent'
+                                          : 'vtt-surface vtt-border vtt-muted'
+                                      }`}
+                                    >
+                                      Caixa Minimalista (Só Valor / Texto)
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateBlock(block.id, {
+                                          boxOnly: false,
+                                        })
+                                      }
+                                      className={`px-3 py-2 text-xs font-semibold border text-left transition-colors ${
+                                        !isBoxOnly
+                                          ? 'vtt-accent-btn border-transparent'
+                                          : 'vtt-surface vtt-border vtt-muted'
+                                      }`}
+                                    >
+                                      Atributo / Perícia Rolável (Com Botão Rolar)
+                                    </button>
+                                  </div>
+                                </div>
+
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                   <label className="block space-y-1">
-                                    <span className="text-xs vtt-muted">Nome da perícia / atributo</span>
+                                    <span className="text-xs vtt-muted">
+                                      Nome da variável / atributo (exibido acima)
+                                    </span>
                                     <input
                                       type="text"
                                       value={block.label}
@@ -2363,174 +2796,406 @@ export function CharacterSheetPanel({
                                     />
                                   </label>
                                 </div>
-                                <div className="flex flex-wrap items-center gap-3">
-                                  <div className="flex items-center border vtt-border vtt-surface">
-                                    <button
-                                      type="button"
-                                      disabled={Boolean(block.valueFormula?.trim())}
-                                      onClick={() =>
-                                        updateBlock(block.id, { value: (block.value ?? 0) - 1 })
-                                      }
-                                      className="px-2.5 py-1.5 text-xs vtt-muted hover:opacity-100 disabled:opacity-30"
-                                    >
-                                      -
-                                    </button>
-                                    <input
-                                      type="number"
-                                      readOnly={Boolean(block.valueFormula?.trim())}
-                                      value={block.value ?? 0}
-                                      onChange={(e) =>
-                                        updateBlock(block.id, { value: Number(e.target.value) })
-                                      }
-                                      className="w-14 py-1.5 text-sm font-bold text-center tabular-nums bg-transparent"
-                                      aria-label={`Valor de ${block.label}`}
-                                    />
-                                    <button
-                                      type="button"
-                                      disabled={Boolean(block.valueFormula?.trim())}
-                                      onClick={() =>
-                                        updateBlock(block.id, { value: (block.value ?? 0) + 1 })
-                                      }
-                                      className="px-2.5 py-1.5 text-xs vtt-muted hover:opacity-100 disabled:opacity-30"
-                                    >
-                                      +
-                                    </button>
+
+                                {isBoxOnly ? (
+                                  /* Minimalist Variable Box Specific Configuration */
+                                  <div className="space-y-4">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                      <div className="space-y-1.5">
+                                        <span className="text-xs vtt-muted block">
+                                          Tipo da Variável
+                                        </span>
+                                        <div className="flex items-center gap-2">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              updateBlock(block.id, { boxMode: 'number' })
+                                            }
+                                            className={`flex-1 py-1.5 px-2.5 text-xs font-semibold border ${
+                                              boxMode === 'number'
+                                                ? 'vtt-accent-btn border-transparent'
+                                                : 'vtt-surface vtt-border vtt-muted'
+                                            }`}
+                                          >
+                                            Numérica
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              updateBlock(block.id, { boxMode: 'text' })
+                                            }
+                                            className={`flex-1 py-1.5 px-2.5 text-xs font-semibold border ${
+                                              boxMode === 'text'
+                                                ? 'vtt-accent-btn border-transparent'
+                                                : 'vtt-surface vtt-border vtt-muted'
+                                            }`}
+                                          >
+                                            Texto
+                                          </button>
+                                        </div>
+                                      </div>
+
+                                      <div className="space-y-1.5">
+                                        <span className="text-xs vtt-muted block">
+                                          Valor Direto {hasFormula ? '(Calculado por Fórmula)' : ''}
+                                        </span>
+                                        {boxMode === 'text' ? (
+                                          <input
+                                            type="text"
+                                            readOnly={hasFormula}
+                                            value={block.text || ''}
+                                            onChange={(e) =>
+                                              updateBlock(block.id, { text: e.target.value })
+                                            }
+                                            placeholder="Ex: Feiticeiro, Grau 1, Humano..."
+                                            className="w-full px-3 py-1.5 text-xs font-bold border vtt-border vtt-surface"
+                                          />
+                                        ) : (
+                                          <div className="flex items-center border vtt-border vtt-surface">
+                                            <button
+                                              type="button"
+                                              disabled={hasFormula}
+                                              onClick={() =>
+                                                updateBlock(block.id, {
+                                                  value: (block.value ?? 0) - 1,
+                                                })
+                                              }
+                                              className="px-3 py-1.5 text-xs vtt-muted hover:opacity-100 disabled:opacity-30"
+                                            >
+                                              -
+                                            </button>
+                                            <input
+                                              type="number"
+                                              readOnly={hasFormula}
+                                              value={block.value ?? 0}
+                                              onChange={(e) =>
+                                                updateBlock(block.id, {
+                                                  value: Number(e.target.value),
+                                                })
+                                              }
+                                              className="flex-1 py-1.5 text-sm font-bold text-center tabular-nums bg-transparent"
+                                            />
+                                            <button
+                                              type="button"
+                                              disabled={hasFormula}
+                                              onClick={() =>
+                                                updateBlock(block.id, {
+                                                  value: (block.value ?? 0) + 1,
+                                                })
+                                              }
+                                              className="px-3 py-1.5 text-xs vtt-muted hover:opacity-100 disabled:opacity-30"
+                                            >
+                                              +
+                                            </button>
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="text-xs vtt-muted">
+                                          Fórmula da variável (opcional — calcula o valor automaticamente)
+                                        </span>
+                                        <FormulaHelperPopover
+                                          value={block.valueFormula || ''}
+                                          onChange={(nextVal) =>
+                                            updateBlock(block.id, { valueFormula: nextVal })
+                                          }
+                                          sheet={activeSheet}
+                                          mode="derived"
+                                          compact
+                                        />
+                                      </div>
+                                      <FormulaAutocompleteInput
+                                        value={block.valueFormula || ''}
+                                        onChange={(nextVal) =>
+                                          updateBlock(block.id, { valueFormula: nextVal })
+                                        }
+                                        sheet={activeSheet}
+                                        campaignSystem={campaignSystem}
+                                        mode="derived"
+                                        placeholder="Ex: 10 + {Destreza} ou 2 + floor(({Nível} - 1) / 4)"
+                                        className="w-full px-3 py-2 text-xs border vtt-border vtt-surface font-mono"
+                                      />
+                                    </div>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                      <div className="space-y-1.5">
+                                        <span className="text-xs vtt-muted block">
+                                          Caixas por fileira (lado a lado)
+                                        </span>
+                                        <div className="grid grid-cols-4 gap-1.5">
+                                          {([1, 2, 3, 4] as Array<1 | 2 | 3 | 4>).map((c) => (
+                                            <button
+                                              key={c}
+                                              type="button"
+                                              onClick={() => updateBlock(block.id, { boxCols: c })}
+                                              className={`py-1.5 text-xs font-semibold border ${
+                                                boxCols === c
+                                                  ? 'vtt-accent-btn border-transparent'
+                                                  : 'vtt-surface vtt-border vtt-muted'
+                                              }`}
+                                            >
+                                              {c}/linha
+                                            </button>
+                                          ))}
+                                        </div>
+                                      </div>
+
+                                      <div className="space-y-1.5">
+                                        <span className="text-xs vtt-muted block">
+                                          Cor da borda
+                                        </span>
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                          {VARIABLE_BOX_BORDER_COLORS.map((sw) => {
+                                            const isSelected =
+                                              (block.boxBorderColor || '') === sw.color;
+                                            return (
+                                              <button
+                                                key={sw.label}
+                                                type="button"
+                                                onClick={() =>
+                                                  updateBlock(block.id, {
+                                                    boxBorderColor: sw.color || undefined,
+                                                  })
+                                                }
+                                                title={sw.label}
+                                                className={`px-2 py-1 text-[11px] border transition-colors flex items-center gap-1 ${
+                                                  isSelected
+                                                    ? 'font-bold vtt-text border-current'
+                                                    : 'vtt-border vtt-surface vtt-muted'
+                                                }`}
+                                              >
+                                                <span
+                                                  className="w-2.5 h-2.5 rounded-full border border-white/20 shrink-0"
+                                                  style={{
+                                                    backgroundColor:
+                                                      sw.color || 'var(--border-subtle)',
+                                                  }}
+                                                />
+                                                <span>{sw.label}</span>
+                                              </button>
+                                            );
+                                          })}
+                                          <label
+                                            className="px-2 py-1 text-[11px] border vtt-border vtt-surface cursor-pointer flex items-center gap-1"
+                                            title="Escolher cor personalizada"
+                                          >
+                                            <input
+                                              type="color"
+                                              value={block.boxBorderColor || '#d97706'}
+                                              onChange={(e) =>
+                                                updateBlock(block.id, {
+                                                  boxBorderColor: e.target.value,
+                                                })
+                                              }
+                                              className="w-3.5 h-3.5 bg-transparent border-0 p-0 cursor-pointer"
+                                            />
+                                            <span>Cor</span>
+                                          </label>
+                                        </div>
+                                      </div>
+                                    </div>
+
+                                    <label className="flex items-center justify-between gap-2 text-xs vtt-muted pt-1">
+                                      <span>Vínculo VTT:</span>
+                                      <select
+                                        value={block.vttRole || ''}
+                                        onChange={(e) =>
+                                          updateBlock(block.id, {
+                                            vttRole: (e.target.value || undefined) as
+                                              | SheetBlockVttRole
+                                              | undefined,
+                                          })
+                                        }
+                                        className="px-2.5 py-1.5 text-xs border vtt-border vtt-surface"
+                                      >
+                                        <option value="">Padrão</option>
+                                        <option value="ac">Defesa / CA</option>
+                                        <option value="initiative">Iniciativa</option>
+                                        <option value="none">Nenhum</option>
+                                      </select>
+                                    </label>
                                   </div>
+                                ) : (
+                                  /* Standard Rollable Attribute Specific Configuration */
+                                  <>
+                                    <div className="flex flex-wrap items-center gap-3">
+                                      <div className="flex items-center border vtt-border vtt-surface">
+                                        <button
+                                          type="button"
+                                          disabled={Boolean(block.valueFormula?.trim())}
+                                          onClick={() =>
+                                            updateBlock(block.id, { value: (block.value ?? 0) - 1 })
+                                          }
+                                          className="px-2.5 py-1.5 text-xs vtt-muted hover:opacity-100 disabled:opacity-30"
+                                        >
+                                          -
+                                        </button>
+                                        <input
+                                          type="number"
+                                          readOnly={Boolean(block.valueFormula?.trim())}
+                                          value={block.value ?? 0}
+                                          onChange={(e) =>
+                                            updateBlock(block.id, { value: Number(e.target.value) })
+                                          }
+                                          className="w-14 py-1.5 text-sm font-bold text-center tabular-nums bg-transparent"
+                                          aria-label={`Valor de ${block.label}`}
+                                        />
+                                        <button
+                                          type="button"
+                                          disabled={Boolean(block.valueFormula?.trim())}
+                                          onClick={() =>
+                                            updateBlock(block.id, { value: (block.value ?? 0) + 1 })
+                                          }
+                                          className="px-2.5 py-1.5 text-xs vtt-muted hover:opacity-100 disabled:opacity-30"
+                                        >
+                                          +
+                                        </button>
+                                      </div>
 
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      updateBlock(block.id, {
-                                        marked: block.marked === undefined ? true : !block.marked,
-                                      })
-                                    }
-                                    className={`px-3 py-2 text-xs border transition-colors ${
-                                      block.marked
-                                        ? 'vtt-accent-btn border-transparent font-semibold'
-                                        : 'vtt-border vtt-surface vtt-muted hover:opacity-100'
-                                    }`}
-                                  >
-                                    {block.marked ? '● Marcado / Treinado' : '○ Marcar Treino'}
-                                  </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateBlock(block.id, {
+                                            marked:
+                                              block.marked === undefined ? true : !block.marked,
+                                          })
+                                        }
+                                        className={`px-3 py-2 text-xs border transition-colors ${
+                                          block.marked
+                                            ? 'vtt-accent-btn border-transparent font-semibold'
+                                            : 'vtt-border vtt-surface vtt-muted hover:opacity-100'
+                                        }`}
+                                      >
+                                        {block.marked ? '● Marcado / Treinado' : '○ Marcar Treino'}
+                                      </button>
 
-                                  <select
-                                    value={block.diceType || '1d20'}
-                                    onChange={(e) =>
-                                      updateBlock(block.id, { diceType: e.target.value })
-                                    }
-                                    className="flex-1 min-w-[140px] px-3 py-2 text-xs border vtt-border vtt-surface"
-                                  >
-                                    {ITEM_DICE_OPTIONS.map((opt) => (
-                                      <option key={opt.id} value={opt.id}>
-                                        {opt.label}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
+                                      <select
+                                        value={block.diceType || '1d20'}
+                                        onChange={(e) =>
+                                          updateBlock(block.id, { diceType: e.target.value })
+                                        }
+                                        className="flex-1 min-w-[140px] px-3 py-2 text-xs border vtt-border vtt-surface"
+                                      >
+                                        {ITEM_DICE_OPTIONS.map((opt) => (
+                                          <option key={opt.id} value={opt.id}>
+                                            {opt.label}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
 
-                                <div className="space-y-1.5">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="text-xs vtt-muted">Modificador automático</span>
-                                    <FormulaHelperPopover
-                                      value={block.valueFormula || ''}
-                                      onChange={(nextVal) =>
-                                        updateBlock(block.id, { valueFormula: nextVal })
-                                      }
-                                      sheet={activeSheet}
-                                      mode="derived"
-                                      compact
-                                    />
-                                  </div>
-                                  <FormulaAutocompleteInput
-                                    value={block.valueFormula || ''}
-                                    onChange={(nextVal) =>
-                                      updateBlock(block.id, { valueFormula: nextVal })
-                                    }
-                                    sheet={activeSheet}
-                                    campaignSystem={campaignSystem}
-                                    mode="derived"
-                                    placeholder="Ex: floor(({Força} - 10) / 2)"
-                                    className="w-full px-3 py-2 text-xs border vtt-border vtt-surface font-mono"
-                                  />
-                                </div>
+                                    <div className="space-y-1.5">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="text-xs vtt-muted">
+                                          Modificador automático
+                                        </span>
+                                        <FormulaHelperPopover
+                                          value={block.valueFormula || ''}
+                                          onChange={(nextVal) =>
+                                            updateBlock(block.id, { valueFormula: nextVal })
+                                          }
+                                          sheet={activeSheet}
+                                          mode="derived"
+                                          compact
+                                        />
+                                      </div>
+                                      <FormulaAutocompleteInput
+                                        value={block.valueFormula || ''}
+                                        onChange={(nextVal) =>
+                                          updateBlock(block.id, { valueFormula: nextVal })
+                                        }
+                                        sheet={activeSheet}
+                                        campaignSystem={campaignSystem}
+                                        mode="derived"
+                                        placeholder="Ex: floor(({Força} - 10) / 2)"
+                                        className="w-full px-3 py-2 text-xs border vtt-border vtt-surface font-mono"
+                                      />
+                                    </div>
 
-                                <div className="space-y-1.5">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="text-xs vtt-muted">Fórmula de rolagem</span>
-                                    <FormulaHelperPopover
-                                      value={block.formula || autoItemFormula}
-                                      onChange={(nextVal) =>
-                                        updateBlock(block.id, { formula: nextVal })
-                                      }
-                                      sheet={activeSheet}
-                                      mode="roll"
-                                      compact
-                                    />
-                                  </div>
-                                  <FormulaAutocompleteInput
-                                    value={block.formula || autoItemFormula}
-                                    onChange={(nextVal) =>
-                                      updateBlock(block.id, { formula: nextVal })
-                                    }
-                                    sheet={activeSheet}
-                                    campaignSystem={campaignSystem}
-                                    mode="roll"
-                                    placeholder="Ex: 1d20 + {Força}"
-                                    className="w-full px-3 py-2 text-xs border vtt-border vtt-surface font-mono"
-                                  />
-                                </div>
+                                    <div className="space-y-1.5">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="text-xs vtt-muted">Fórmula de rolagem</span>
+                                        <FormulaHelperPopover
+                                          value={block.formula || autoItemFormula}
+                                          onChange={(nextVal) =>
+                                            updateBlock(block.id, { formula: nextVal })
+                                          }
+                                          sheet={activeSheet}
+                                          mode="roll"
+                                          compact
+                                        />
+                                      </div>
+                                      <FormulaAutocompleteInput
+                                        value={block.formula || autoItemFormula}
+                                        onChange={(nextVal) =>
+                                          updateBlock(block.id, { formula: nextVal })
+                                        }
+                                        sheet={activeSheet}
+                                        campaignSystem={campaignSystem}
+                                        mode="roll"
+                                        placeholder="Ex: 1d20 + {Força}"
+                                        className="w-full px-3 py-2 text-xs border vtt-border vtt-surface font-mono"
+                                      />
+                                    </div>
 
-                                <div className="grid grid-cols-3 gap-3">
-                                  <label className="space-y-1">
-                                    <span className="text-[11px] vtt-muted block">Crítico</span>
-                                    <input
-                                      type="number"
-                                      min={1}
-                                      max={100}
-                                      value={block.critMin ?? sheetDefaultCrit.critMin}
-                                      onChange={(e) =>
-                                        updateBlock(block.id, {
-                                          critMin: Number(e.target.value) || undefined,
-                                        })
-                                      }
-                                      className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-surface text-center tabular-nums"
-                                    />
-                                  </label>
-                                  <label className="space-y-1">
-                                    <span className="text-[11px] vtt-muted block">Falha</span>
-                                    <input
-                                      type="number"
-                                      min={1}
-                                      max={100}
-                                      value={block.fumbleMax ?? sheetDefaultCrit.fumbleMax}
-                                      onChange={(e) =>
-                                        updateBlock(block.id, {
-                                          fumbleMax: Number(e.target.value) || undefined,
-                                        })
-                                      }
-                                      className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-surface text-center tabular-nums"
-                                    />
-                                  </label>
-                                  <label className="space-y-1">
-                                    <span className="text-[11px] vtt-muted block">Vínculo VTT</span>
-                                    <select
-                                      value={block.vttRole || ''}
-                                      onChange={(e) =>
-                                        updateBlock(block.id, {
-                                          vttRole: (e.target.value || undefined) as
-                                            | SheetBlockVttRole
-                                            | undefined,
-                                        })
-                                      }
-                                      className="w-full px-2 py-1.5 text-xs border vtt-border vtt-surface"
-                                    >
-                                      <option value="">Padrão</option>
-                                      <option value="ac">Defesa / CA</option>
-                                      <option value="initiative">Iniciativa</option>
-                                      <option value="none">Nenhum</option>
-                                    </select>
-                                  </label>
-                                </div>
+                                    <div className="grid grid-cols-3 gap-3">
+                                      <label className="space-y-1">
+                                        <span className="text-[11px] vtt-muted block">Crítico</span>
+                                        <input
+                                          type="number"
+                                          min={1}
+                                          max={100}
+                                          value={block.critMin ?? sheetDefaultCrit.critMin}
+                                          onChange={(e) =>
+                                            updateBlock(block.id, {
+                                              critMin: Number(e.target.value) || undefined,
+                                            })
+                                          }
+                                          className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-surface text-center tabular-nums"
+                                        />
+                                      </label>
+                                      <label className="space-y-1">
+                                        <span className="text-[11px] vtt-muted block">Falha</span>
+                                        <input
+                                          type="number"
+                                          min={1}
+                                          max={100}
+                                          value={block.fumbleMax ?? sheetDefaultCrit.fumbleMax}
+                                          onChange={(e) =>
+                                            updateBlock(block.id, {
+                                              fumbleMax: Number(e.target.value) || undefined,
+                                            })
+                                          }
+                                          className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-surface text-center tabular-nums"
+                                        />
+                                      </label>
+                                      <label className="space-y-1">
+                                        <span className="text-[11px] vtt-muted block">
+                                          Vínculo VTT
+                                        </span>
+                                        <select
+                                          value={block.vttRole || ''}
+                                          onChange={(e) =>
+                                            updateBlock(block.id, {
+                                              vttRole: (e.target.value || undefined) as
+                                                | SheetBlockVttRole
+                                                | undefined,
+                                            })
+                                          }
+                                          className="w-full px-2 py-1.5 text-xs border vtt-border vtt-surface"
+                                        >
+                                          <option value="">Padrão</option>
+                                          <option value="ac">Defesa / CA</option>
+                                          <option value="initiative">Iniciativa</option>
+                                          <option value="none">Nenhum</option>
+                                        </select>
+                                      </label>
+                                    </div>
+                                  </>
+                                )}
 
                                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                                   <div className="flex items-center gap-2">
@@ -2563,11 +3228,18 @@ export function CharacterSheetPanel({
                                     <button
                                       type="button"
                                       onClick={() =>
-                                        addBlock('attribute', group.section, index)
+                                        isBoxOnly
+                                          ? addVariableBox(
+                                              boxMode,
+                                              group.section,
+                                              index,
+                                              boxCols
+                                            )
+                                          : addBlock('attribute', group.section, index)
                                       }
                                       className="px-2.5 py-1 text-xs border vtt-border vtt-surface vtt-accent-text hover:underline"
                                     >
-                                      + Abaixo
+                                      {isBoxOnly ? '+ Caixa ao Lado' : '+ Abaixo'}
                                     </button>
                                   </div>
                                   <button
@@ -2575,7 +3247,7 @@ export function CharacterSheetPanel({
                                     onClick={() => removeBlock(block.id)}
                                     className="text-xs text-red-500 hover:underline"
                                   >
-                                    Excluir atributo
+                                    Excluir
                                   </button>
                                 </div>
                               </div>
@@ -2588,7 +3260,7 @@ export function CharacterSheetPanel({
                       if (block.type === 'item') {
                         const isEditingItemLabel = inlineEditLabelId === block.id;
                         return (
-                          <div key={block.id} className="p-5 vtt-canvas space-y-4">
+                          <div key={block.id} className="col-span-12 p-5 vtt-canvas space-y-4">
                             {isEditingItemLabel && (
                               <div className="flex items-center gap-2 pb-1 border-b vtt-border">
                                 <input
@@ -2953,7 +3625,7 @@ export function CharacterSheetPanel({
 
                       /* 3. OTHER BLOCKS (BAR, COUNTER, CHECKLIST, TABLE, CALLOUT, TEXT) */
                       return (
-                        <div key={block.id} className="p-5 space-y-4 vtt-canvas">
+                        <div key={block.id} className="col-span-12 p-5 space-y-4 vtt-canvas">
                           {/* Block Header */}
                           <div className="flex items-center justify-between gap-3">
                             <input
@@ -3631,7 +4303,7 @@ export function CharacterSheetPanel({
                     })}
 
                     {/* Notion / Google Docs Inline Quick-Add Footer inside every Section */}
-                    <div className="pt-1">
+                    <div className="col-span-12 pt-1">
                       <button
                         type="button"
                         onClick={() =>
@@ -3643,7 +4315,7 @@ export function CharacterSheetPanel({
                       >
                         <span>+ Novo bloco em {group.section}...</span>
                         <span className="text-[10px] font-mono opacity-75">
-                          Atributo · Rolagem · Texto · Tabela
+                          Caixa de Variável · Atributo · Rolagem · Texto
                         </span>
                       </button>
                     </div>
@@ -4299,9 +4971,41 @@ export function CharacterSheetPanel({
                   />
                 </div>
 
-                {/* ELEMENT 2: Primary Data (Unboxed CRPG Vitals) + 1 Primary CTA ("Rolar Iniciativa") */}
+                {/* ELEMENT 2: Primary Data (Level + Unboxed CRPG Vitals) + 1 Primary CTA ("Rolar Iniciativa") */}
                 <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
                   <div className="flex items-center gap-5 text-xs font-mono flex-wrap">
+                    <span className="inline-flex items-center gap-1.5">
+                      <strong className="vtt-accent-text">Nível</strong>
+                      <button
+                        type="button"
+                        onClick={() => handleStepSheetLevel(-1)}
+                        className="px-1 text-xs vtt-muted hover:vtt-text"
+                        title="Diminuir nível"
+                      >
+                        -
+                      </button>
+                      <strong
+                        onClick={() => {
+                          if (vttStats.levelBlock) {
+                            setInlineEditValueId(vttStats.levelBlock.id);
+                          } else {
+                            handleStepSheetLevel(0);
+                          }
+                        }}
+                        className="text-sm tabular-nums cursor-pointer hover:underline"
+                        title="Clique para editar o Nível (use {Nível} em qualquer fórmula)"
+                      >
+                        {vttStats.levelValue ?? 1}
+                      </strong>
+                      <button
+                        type="button"
+                        onClick={() => handleStepSheetLevel(1)}
+                        className="px-1 text-xs vtt-muted hover:vtt-text"
+                        title="Subir de nível (+1)"
+                      >
+                        +
+                      </button>
+                    </span>
                     <span>
                       <strong className="text-red-500">PV</strong>{' '}
                       <strong className="text-sm tabular-nums">
@@ -4346,23 +5050,33 @@ export function CharacterSheetPanel({
               </div>
             </div>
 
-            {/* ELEMENT 3: Max 2 Quiet Secondary Links ("+ Adicionar" & "Opções") */}
-            <div className="flex items-center justify-between gap-4 pt-2 border-t vtt-border">
+            {/* ELEMENT 3: Max 2 Quiet Secondary Groups ("+ Adicionar" & "Preset / Opções") */}
+            <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t vtt-border">
               <button
                 type="button"
                 onClick={() => setShowAddBlockMenu((v) => !v)}
                 className="text-xs font-medium vtt-accent-text hover:underline"
               >
-                {showAddBlockMenu ? 'Fechar adição' : '+ Adicionar item ou atributo'}
+                {showAddBlockMenu ? 'Fechar adição' : '+ Adicionar caixa, item ou atributo'}
               </button>
 
-              <button
-                type="button"
-                onClick={() => setShowSheetOptions((v) => !v)}
-                className="text-xs font-medium vtt-muted hover:opacity-100 underline underline-offset-4"
-              >
-                {showSheetOptions ? 'Ocultar opções' : 'Opções da ficha'}
-              </button>
+              <div className="flex items-center gap-4">
+                <button
+                  type="button"
+                  onClick={openSaveTemplateBox}
+                  className="text-xs font-medium vtt-muted hover:opacity-100 underline underline-offset-4"
+                  title="Salvar ou exportar esta ficha como Preset / Sistema de RPG (.json ou código)"
+                >
+                  Exportar Preset
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSheetOptions((v) => !v)}
+                  className="text-xs font-medium vtt-muted hover:opacity-100 underline underline-offset-4"
+                >
+                  {showSheetOptions ? 'Ocultar opções' : 'Opções & PDF'}
+                </button>
+              </div>
             </div>
 
             {/* PROGRESSIVE DISCLOSURE: Sheet Options (Player Link, Visibility, Bio, Mode, Export, Delete) */}
