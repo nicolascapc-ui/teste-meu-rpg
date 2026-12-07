@@ -2421,7 +2421,7 @@ export type InlineDiceSegment =
 export function tokenizeTextWithInlineDice(input: string): InlineDiceSegment[] {
   if (!input) return [];
   const pattern =
-    /\[([^[\]\n]{2,80})\]|(\b\d*d100\s*<=?\s*(?:\{[^}\n]+\}|\d+)(?:\s*[+\-*/]\s*(?:\{[^}\n]+\}|\d+))*|\b\d*d\d+(?:k\d*|kl\d*|d\d*|dh\d*|!p|!!|!|ro?[<>=\d]+|cs[<>=\d]+|cf[<>=\d]+|s[ad]?|[><=]\d+|f[><=]\d+)*(?:\s*[+-]\s*(?:\{[^}\n]+\}|\d+))*)/gi;
+    /\[([^[\]\n]{2,80})\]|(\b\d*d(?:100|10)\s*<=?\s*(?:\{[^}\n]+\}|\d+)(?:\s*[+\-*/]\s*(?:\{[^}\n]+\}|\d+))*|\b\d*d\d+(?:k\d*|kl\d*|d\d*|dh\d*|!p|!!|!|ro?[<>=\d]+|cs[<>=\d]+|cf[<>=\d]+|s[ad]?|[><=]\d+|f[><=]\d+)*(?:\s*[+-]\s*(?:\{[^}\n]+\}|\d+))*)/gi;
 
   const segments: InlineDiceSegment[] = [];
   let lastIndex = 0;

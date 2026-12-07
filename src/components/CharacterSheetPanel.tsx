@@ -14,6 +14,7 @@ import {
   EyeOff,
   FileText,
   FileUp,
+  Filter,
   Globe,
   GripVertical,
   Hand,
@@ -24,12 +25,15 @@ import {
   Minus,
   Monitor,
   Plus,
+  Redo2,
+  Search,
   Share2,
   Shield,
   SlidersHorizontal,
   Sparkles,
   Swords,
   Trash2,
+  Undo2,
   Upload,
   UserCheck,
   Users,
@@ -77,11 +81,13 @@ import {
 import { exportCharacterSheetToPdf } from '../lib/sheetPdfExporter';
 import {
   buildOfficialSystemSheet,
+  detectOfficialSystemId,
   OFFICIAL_SYSTEM_TEMPLATES,
   type OfficialSystemId,
 } from '../lib/officialSystemTemplates';
 import { FormulaAutocompleteInput } from './FormulaAutocompleteInput';
 import { FormulaHelperPopover } from './FormulaHelperPopover';
+import { SystemQuickAddModal, getQuickAddButtonLabel } from './SystemQuickAddModal';
 
 export interface CreateSheetPayload {
   ownerUid?: string;
@@ -409,6 +415,26 @@ export function CharacterSheetPanel({
   const [optimisticById, setOptimisticById] = useState<Record<string, CharacterSheet>>({});
   const lastLocalEditAtRef = useRef<number>(0);
 
+  // Undo / Redo history per sheet
+  const MAX_HISTORY = 35;
+  const [historyById, setHistoryById] = useState<
+    Record<string, { past: CharacterSheet[]; future: CharacterSheet[] }>
+  >({});
+  const lastHistoryCommitAtRef = useRef<number>(0);
+
+  // Bento-Box Drag-and-Drop (Sections & Blocks) + Per-Sheet Bento Column Spans
+  const [bentoSpanBySection, setBentoSpanBySection] = useState<Record<string, 4 | 6 | 12>>({});
+  const dragPayloadRef = useRef<
+    { kind: 'section'; section: string } | { kind: 'block'; blockId: string } | null
+  >(null);
+  const [dragOverSection, setDragOverSection] = useState<string | null>(null);
+  const [dragOverBlockId, setDragOverBlockId] = useState<string | null>(null);
+
+  // Quick Search, Trained-Only Filter & System-Aware Quick Add Modal
+  const [sheetSearchQuery, setSheetSearchQuery] = useState('');
+  const [onlyTrainedSkills, setOnlyTrainedSkills] = useState(false);
+  const [showSystemQuickAdd, setShowSystemQuickAdd] = useState(false);
+
   const baseSheet = sheets.find((s) => s.id === selectedId) || sheets[0] || null;
   const activeSheet = baseSheet ? optimisticById[baseSheet.id] || baseSheet : null;
 
@@ -490,6 +516,41 @@ export function CharacterSheetPanel({
     () => extractSheetVttStats(activeSheet, campaignSystem),
     [activeSheet, campaignSystem]
   );
+
+  const detectedSystemId = useMemo(
+    () => detectOfficialSystemId(activeSheet?.templateId, activeSheet?.blocks || []),
+    [activeSheet?.templateId, activeSheet?.blocks]
+  );
+
+  const hasFilterableSkills = useMemo(() => {
+    if (!activeSheet) return false;
+    return activeSheet.blocks.some((b) => {
+      if (b.type === 'attribute' && typeof b.marked === 'boolean') return true;
+      if (b.type === 'table' && b.tableHeaders) {
+        return b.tableHeaders.some((h) => {
+          const k = h.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+          return k === 'pontos' || k === 'nivel';
+        });
+      }
+      return false;
+    });
+  }, [activeSheet]);
+
+  // Load persisted Bento spans whenever active sheet switches
+  useEffect(() => {
+    if (!activeSheet?.id) {
+      setBentoSpanBySection({});
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(`vtt_bento_spans_${activeSheet.id}`);
+      setBentoSpanBySection(raw ? (JSON.parse(raw) as Record<string, 4 | 6 | 12>) : {});
+    } catch {
+      setBentoSpanBySection({});
+    }
+    setSheetSearchQuery('');
+    setOnlyTrainedSkills(false);
+  }, [activeSheet?.id]);
 
   const groupedBlocks = useMemo(() => {
     if (!activeSheet) return [];
@@ -1029,10 +1090,267 @@ export function CharacterSheetPanel({
     }
   }
 
-  function patchSheet(next: CharacterSheet) {
+  function patchSheet(
+    next: CharacterSheet,
+    options?: { skipHistory?: boolean; forceHistory?: boolean }
+  ) {
+    const prevSnapshot = activeSheet && activeSheet.id === next.id ? activeSheet : null;
+    if (prevSnapshot && !options?.skipHistory) {
+      const now = Date.now();
+      const isStructural =
+        Boolean(options?.forceHistory) ||
+        prevSnapshot.blocks.length !== next.blocks.length ||
+        prevSnapshot.blocks.some(
+          (b, i) =>
+            next.blocks[i]?.id !== b.id ||
+            (next.blocks[i]?.section || '') !== (b.section || '')
+        );
+      const shouldPush = isStructural || now - lastHistoryCommitAtRef.current > 650;
+      lastHistoryCommitAtRef.current = now;
+
+      if (shouldPush) {
+        setHistoryById((prev) => {
+          const entry = prev[next.id] || { past: [], future: [] };
+          const past = [...entry.past, prevSnapshot].slice(-MAX_HISTORY);
+          return { ...prev, [next.id]: { past, future: [] } };
+        });
+      } else {
+        setHistoryById((prev) => {
+          const entry = prev[next.id];
+          if (!entry || entry.future.length === 0) return prev;
+          return { ...prev, [next.id]: { ...entry, future: [] } };
+        });
+      }
+    }
+
     lastLocalEditAtRef.current = Date.now();
     setOptimisticById((prev) => ({ ...prev, [next.id]: next }));
     void onUpdateSheet(next);
+  }
+
+  const activeHistory = activeSheet ? historyById[activeSheet.id] : undefined;
+  const canUndo = Boolean(activeHistory && activeHistory.past.length > 0);
+  const canRedo = Boolean(activeHistory && activeHistory.future.length > 0);
+
+  function handleUndo() {
+    if (!activeSheet) return;
+    const entry = historyById[activeSheet.id];
+    if (!entry || entry.past.length === 0) return;
+    const target = entry.past[entry.past.length - 1];
+    const nextPast = entry.past.slice(0, -1);
+    const nextFuture = [activeSheet, ...entry.future].slice(0, MAX_HISTORY);
+    setHistoryById((prev) => ({
+      ...prev,
+      [activeSheet.id]: { past: nextPast, future: nextFuture },
+    }));
+    patchSheet(target, { skipHistory: true });
+    onNotify('Alteração desfeita.');
+  }
+
+  function handleRedo() {
+    if (!activeSheet) return;
+    const entry = historyById[activeSheet.id];
+    if (!entry || entry.future.length === 0) return;
+    const [target, ...nextFuture] = entry.future;
+    const nextPast = [...entry.past, activeSheet].slice(-MAX_HISTORY);
+    setHistoryById((prev) => ({
+      ...prev,
+      [activeSheet.id]: { past: nextPast, future: nextFuture },
+    }));
+    patchSheet(target, { skipHistory: true });
+    onNotify('Alteração refeita.');
+  }
+
+  // Global keyboard shortcuts for Undo (Ctrl/Cmd+Z) & Redo (Ctrl+Y / Cmd+Shift+Z)
+  useEffect(() => {
+    if (!activeSheet) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        if (canUndo) {
+          e.preventDefault();
+          handleUndo();
+        }
+      } else if ((key === 'z' && e.shiftKey) || key === 'y') {
+        if (canRedo) {
+          e.preventDefault();
+          handleRedo();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  function getDefaultBentoSpan(
+    sectionName: string,
+    items: Array<{ block: SheetBlock; index: number }>
+  ): 4 | 6 | 12 {
+    const hasWideTable = items.some(
+      ({ block }) =>
+        block.type === 'table' &&
+        ((block.tableHeaders?.length || 0) >= 5 || (block.tableRows?.length || 0) >= 12)
+    );
+    if (hasWideTable || items.length >= 14) return 12;
+    const norm = sectionName.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (
+      norm.includes('identidade') ||
+      norm.includes('investigador') ||
+      norm.includes('salvaguarda') ||
+      norm.includes('caracteristica')
+    ) {
+      return 6;
+    }
+    return 6;
+  }
+
+  function getSectionBentoSpan(
+    sectionName: string,
+    items: Array<{ block: SheetBlock; index: number }>
+  ): 4 | 6 | 12 {
+    return bentoSpanBySection[sectionName] ?? getDefaultBentoSpan(sectionName, items);
+  }
+
+  function cycleSectionBentoSpan(
+    sectionName: string,
+    items: Array<{ block: SheetBlock; index: number }>
+  ) {
+    if (!activeSheet) return;
+    const cur = getSectionBentoSpan(sectionName, items);
+    const next: 4 | 6 | 12 = cur === 6 ? 12 : cur === 12 ? 4 : 6;
+    const updated = { ...bentoSpanBySection, [sectionName]: next };
+    setBentoSpanBySection(updated);
+    try {
+      localStorage.setItem(`vtt_bento_spans_${activeSheet.id}`, JSON.stringify(updated));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  function getBlockSectionName(block: SheetBlock): string {
+    const defaultSec =
+      block.type === 'item'
+        ? 'Combate & Ações'
+        : block.type === 'attribute'
+          ? 'Atributos'
+          : block.type === 'bar' || block.type === 'counter' || block.type === 'checklist'
+            ? 'Recursos'
+            : 'Notas & História';
+    return (block.section || defaultSec).trim() || defaultSec;
+  }
+
+  function handleDropOnSection(targetSection: string) {
+    const payload = dragPayloadRef.current;
+    dragPayloadRef.current = null;
+    setDragOverSection(null);
+    setDragOverBlockId(null);
+    if (!activeSheet || !payload) return;
+
+    if (payload.kind === 'section') {
+      const sourceSection = payload.section;
+      if (sourceSection === targetSection) return;
+      const sectionOrder = groupedBlocks.map((g) => g.section);
+      const fromIdx = sectionOrder.indexOf(sourceSection);
+      const toIdx = sectionOrder.indexOf(targetSection);
+      if (fromIdx === -1 || toIdx === -1) return;
+
+      const reorderedOrder = [...sectionOrder];
+      const [moved] = reorderedOrder.splice(fromIdx, 1);
+      reorderedOrder.splice(toIdx, 0, moved);
+
+      const bySection = new Map<string, SheetBlock[]>();
+      for (const blk of activeSheet.blocks) {
+        const sec = getBlockSectionName(blk);
+        const list = bySection.get(sec) || [];
+        list.push(blk);
+        bySection.set(sec, list);
+      }
+
+      const nextBlocks: SheetBlock[] = [];
+      for (const sec of reorderedOrder) {
+        const list = bySection.get(sec);
+        if (list) nextBlocks.push(...list);
+      }
+      patchSheet({ ...activeSheet, blocks: nextBlocks }, { forceHistory: true });
+      return;
+    }
+
+    if (payload.kind === 'block') {
+      const movingBlock = activeSheet.blocks.find((b) => b.id === payload.blockId);
+      if (!movingBlock) return;
+      const remaining = activeSheet.blocks.filter((b) => b.id !== payload.blockId);
+      let insertAt = remaining.length;
+      for (let i = remaining.length - 1; i >= 0; i--) {
+        if (getBlockSectionName(remaining[i]) === targetSection) {
+          insertAt = i + 1;
+          break;
+        }
+      }
+      const movedCopy: SheetBlock = { ...movingBlock, section: targetSection };
+      remaining.splice(insertAt, 0, movedCopy);
+      patchSheet({ ...activeSheet, blocks: remaining }, { forceHistory: true });
+    }
+  }
+
+  function handleDropOnBlock(targetBlockId: string, targetSection: string) {
+    const payload = dragPayloadRef.current;
+    dragPayloadRef.current = null;
+    setDragOverSection(null);
+    setDragOverBlockId(null);
+    if (!activeSheet || !payload) return;
+
+    if (payload.kind === 'section') {
+      handleDropOnSection(targetSection);
+      return;
+    }
+
+    if (payload.blockId === targetBlockId) return;
+    const fromIdx = activeSheet.blocks.findIndex((b) => b.id === payload.blockId);
+    const toIdxOrig = activeSheet.blocks.findIndex((b) => b.id === targetBlockId);
+    if (fromIdx === -1 || toIdxOrig === -1) return;
+
+    const movingBlock: SheetBlock = {
+      ...activeSheet.blocks[fromIdx],
+      section: targetSection,
+    };
+    const nextBlocks = [...activeSheet.blocks];
+    nextBlocks.splice(fromIdx, 1);
+    const nextTargetIdx = nextBlocks.findIndex((b) => b.id === targetBlockId);
+    if (nextTargetIdx === -1) {
+      nextBlocks.push(movingBlock);
+    } else {
+      const insertAt = fromIdx < toIdxOrig ? nextTargetIdx + 1 : nextTargetIdx;
+      nextBlocks.splice(insertAt, 0, movingBlock);
+    }
+    patchSheet({ ...activeSheet, blocks: nextBlocks }, { forceHistory: true });
+  }
+
+  function handleStepSheetHp(delta: number) {
+    if (!activeSheet || !vttStats.hpBlock) return;
+    const cur = vttStats.hpBlock.current ?? 0;
+    const maxVal = vttStats.hpBlock.max ?? 10;
+    const nextCur = Math.max(0, Math.min(maxVal + 999, cur + delta));
+    updateBlock(vttStats.hpBlock.id, { current: nextCur });
+  }
+
+  function handleStepSheetMana(delta: number) {
+    if (!activeSheet || !vttStats.manaBlock) return;
+    const cur = vttStats.manaBlock.current ?? 0;
+    const maxVal = vttStats.manaBlock.max ?? 10;
+    const nextCur = Math.max(0, Math.min(maxVal + 999, cur + delta));
+    updateBlock(vttStats.manaBlock.id, { current: nextCur });
   }
 
   const systemProfile = useMemo(
@@ -1698,16 +2016,114 @@ export function CharacterSheetPanel({
       );
     };
 
-    const allGroups = groupedBlocks.filter((g) => !hiddenSections[g.section]);
+    const normSearch = sheetSearchQuery
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+
+    const getVisibleTableRowEntries = (block: SheetBlock) => {
+      const headers = block.tableHeaders || [];
+      const pointsColIdx = headers.findIndex((h) => {
+        const k = h.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        return k === 'pontos' || k === 'nivel';
+      });
+      const labelMatchesSearch =
+        normSearch.length > 0 &&
+        block.label
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .includes(normSearch);
+
+      return (block.tableRows || [])
+        .map((row, rowIdx) => ({ row, rowIdx }))
+        .filter(({ row }) => {
+          if (onlyTrainedSkills && pointsColIdx !== -1) {
+            const rawNum = parseFloat((row[pointsColIdx] || '0').replace(',', '.'));
+            if (!Number.isFinite(rawNum) || rawNum <= 0) return false;
+          }
+          if (normSearch && !labelMatchesSearch) {
+            const rowMatch = row.some((cell) =>
+              (cell || '')
+                .toLowerCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .includes(normSearch)
+            );
+            if (!rowMatch) return false;
+          }
+          return true;
+        });
+    };
+
+    const allGroups = groupedBlocks
+      .filter((g) => !hiddenSections[g.section])
+      .map((g) => {
+        if (!normSearch && !onlyTrainedSkills) return g;
+        const secMatches =
+          normSearch.length > 0 &&
+          g.section
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .includes(normSearch);
+
+        const filteredItems = g.items.filter(({ block }) => {
+          if (block.type === 'table') {
+            const headers = block.tableHeaders || [];
+            const isSkillTbl = headers.some((h) => {
+              const k = h.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+              return k === 'pontos' || k === 'nivel';
+            });
+            const visibleRows = getVisibleTableRowEntries(block);
+            if (normSearch && !secMatches && visibleRows.length === 0) {
+              const lblMatch = block.label
+                .toLowerCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .includes(normSearch);
+              if (!lblMatch) return false;
+            }
+            if (onlyTrainedSkills && isSkillTbl && visibleRows.length === 0) {
+              return false;
+            }
+            return true;
+          }
+
+          if (onlyTrainedSkills && block.type === 'attribute' && typeof block.marked === 'boolean') {
+            if (!block.marked) return false;
+          }
+
+          if (normSearch && !secMatches) {
+            const haystack = [
+              block.label,
+              block.text || '',
+              block.attrTag || '',
+              ...(block.checklistItems || []).map((c) => c.label),
+            ]
+              .join(' ')
+              .toLowerCase()
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, '');
+            if (!haystack.includes(normSearch)) return false;
+          }
+          return true;
+        });
+
+        return { ...g, items: filteredItems };
+      })
+      .filter((g) => g.items.length > 0 || (!normSearch && !onlyTrainedSkills));
+
     const visibleGroups =
-      activeSectionTab === 'all'
+      activeSectionTab === 'all' || normSearch
         ? allGroups
         : allGroups.filter((g) => g.section === activeSectionTab);
 
     return (
-      <div className="space-y-8">
-        {/* CRPG Category Tabs Bar (Baldur's Gate 3 / The Witcher 3 Hierarchy) */}
-        <div className="space-y-4">
+      <div className={isA4View ? 'space-y-6' : 'space-y-8'}>
+        {/* CRPG Category Tabs + Instant Search & Trained Filter */}
+        <div className="space-y-3">
           <div className="flex items-center justify-between gap-4 border-b vtt-border pb-3 overflow-x-auto">
             <div className="flex items-center gap-5">
               <button
@@ -1745,6 +2161,53 @@ export function CharacterSheetPanel({
             >
               + Aba
             </button>
+          </div>
+
+          {/* Instant Sheet Search + Trained-Only Filter */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="relative flex-1 min-w-[180px] max-w-md">
+              <Search className="w-3.5 h-3.5 vtt-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={sheetSearchQuery}
+                onChange={(e) => setSheetSearchQuery(e.target.value)}
+                placeholder="Buscar atributo, perícia, arma ou item..."
+                className="w-full pl-8 pr-7 py-1.5 text-xs border vtt-border vtt-surface"
+              />
+              {sheetSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSheetSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 vtt-muted hover:vtt-text"
+                  aria-label="Limpar busca"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-3">
+              {hasFilterableSkills && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyTrainedSkills((v) => !v)}
+                  className={`px-2.5 py-1.5 text-xs font-medium border transition-colors inline-flex items-center gap-1.5 ${
+                    onlyTrainedSkills
+                      ? 'vtt-accent-btn border-transparent'
+                      : 'vtt-surface vtt-border vtt-muted hover:vtt-text'
+                  }`}
+                  title="Mostrar apenas perícias treinadas ou com pontos alocados"
+                >
+                  <Filter className="w-3 h-3" />
+                  <span>Só treinadas</span>
+                </button>
+              )}
+              {isA4View && (
+                <span className="hidden md:inline text-[11px] vtt-muted">
+                  Arraste os módulos pelo ícone ⋮⋮ para reorganizar o Bento
+                </span>
+              )}
+            </div>
           </div>
 
           {showNewSectionInput && (
@@ -2276,13 +2739,71 @@ export function CharacterSheetPanel({
           )}
         </div>
 
-        {/* CRPG Grouped Sheet Sections (Generous Whitespace, Zero Redundant Borders) */}
-        <div className={isA4View ? 'grid grid-cols-1 md:grid-cols-2 gap-8 items-start' : 'space-y-8'}>
+        {/* CRPG Bento-Box Sheet Sections (Draggable Modules + Responsive 12-Col RPG Grid in Fullscreen) */}
+        {visibleGroups.length === 0 && (normSearch || onlyTrainedSkills) ? (
+          <div className="p-8 vtt-surface text-center space-y-2">
+            <p className="text-xs font-semibold">Nenhum item encontrado com esse filtro.</p>
+            <button
+              type="button"
+              onClick={() => {
+                setSheetSearchQuery('');
+                setOnlyTrainedSkills(false);
+              }}
+              className="text-xs vtt-accent-text hover:underline"
+            >
+              Limpar filtros
+            </button>
+          </div>
+        ) : (
+        <div
+          className={
+            isA4View
+              ? 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start'
+              : 'space-y-6'
+          }
+        >
           {visibleGroups.map((group) => {
             const isCollapsed = Boolean(collapsedSections[group.section]);
             const isRenamingThisSection = renamingSectionName === group.section;
+            const bentoSpan = getSectionBentoSpan(group.section, group.items);
+            const bentoColClass = !isA4View
+              ? ''
+              : bentoSpan === 4
+                ? 'lg:col-span-4'
+                : bentoSpan === 6
+                  ? 'lg:col-span-6'
+                  : 'lg:col-span-12';
+            const bentoSpanLabel =
+              bentoSpan === 4 ? '1/3' : bentoSpan === 6 ? '1/2' : 'Inteira';
+            const isSectionDropTarget = dragOverSection === group.section;
+
             return (
-              <section key={group.section} className="vtt-surface p-6 space-y-5">
+              <section
+                key={group.section}
+                onDragOver={(e) => {
+                  if (!dragPayloadRef.current) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dragOverSection !== group.section) {
+                    setDragOverSection(group.section);
+                  }
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setDragOverSection((cur) => (cur === group.section ? null : cur));
+                  }
+                }}
+                onDrop={(e) => {
+                  if (!dragPayloadRef.current) return;
+                  e.preventDefault();
+                  handleDropOnSection(group.section);
+                }}
+                className={`${bentoColClass} vtt-surface p-5 sm:p-6 space-y-5 transition-all ${
+                  isSectionDropTarget
+                    ? 'ring-2 ring-amber-500/80 shadow-lg'
+                    : ''
+                }`}
+              >
                 <div className="flex items-center justify-between gap-3">
                   {isRenamingThisSection ? (
                     <div className="flex items-center gap-2 flex-1 min-w-0">
@@ -2306,23 +2827,58 @@ export function CharacterSheetPanel({
                       </button>
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => toggleSectionCollapsed(group.section)}
-                      className="flex items-center gap-2 text-left min-w-0"
-                    >
-                      {isCollapsed ? (
-                        <ChevronRight className="w-4 h-4 vtt-accent-text shrink-0" />
-                      ) : (
-                        <ChevronDown className="w-4 h-4 vtt-accent-text shrink-0" />
-                      )}
-                      <h3 className="text-xs font-bold uppercase tracking-widest font-typewriter truncate">
-                        {group.section}
-                      </h3>
-                    </button>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        draggable
+                        onDragStart={(e) => {
+                          dragPayloadRef.current = {
+                            kind: 'section',
+                            section: group.section,
+                          };
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData(
+                            'application/x-vtt-sheet-bento',
+                            JSON.stringify(dragPayloadRef.current)
+                          );
+                        }}
+                        onDragEnd={() => {
+                          dragPayloadRef.current = null;
+                          setDragOverSection(null);
+                          setDragOverBlockId(null);
+                        }}
+                        className="p-0.5 -ml-1 vtt-muted hover:vtt-text cursor-grab active:cursor-grabbing shrink-0"
+                        title="Arraste para mover este módulo na ficha"
+                      >
+                        <GripVertical className="w-4 h-4" />
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => toggleSectionCollapsed(group.section)}
+                        className="flex items-center gap-1.5 text-left min-w-0"
+                      >
+                        {isCollapsed ? (
+                          <ChevronRight className="w-4 h-4 vtt-accent-text shrink-0" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 vtt-accent-text shrink-0" />
+                        )}
+                        <h3 className="text-xs font-bold uppercase tracking-widest font-typewriter truncate">
+                          {group.section}
+                        </h3>
+                      </button>
+                    </div>
                   )}
 
-                  <div className="flex items-center gap-4 shrink-0">
+                  <div className="flex items-center gap-3 shrink-0">
+                    {isA4View && !isRenamingThisSection && (
+                      <button
+                        type="button"
+                        onClick={() => cycleSectionBentoSpan(group.section, group.items)}
+                        className="px-2 py-0.5 text-[10px] font-mono border vtt-border vtt-canvas vtt-muted hover:vtt-text"
+                        title="Alternar largura do módulo no Bento (1/3 · 1/2 · Inteira)"
+                      >
+                        {bentoSpanLabel}
+                      </button>
+                    )}
                     {!isRenamingThisSection && (
                       <button
                         type="button"
@@ -2438,13 +2994,59 @@ export function CharacterSheetPanel({
                           ? previewFormulaBonus(block.damageFormula, activeSheet.blocks)
                           : null;
 
+                      const isBlockDropTarget = dragOverBlockId === block.id;
+                      const blockDropProps = {
+                        onDragOver: (e: React.DragEvent) => {
+                          if (dragPayloadRef.current?.kind !== 'block') return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (dragOverBlockId !== block.id) {
+                            setDragOverBlockId(block.id);
+                          }
+                        },
+                        onDrop: (e: React.DragEvent) => {
+                          if (dragPayloadRef.current?.kind !== 'block') return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleDropOnBlock(block.id, group.section);
+                        },
+                      };
+                      const blockDragHandleProps = {
+                        draggable: true,
+                        onDragStart: (e: React.DragEvent) => {
+                          e.stopPropagation();
+                          dragPayloadRef.current = { kind: 'block', blockId: block.id };
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData(
+                            'application/x-vtt-sheet-bento',
+                            JSON.stringify(dragPayloadRef.current)
+                          );
+                        },
+                        onDragEnd: () => {
+                          dragPayloadRef.current = null;
+                          setDragOverSection(null);
+                          setDragOverBlockId(null);
+                        },
+                      };
+
                       if (block.type === 'divider') {
                         return (
                           <div
                             key={block.id}
-                            className="col-span-12 pt-4 pb-2 border-b vtt-border flex items-center justify-between gap-3 group"
+                            {...blockDropProps}
+                            className={`col-span-12 pt-4 pb-2 border-b vtt-border flex items-center justify-between gap-3 group ${
+                              isBlockDropTarget ? 'ring-1 ring-amber-500/80' : ''
+                            }`}
                           >
-                            <div className="flex-1 min-w-0 flex items-center gap-3">
+                            <div className="flex-1 min-w-0 flex items-center gap-2">
+                              <span
+                                {...blockDragHandleProps}
+                                className="vtt-muted opacity-30 group-hover:opacity-90 cursor-grab active:cursor-grabbing shrink-0"
+                                title="Arraste para mover bloco"
+                              >
+                                <GripVertical className="w-3.5 h-3.5" />
+                              </span>
                               <input
                                 type="text"
                                 value={block.label}
@@ -2494,17 +3096,25 @@ export function CharacterSheetPanel({
                         return (
                           <div
                             key={block.id}
-                            className={`${colSpanClass} ${
+                            {...blockDropProps}
+                            className={`${colSpanClass} relative ${
                               isBoxOnly && !isItemExpanded
                                 ? 'space-y-1.5 group'
                                 : 'p-5 vtt-canvas space-y-3 group transition-colors'
-                            }`}
+                            } ${isBlockDropTarget ? 'ring-2 ring-amber-500/80' : ''}`}
                           >
                             {/* Minimalist Variable Box View (Variable Name Above + Pure Number or Text Box Below) */}
                             {isBoxOnly ? (
                               <div className="space-y-1.5">
                                 {/* Variable Name Above the Box (Numeric boxes roll simple check on title click!) */}
                                 <div className="flex items-center justify-between gap-1 px-0.5">
+                                  <span
+                                    {...blockDragHandleProps}
+                                    className="vtt-muted opacity-0 group-hover:opacity-75 cursor-grab active:cursor-grabbing shrink-0 -ml-1"
+                                    title="Arraste para mover"
+                                  >
+                                    <GripVertical className="w-3 h-3" />
+                                  </span>
                                   {isEditingLabel ? (
                                     <input
                                       type="text"
@@ -2690,8 +3300,15 @@ export function CharacterSheetPanel({
                                 )}
 
                                 <div className="flex items-center justify-between gap-3">
-                                  {/* Element 1: Optional Marker Toggle + Clickable Tabular Value + Full Wrapping Skill/Attribute Name */}
-                                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                                  {/* Element 1: Drag Handle + Optional Marker Toggle + Clickable Tabular Value + Full Wrapping Skill/Attribute Name */}
+                                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                    <span
+                                      {...blockDragHandleProps}
+                                      className="vtt-muted opacity-20 group-hover:opacity-85 cursor-grab active:cursor-grabbing shrink-0 -ml-1.5"
+                                      title="Arraste para mover"
+                                    >
+                                      <GripVertical className="w-3.5 h-3.5" />
+                                    </span>
                                     {block.marked !== undefined && (
                                       <button
                                         type="button"
@@ -3379,7 +3996,13 @@ export function CharacterSheetPanel({
                       if (block.type === 'item') {
                         const isEditingItemLabel = inlineEditLabelId === block.id;
                         return (
-                          <div key={block.id} className="col-span-12 p-5 vtt-canvas space-y-4">
+                          <div
+                            key={block.id}
+                            {...blockDropProps}
+                            className={`col-span-12 p-5 vtt-canvas space-y-4 group ${
+                              isBlockDropTarget ? 'ring-2 ring-amber-500/80' : ''
+                            }`}
+                          >
                             {isEditingItemLabel && (
                               <div className="flex items-center gap-2 pb-1 border-b vtt-border">
                                 <input
@@ -3402,16 +4025,24 @@ export function CharacterSheetPanel({
                             )}
 
                             <div className="flex flex-wrap items-center justify-between gap-4">
-                              {/* Element 1: Item Title (Full Wrapping) + Concise Formula Summary */}
-                              <div className="space-y-1 min-w-0 flex-1">
-                                <p
-                                  onClick={() => setInlineEditLabelId(block.id)}
-                                  className="text-sm font-bold leading-snug break-words cursor-text hover:vtt-accent-text transition-colors"
-                                  title={`${block.label} (clique para renomear)`}
+                              {/* Element 1: Drag Handle + Item Title (Full Wrapping) + Concise Formula Summary */}
+                              <div className="flex items-start gap-2 min-w-0 flex-1">
+                                <span
+                                  {...blockDragHandleProps}
+                                  className="mt-0.5 vtt-muted opacity-25 group-hover:opacity-85 cursor-grab active:cursor-grabbing shrink-0 -ml-1"
+                                  title="Arraste para mover"
                                 >
-                                  {block.label}
-                                </p>
-                                <p className="text-xs vtt-muted font-mono break-words">
+                                  <GripVertical className="w-3.5 h-3.5" />
+                                </span>
+                                <div className="space-y-1 min-w-0 flex-1">
+                                  <p
+                                    onClick={() => setInlineEditLabelId(block.id)}
+                                    className="text-sm font-bold leading-snug break-words cursor-text hover:vtt-accent-text transition-colors"
+                                    title={`${block.label} (clique para renomear)`}
+                                  >
+                                    {block.label}
+                                  </p>
+                                  <p className="text-xs vtt-muted font-mono break-words">
                                   {block.linkedAttribute || 'Dado'}
                                   {block.secondaryAttribute ? ` + ${block.secondaryAttribute}` : ''} ·{' '}
                                   {rollPreview ? rollPreview.simplifiedFormula : autoItemFormula}
@@ -3420,7 +4051,8 @@ export function CharacterSheetPanel({
                                     : block.damageFormula
                                       ? ` · Dano ${block.damageFormula}`
                                       : ''}
-                                </p>
+                                  </p>
+                                </div>
                               </div>
 
                               {/* Element 2: 1 Primary CTA ("Rolar") + Max 2 Quiet Secondary Links ("Dano", "Detalhes") */}
@@ -3744,15 +4376,30 @@ export function CharacterSheetPanel({
 
                       /* 3. OTHER BLOCKS (BAR, COUNTER, CHECKLIST, TABLE, CALLOUT, TEXT) */
                       return (
-                        <div key={block.id} className="col-span-12 p-5 space-y-4 vtt-canvas">
+                        <div
+                          key={block.id}
+                          {...blockDropProps}
+                          className={`col-span-12 p-5 space-y-4 vtt-canvas group ${
+                            isBlockDropTarget ? 'ring-2 ring-amber-500/80' : ''
+                          }`}
+                        >
                           {/* Block Header */}
                           <div className="flex items-center justify-between gap-3">
-                            <input
-                              type="text"
-                              value={block.label}
-                              onChange={(e) => updateBlock(block.id, { label: e.target.value })}
-                              className="flex-1 text-sm font-bold bg-transparent border-b border-transparent focus:border-current min-w-0"
-                            />
+                            <div className="flex items-center gap-2 flex-1 min-w-0">
+                              <span
+                                {...blockDragHandleProps}
+                                className="vtt-muted opacity-30 group-hover:opacity-90 cursor-grab active:cursor-grabbing shrink-0 -ml-1"
+                                title="Arraste para mover bloco"
+                              >
+                                <GripVertical className="w-3.5 h-3.5" />
+                              </span>
+                              <input
+                                type="text"
+                                value={block.label}
+                                onChange={(e) => updateBlock(block.id, { label: e.target.value })}
+                                className="flex-1 text-sm font-bold bg-transparent border-b border-transparent focus:border-current min-w-0"
+                              />
+                            </div>
                             <button
                               type="button"
                               onClick={() =>
@@ -4120,7 +4767,7 @@ export function CharacterSheetPanel({
                                   </tr>
                                 </thead>
                                 <tbody>
-                                  {(block.tableRows || []).map((row, rowIdx) => {
+                                  {getVisibleTableRowEntries(block).map(({ row, rowIdx }) => {
                                     const tableHeaders = block.tableHeaders || [
                                       'Nome',
                                       'Rolagem',
@@ -4140,13 +4787,16 @@ export function CharacterSheetPanel({
                                               }
                                             | undefined;
                                           const counterMatch = !cellDice
-                                            ? cellVal.trim().match(/^(-?\d+)\s*\/\s*(-?\d+)$/)
+                                            ? cellVal
+                                                .trim()
+                                                .match(/^(-?\d+)\s*\/\s*(-?\d+)(.*)$/)
                                             : null;
 
                                           const adjustCellCounter = (delta: number) => {
                                             if (!counterMatch) return;
                                             const cur = Number(counterMatch[1]);
                                             const maxVal = Number(counterMatch[2]);
+                                            const suffix = counterMatch[3] || '';
                                             const nextCur =
                                               maxVal > 0
                                                 ? Math.min(maxVal, Math.max(0, cur + delta))
@@ -4155,7 +4805,7 @@ export function CharacterSheetPanel({
                                               (r, rIdx) => {
                                                 if (rIdx !== rowIdx) return r;
                                                 const copy = [...r];
-                                                copy[colIdx] = `${nextCur}/${maxVal}`;
+                                                copy[colIdx] = `${nextCur}/${maxVal}${suffix}`;
                                                 return copy;
                                               }
                                             );
@@ -4534,6 +5184,7 @@ export function CharacterSheetPanel({
             );
           })}
         </div>
+        )}
       </div>
     );
   }
@@ -4571,7 +5222,31 @@ export function CharacterSheetPanel({
           })}
         </select>
 
-        <div className="flex items-center gap-4 shrink-0">
+        <div className="flex items-center gap-3 shrink-0">
+          {activeSheet && (
+            <div className="flex items-center gap-1 pr-2 border-r vtt-border">
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={!canUndo}
+                className="p-1 vtt-muted hover:vtt-text disabled:opacity-30 transition-opacity"
+                title="Desfazer (Ctrl+Z)"
+                aria-label="Desfazer"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={!canRedo}
+                className="p-1 vtt-muted hover:vtt-text disabled:opacity-30 transition-opacity"
+                title="Refazer (Ctrl+Y)"
+                aria-label="Refazer"
+              >
+                <Redo2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
           {activeSheet && onProjectToTv && (
             <button
               type="button"
@@ -4586,10 +5261,11 @@ export function CharacterSheetPanel({
             <button
               type="button"
               onClick={() => setShowA4Modal(true)}
-              className="text-xs font-medium vtt-muted hover:opacity-100"
-              title="Modo Folha A4"
+              className="inline-flex items-center gap-1 text-xs font-medium vtt-muted hover:vtt-text whitespace-nowrap"
+              title="Abrir Ficha em Tela Cheia (Layout Bento RPG)"
             >
-              A4
+              <Maximize2 className="w-3 h-3" />
+              <span>Tela Cheia</span>
             </button>
           )}
           <button
@@ -5322,20 +5998,56 @@ export function CharacterSheetPanel({
                         +
                       </button>
                     </span>
-                    <span>
-                      <strong className="text-red-500">PV</strong>{' '}
+                    <span className="inline-flex items-center gap-1">
+                      <strong className="text-red-500">PV</strong>
+                      {vttStats.hpBlock && (
+                        <button
+                          type="button"
+                          onClick={() => handleStepSheetHp(-1)}
+                          className="px-1 text-xs vtt-muted hover:vtt-text"
+                          title="Diminuir PV (-1)"
+                        >
+                          -
+                        </button>
+                      )}
                       <strong className="text-sm tabular-nums">
                         {vttStats.hpCurrent}/{vttStats.hpMax}
                       </strong>
+                      {vttStats.hpBlock && (
+                        <button
+                          type="button"
+                          onClick={() => handleStepSheetHp(1)}
+                          className="px-1 text-xs vtt-muted hover:vtt-text"
+                          title="Aumentar PV (+1)"
+                        >
+                          +
+                        </button>
+                      )}
                     </span>
                     {vttStats.manaBlock && (
-                      <span>
+                      <span className="inline-flex items-center gap-1">
                         <strong className="text-sky-400">
                           {vttStats.manaBlock.label.slice(0, 10)}
-                        </strong>{' '}
+                        </strong>
+                        <button
+                          type="button"
+                          onClick={() => handleStepSheetMana(-1)}
+                          className="px-1 text-xs vtt-muted hover:vtt-text"
+                          title="Diminuir (-1)"
+                        >
+                          -
+                        </button>
                         <strong className="text-sm tabular-nums">
                           {vttStats.manaBlock.current ?? 0}/{vttStats.manaBlock.max ?? 10}
                         </strong>
+                        <button
+                          type="button"
+                          onClick={() => handleStepSheetMana(1)}
+                          className="px-1 text-xs vtt-muted hover:vtt-text"
+                          title="Aumentar (+1)"
+                        >
+                          +
+                        </button>
                       </span>
                     )}
                     <span>
@@ -5366,15 +6078,26 @@ export function CharacterSheetPanel({
               </div>
             </div>
 
-            {/* ELEMENT 3: Max 2 Quiet Secondary Groups ("+ Adicionar" & "Preset / Opções") */}
+            {/* ELEMENT 3: Max 2 Quiet Secondary Groups (Quick System Creator + "+ Adicionar" & "Preset / Opções") */}
             <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t vtt-border">
-              <button
-                type="button"
-                onClick={() => setShowAddBlockMenu((v) => !v)}
-                className="text-xs font-medium vtt-accent-text hover:underline"
-              >
-                {showAddBlockMenu ? 'Fechar adição' : '+ Adicionar caixa, item ou atributo'}
-              </button>
+              <div className="flex flex-wrap items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => setShowSystemQuickAdd(true)}
+                  className="text-xs font-semibold vtt-accent-text hover:underline inline-flex items-center gap-1"
+                  title="Criador guiado adaptado ao sistema desta ficha"
+                >
+                  <Swords className="w-3.5 h-3.5" />
+                  <span>{getQuickAddButtonLabel(detectedSystemId)}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAddBlockMenu((v) => !v)}
+                  className="text-xs font-medium vtt-muted hover:vtt-text hover:underline"
+                >
+                  {showAddBlockMenu ? 'Fechar blocos' : '+ Outro bloco'}
+                </button>
+              </div>
 
               <div className="flex items-center gap-4">
                 <button
@@ -5616,19 +6339,20 @@ export function CharacterSheetPanel({
         </div>
       )}
 
-      {/* Fullscreen A4 Paper Character Sheet Modal */}
+      {/* Fullscreen RPG Bento Character Sheet Modal */}
       {showA4Modal && activeSheet && (
         <div
-          className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 sm:p-8"
+          className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-5"
           onClick={() => setShowA4Modal(false)}
         >
           <div
-            className="w-full max-w-[920px] h-[92vh] vtt-surface border vtt-border shadow-2xl flex flex-col overflow-hidden"
+            className="w-[98vw] max-w-[1440px] h-[94vh] vtt-surface border vtt-border shadow-2xl flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-8 py-6 border-b vtt-border vtt-subtle flex items-center justify-between gap-5 shrink-0">
-              <div className="flex items-center gap-5 min-w-0 flex-1">
-                <div className="w-20 h-20 sm:w-24 sm:h-24 border-2 border-amber-500/35 shadow-lg vtt-canvas overflow-hidden shrink-0 flex items-center justify-center">
+            {/* Fullscreen RPG Hero Header + Live Vitals HUD */}
+            <div className="px-6 sm:px-8 py-5 border-b vtt-border vtt-subtle flex flex-col xl:flex-row xl:items-center justify-between gap-4 shrink-0">
+              <div className="flex items-center gap-4 min-w-0 flex-1">
+                <div className="w-16 h-16 sm:w-20 sm:h-20 border-2 border-amber-500/35 shadow-lg vtt-canvas overflow-hidden shrink-0 flex items-center justify-center">
                   {avatarResolvedUrl ? (
                     <img
                       src={avatarResolvedUrl}
@@ -5640,30 +6364,179 @@ export function CharacterSheetPanel({
                   )}
                 </div>
                 <div className="min-w-0 flex-1 space-y-1">
-                  <input
-                    type="text"
-                    value={activeSheet.name}
-                    onChange={(e) => patchSheet({ ...activeSheet, name: e.target.value })}
-                    className="w-full text-2xl sm:text-3xl font-bold font-typewriter tracking-tight bg-transparent border-b border-transparent focus:border-current"
-                  />
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-baseline gap-3 min-w-0">
                     <input
                       type="text"
-                      value={activeSheet.subtitle}
-                      onChange={(e) => patchSheet({ ...activeSheet, subtitle: e.target.value })}
-                      placeholder="Classe ou origem..."
-                      className="flex-1 text-sm vtt-muted bg-transparent border-b border-transparent focus:border-current min-w-0"
+                      value={activeSheet.name}
+                      onChange={(e) => patchSheet({ ...activeSheet, name: e.target.value })}
+                      className="flex-1 min-w-0 text-xl sm:text-2xl font-bold font-typewriter tracking-tight bg-transparent border-b border-transparent focus:border-current"
                     />
                     {activeSheet.templateId && (
-                      <span className="text-xs font-mono vtt-accent-text shrink-0">
+                      <span className="text-[11px] font-mono uppercase tracking-wider vtt-accent-text shrink-0 hidden sm:inline">
                         {activeSheet.templateId}
                       </span>
                     )}
                   </div>
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+                    <input
+                      type="text"
+                      value={activeSheet.subtitle}
+                      onChange={(e) => patchSheet({ ...activeSheet, subtitle: e.target.value })}
+                      placeholder="Classe, arquétipo ou origem..."
+                      className="min-w-[140px] max-w-xs text-xs sm:text-sm vtt-muted bg-transparent border-b border-transparent focus:border-current"
+                    />
+
+                    {/* Live Interactive Vitals HUD */}
+                    <div className="flex flex-wrap items-center gap-4 text-xs font-mono">
+                      <span className="inline-flex items-center gap-1">
+                        <strong className="vtt-accent-text">Nv</strong>
+                        <button
+                          type="button"
+                          onClick={() => handleStepSheetLevel(-1)}
+                          className="px-1 vtt-muted hover:vtt-text"
+                          title="Diminuir nível"
+                        >
+                          -
+                        </button>
+                        <strong className="tabular-nums">{vttStats.levelValue ?? 1}</strong>
+                        <button
+                          type="button"
+                          onClick={() => handleStepSheetLevel(1)}
+                          className="px-1 vtt-muted hover:vtt-text"
+                          title="Aumentar nível"
+                        >
+                          +
+                        </button>
+                      </span>
+
+                      <span className="inline-flex items-center gap-1">
+                        <strong className="text-red-500">PV</strong>
+                        {vttStats.hpBlock && (
+                          <button
+                            type="button"
+                            onClick={() => handleStepSheetHp(-1)}
+                            className="px-1 vtt-muted hover:vtt-text"
+                            title="Diminuir PV (-1)"
+                          >
+                            -
+                          </button>
+                        )}
+                        <strong className="tabular-nums">
+                          {vttStats.hpCurrent}/{vttStats.hpMax}
+                        </strong>
+                        {vttStats.hpBlock && (
+                          <button
+                            type="button"
+                            onClick={() => handleStepSheetHp(1)}
+                            className="px-1 vtt-muted hover:vtt-text"
+                            title="Aumentar PV (+1)"
+                          >
+                            +
+                          </button>
+                        )}
+                      </span>
+
+                      {vttStats.manaBlock && (
+                        <span className="inline-flex items-center gap-1">
+                          <strong className="text-sky-400">
+                            {vttStats.manaBlock.label.slice(0, 10)}
+                          </strong>
+                          <button
+                            type="button"
+                            onClick={() => handleStepSheetMana(-1)}
+                            className="px-1 vtt-muted hover:vtt-text"
+                            title="Diminuir (-1)"
+                          >
+                            -
+                          </button>
+                          <strong className="tabular-nums">
+                            {vttStats.manaBlock.current ?? 0}/{vttStats.manaBlock.max ?? 10}
+                          </strong>
+                          <button
+                            type="button"
+                            onClick={() => handleStepSheetMana(1)}
+                            className="px-1 vtt-muted hover:vtt-text"
+                            title="Aumentar (+1)"
+                          >
+                            +
+                          </button>
+                        </span>
+                      )}
+
+                      <span>
+                        <strong className="vtt-muted">Defesa</strong>{' '}
+                        <strong className="tabular-nums">{vttStats.acValue ?? '—'}</strong>
+                      </span>
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              <div className="flex items-center gap-3 shrink-0">
+              {/* Action Controls: Undo/Redo + System Quick Add + Initiative CTA + PDF + Close */}
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <div className="flex items-center gap-1 pr-2 border-r vtt-border">
+                  <button
+                    type="button"
+                    onClick={handleUndo}
+                    disabled={!canUndo}
+                    className="p-1.5 border vtt-border vtt-canvas vtt-muted hover:vtt-text disabled:opacity-30"
+                    title="Desfazer (Ctrl+Z)"
+                    aria-label="Desfazer"
+                  >
+                    <Undo2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRedo}
+                    disabled={!canRedo}
+                    className="p-1.5 border vtt-border vtt-canvas vtt-muted hover:vtt-text disabled:opacity-30"
+                    title="Refazer (Ctrl+Y)"
+                    aria-label="Refazer"
+                  >
+                    <Redo2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowSystemQuickAdd(true)}
+                  className="px-3 py-2 text-xs font-semibold border vtt-border vtt-canvas hover:vtt-surface inline-flex items-center gap-1.5"
+                  title="Criador rápido adaptado ao sistema desta ficha"
+                >
+                  <Swords className="w-3.5 h-3.5 vtt-accent-text" />
+                  <span>{getQuickAddButtonLabel(detectedSystemId)}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onRollFromSheet({
+                      sheetName: activeSheet.name,
+                      label: 'Iniciativa',
+                      formula: vttStats.initiativeFormula,
+                      blocks: activeSheet.blocks,
+                      critMin: sheetDefaultCrit.critMin,
+                      critMultiplier: sheetDefaultCrit.critMultiplier,
+                      fumbleMax: sheetDefaultCrit.fumbleMax,
+                    })
+                  }
+                  className="px-4 py-2 text-xs font-semibold vtt-accent-btn inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Dices className="w-3.5 h-3.5" />
+                  <span>Iniciativa</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportCharacterSheetToPdf(activeSheet);
+                    onNotify('Exportando PDF A4...');
+                  }}
+                  className="text-xs font-medium vtt-muted hover:opacity-100 underline underline-offset-4"
+                >
+                  PDF
+                </button>
+
                 <button
                   type="button"
                   onClick={() =>
@@ -5674,8 +6547,9 @@ export function CharacterSheetPanel({
                   }
                   className="text-xs font-medium vtt-muted hover:opacity-100 underline underline-offset-4"
                 >
-                  {activeSheet.mode === 'pdf' ? 'Ver Interativa' : 'Ver PDF'}
+                  {activeSheet.mode === 'pdf' ? 'Interativa' : 'Anexo PDF'}
                 </button>
+
                 <button
                   type="button"
                   onClick={() => setShowA4Modal(false)}
@@ -5687,11 +6561,25 @@ export function CharacterSheetPanel({
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-8 sm:p-10 vtt-canvas space-y-8">
+            <div className="flex-1 overflow-y-auto p-5 sm:p-7 vtt-canvas">
               {renderActiveSheetBody(true)}
             </div>
           </div>
         </div>
+      )}
+
+      {/* System-Aware Quick Weapon / Spell / Armor / Cyberware / Item Creator Modal */}
+      {activeSheet && (
+        <SystemQuickAddModal
+          open={showSystemQuickAdd}
+          onClose={() => setShowSystemQuickAdd(false)}
+          templateId={activeSheet.templateId}
+          blocks={activeSheet.blocks}
+          onApplyBlocks={(nextBlocks, feedbackMsg) => {
+            patchSheet({ ...activeSheet, blocks: nextBlocks }, { forceHistory: true });
+            onNotify(feedbackMsg);
+          }}
+        />
       )}
     </div>
   );

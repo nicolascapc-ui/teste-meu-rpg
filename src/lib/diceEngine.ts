@@ -1319,6 +1319,38 @@ export function evaluateDiceFormula(
     };
   }
 
+  // 1b. Roll-under d10 target check (e.g. Cyberpunk RED Death Save `1d10 < 5` or `1d10 <= 4`)
+  const d10UnderMatch = resolved.trim().match(/^(\d*)d10\s*(<=|<)\s*(.+)$/i);
+  const d10RhsVal =
+    d10UnderMatch && (!d10UnderMatch[1] || Number(d10UnderMatch[1]) === 1)
+      ? evaluateDerivedFormula(d10UnderMatch[3].trim(), options.blocks || [])
+      : null;
+  if (d10UnderMatch && d10RhsVal !== null && Number.isFinite(d10RhsVal)) {
+    const target = Math.round(d10RhsVal);
+    const strictLess = d10UnderMatch[2] === '<';
+    const roll = rollDie(10);
+    const passed = roll !== 10 && (strictLess ? roll < target : roll <= target);
+    const outcome: RollOutcome = roll === 10 ? 'fumble' : passed ? 'success' : 'failure';
+    const label =
+      roll === 10
+        ? 'FALHA CRÍTICA (Natural 10)'
+        : passed
+          ? 'Sucesso (Sobreviveu)'
+          : 'Falha';
+
+    return {
+      formula: trimmed.slice(0, 120),
+      resolvedFormula: resolved.slice(0, 120),
+      total: roll,
+      naturalTotal: roll,
+      naturalRolls: [roll],
+      modifierTotal: 0,
+      summary: `Natural ${roll} vs ${d10UnderMatch[2]} ${target} · ${label}`.slice(0, 240),
+      breakdown: `Dado d10 = [${roll}] vs ${d10UnderMatch[2]} ${target}`.slice(0, 400),
+      outcome,
+    };
+  }
+
   // 2. Apply Advantage / Disadvantage shorthand for `1d20` or `d20` (and handle 0d20kh1 -> 2d20kl1)
   let exprStr = resolved.replace(/^(0|-\d+)d20kh1/i, '2d20kl1');
   if (
