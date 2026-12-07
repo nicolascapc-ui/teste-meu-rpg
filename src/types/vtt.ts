@@ -244,21 +244,51 @@ export interface ActiveHandoutProjection {
   presentedAtMs?: number;
 }
 
-export type SheetBlockType = 'bar' | 'attribute' | 'item' | 'counter' | 'text';
+export type SheetBlockType =
+  | 'bar'
+  | 'attribute'
+  | 'item'
+  | 'counter'
+  | 'text'
+  | 'callout'
+  | 'table'
+  | 'checklist'
+  | 'divider';
+
+export type SheetBlockVttRole = 'hp' | 'mana' | 'ac' | 'initiative' | 'none';
+
+export type SheetCalloutTone = 'neutral' | 'amber' | 'crimson' | 'emerald' | 'sky';
+
+export interface SheetChecklistItem {
+  id: string;
+  label: string;
+  checked: boolean;
+}
 
 export interface SheetBlock {
   id: string;
   type: SheetBlockType;
   section?: string;
   label: string;
+  /** Explicit VTT integration link (HP, Mana/PE/SAN, AC/Defesa, Iniciativa) */
+  vttRole?: SheetBlockVttRole;
   current?: number;
   max?: number;
   barColor?: string;
   value?: number;
+  /** Dynamic modifier formula that auto-calculates 'value' from other attributes (e.g. 'floor(({Força} - 10) / 2)' or '10 + {Destreza}') */
+  valueFormula?: string;
   formula?: string;
   count?: number;
   maxCount?: number;
   text?: string;
+  /** Checklist items for conditions, named spell slots, or inventory tracking */
+  checklistItems?: SheetChecklistItem[];
+  /** Callout highlight box tone */
+  calloutTone?: SheetCalloutTone;
+  /** Interactive table headers and rows (any cell with a dice formula becomes clickable!) */
+  tableHeaders?: string[];
+  tableRows?: string[][];
   // Universal Custom Item / Action fields
   linkedAttribute?: string; // Name of attribute to pull automatically
   secondaryAttribute?: string; // Optional second attribute to sum/combine
@@ -274,12 +304,16 @@ export interface SheetBlock {
   derivedHint?: string; // e.g. 'Escala com Vigor'
 }
 
+export type SheetVisibility = 'private' | 'public' | 'gm_hidden' | 'claimable';
+
 export interface CharacterSheet {
   id: string;
   campaignId: string;
   gmUid: string;
   ownerUid: string;
   ownerName: string;
+  /** Visibility control: 'private' (owner+GM), 'public' (whole group), 'gm_hidden' (GM only), 'claimable' (distributable for players to claim) */
+  visibility?: SheetVisibility;
   name: string;
   subtitle: string;
   bio?: string;

@@ -405,9 +405,15 @@ export function TabletopCanvas({
   const [mediaAspect, setMediaAspect] = useState<number>(16 / 9);
 
   // Local optimistic state for smooth dragging, resizing, brush drawing, fog painting & wall drawing
-  const [localTokens, setLocalTokens] = useState<SceneToken[]>(scene?.tokens || []);
-  const [localFog, setLocalFog] = useState<FogStroke[]>(scene?.fogStrokes || []);
-  const [localWalls, setLocalWalls] = useState<SceneWall[]>(scene?.walls || []);
+  const [localTokens, setLocalTokens] = useState<SceneToken[]>(
+    Array.isArray(scene?.tokens) ? scene.tokens : []
+  );
+  const [localFog, setLocalFog] = useState<FogStroke[]>(
+    Array.isArray(scene?.fogStrokes) ? scene.fogStrokes : []
+  );
+  const [localWalls, setLocalWalls] = useState<SceneWall[]>(
+    Array.isArray(scene?.walls) ? scene.walls : []
+  );
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
   const [selectedTokenIds, setSelectedTokenIds] = useState<string[]>([]);
   const [marqueeRect, setMarqueeRect] = useState<MarqueeSelectionRect | null>(null);
@@ -647,19 +653,20 @@ export function TabletopCanvas({
 
   useEffect(() => {
     if (!draggingTokenId && !groupDragState && !resizingState && !aimingVisionTokenId) {
-      setLocalTokens(scene?.tokens || []);
+      setLocalTokens(Array.isArray(scene?.tokens) ? scene.tokens : []);
     }
   }, [scene?.tokens, draggingTokenId, groupDragState, resizingState, aimingVisionTokenId]);
 
   useEffect(() => {
     if (!isPaintingFogRef.current) {
-      setLocalFog(scene?.fogStrokes || []);
-      fogDraftRef.current = scene?.fogStrokes || [];
+      const nextFog = Array.isArray(scene?.fogStrokes) ? scene.fogStrokes : [];
+      setLocalFog(nextFog);
+      fogDraftRef.current = nextFog;
     }
   }, [scene?.fogStrokes]);
 
   useEffect(() => {
-    setLocalWalls(scene?.walls || []);
+    setLocalWalls(Array.isArray(scene?.walls) ? scene.walls : []);
   }, [scene?.walls]);
 
   // Refresh hit animations cleanly when any token has a fresh hitAtMs or tactical slash
@@ -696,15 +703,22 @@ export function TabletopCanvas({
     }
     setBgLoading(true);
     const loadBg = async () => {
-      const url =
-        bgRetryNonce > 0
-          ? await retryResolveMediaUrl(scene.mediaId, scene.imageUrl, campaignId)
-          : await resolveMediaUrl(scene.mediaId, scene.imageUrl, campaignId);
-      if (!active) return;
-      if (url) {
-        setBgUrl(url);
-        setBgLoading(false);
-      } else {
+      try {
+        const url =
+          bgRetryNonce > 0
+            ? await retryResolveMediaUrl(scene.mediaId, scene.imageUrl, campaignId)
+            : await resolveMediaUrl(scene.mediaId, scene.imageUrl, campaignId);
+        if (!active) return;
+        if (url) {
+          setBgUrl(url);
+          setBgLoading(false);
+        } else {
+          setBgUrl('');
+          setBgLoading(false);
+          setMediaError(true);
+        }
+      } catch {
+        if (!active) return;
         setBgUrl('');
         setBgLoading(false);
         setMediaError(true);
@@ -720,7 +734,7 @@ export function TabletopCanvas({
   const tokenMediaItems = useMemo(
     () =>
       localTokens
-        .filter((t) => Boolean(t.mediaId || t.imageUrl))
+        .filter((t) => Boolean(t && (t.mediaId || t.imageUrl)))
         .map((t) => ({
           id: t.id,
           mediaId: t.mediaId || '',
@@ -751,19 +765,21 @@ export function TabletopCanvas({
     });
 
     tokenMediaItems.forEach((item) => {
-      void resolveMediaUrl(item.mediaId, item.imageUrl, campaignId).then((url) => {
-        if (!active) return;
-        setTokenImgUrls((prev) => {
-          if (prev[item.id] === url) return prev;
-          if (!url) {
-            if (!(item.id in prev)) return prev;
-            const next = { ...prev };
-            delete next[item.id];
-            return next;
-          }
-          return { ...prev, [item.id]: url };
+      void resolveMediaUrl(item.mediaId, item.imageUrl, campaignId)
+        .catch(() => '')
+        .then((url) => {
+          if (!active) return;
+          setTokenImgUrls((prev) => {
+            if (prev[item.id] === url) return prev;
+            if (!url) {
+              if (!(item.id in prev)) return prev;
+              const next = { ...prev };
+              delete next[item.id];
+              return next;
+            }
+            return { ...prev, [item.id]: url };
+          });
         });
-      });
     });
 
     return () => {
@@ -771,9 +787,14 @@ export function TabletopCanvas({
     };
   }, [tokenMediaSignature, campaignId]);
 
+  const hasActiveScene = Boolean(scene);
   useEffect(() => {
     const el = outerStageRef.current;
     if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      setOuterSize({ width: rect.width, height: rect.height });
+    }
     const obs = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const { width, height } = entry.contentRect;
@@ -802,7 +823,7 @@ export function TabletopCanvas({
       obs.disconnect();
       el.removeEventListener('wheel', handleWheel);
     };
-  }, []);
+  }, [hasActiveScene]);
 
   // Support Ctrl+V (paste image directly onto tabletop!) and Delete/Backspace for selected layers
   useEffect(() => {
@@ -2185,13 +2206,22 @@ export function TabletopCanvas({
   const interactiveLayers = localTokens.filter((t) => t.layerKind !== 'brush');
 
   // Quick ruler calculation (scaled to the exact mapBoxSize)
+  const safeGrid = scene?.grid || {
+    enabled: false,
+    cellSizePx: 56,
+    unitLabel: 'm',
+    unitValue: 1.5,
+    opacity: 0.4,
+    offsetX: 0,
+    offsetY: 0,
+  };
   let rulerSquares = 0;
   let rulerUnits = 0;
   if (ruler && scene) {
     const distPx = Math.hypot(ruler.endX - ruler.startX, ruler.endY - ruler.startY);
-    const cell = Math.max(12, (scene.grid.cellSizePx || 56) * mapScale);
+    const cell = Math.max(12, (safeGrid.cellSizePx || 56) * mapScale);
     rulerSquares = distPx / cell;
-    rulerUnits = rulerSquares * (scene.grid.unitValue || 1.5);
+    rulerUnits = rulerSquares * (safeGrid.unitValue || 1.5);
   }
 
   if (!scene) {
@@ -2232,9 +2262,9 @@ export function TabletopCanvas({
                 ? 'cursor-cell'
                 : 'cursor-default';
 
-  const scaledCellSize = Math.max(8, (scene.grid.cellSizePx || 56) * mapScale);
-  const scaledOffsetX = (scene.grid.offsetX || 0) * mapScale;
-  const scaledOffsetY = (scene.grid.offsetY || 0) * mapScale;
+  const scaledCellSize = Math.max(8, (safeGrid.cellSizePx || 56) * mapScale);
+  const scaledOffsetX = (safeGrid.offsetX || 0) * mapScale;
+  const scaledOffsetY = (safeGrid.offsetY || 0) * mapScale;
 
   // Seamless Camera Zoom Transition into/out of 3D Duel Mode + Tactical Isometric Tilt + Interactive Map Zoom
   const isDuelActive = Boolean(effectiveDuel);
@@ -2248,13 +2278,15 @@ export function TabletopCanvas({
   const effectiveTransformOrigin = isDuelActive
     ? `${(duelZoomOrigin.x * 100).toFixed(1)}% ${(duelZoomOrigin.y * 100).toFixed(1)}%`
     : '50% 52%';
+  const tacticalCombatantsList = Array.isArray(effectiveTacticalCombat?.combatants)
+    ? effectiveTacticalCombat.combatants
+    : [];
   const activeTurnCombatant =
-    effectiveTacticalCombat?.enabled &&
-    effectiveTacticalCombat.combatants.length > 0
-      ? effectiveTacticalCombat.combatants.find(
+    effectiveTacticalCombat?.enabled && tacticalCombatantsList.length > 0
+      ? tacticalCombatantsList.find(
           (c) => c.id === effectiveTacticalCombat.activeCombatantId
         ) ||
-        effectiveTacticalCombat.combatants[0] ||
+        tacticalCombatantsList[0] ||
         null
       : null;
 
@@ -2597,13 +2629,13 @@ export function TabletopCanvas({
         )}
 
         {/* Optional Calibrated Grid Layer (scales proportionally with mapBoxSize) */}
-        {scene.grid.enabled && (
+        {safeGrid.enabled && (
           <div
             className="absolute inset-0 pointer-events-none"
             style={{
               backgroundImage: `
-                linear-gradient(to right, rgba(255,255,255,${scene.grid.opacity}) 1px, transparent 1px),
-                linear-gradient(to bottom, rgba(255,255,255,${scene.grid.opacity}) 1px, transparent 1px)
+                linear-gradient(to right, rgba(255,255,255,${safeGrid.opacity ?? 0.4}) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(255,255,255,${safeGrid.opacity ?? 0.4}) 1px, transparent 1px)
               `,
               backgroundSize: `${scaledCellSize}px ${scaledCellSize}px`,
               backgroundPosition: `${scaledOffsetX}px ${scaledOffsetY}px`,
@@ -2660,7 +2692,7 @@ export function TabletopCanvas({
             // Tactical Combat state for this token
             const tacticalCombatant =
               effectiveTacticalCombat?.enabled
-                ? effectiveTacticalCombat.combatants.find((c) => c.tokenId === token.id)
+                ? tacticalCombatantsList.find((c) => c.tokenId === token.id)
                 : undefined;
             const isTacticalTurnActive = Boolean(
               activeTurnCombatant && activeTurnCombatant.tokenId === token.id

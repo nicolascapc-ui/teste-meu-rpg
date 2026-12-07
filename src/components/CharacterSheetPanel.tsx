@@ -14,28 +14,37 @@ import {
   EyeOff,
   FileText,
   FileUp,
+  Globe,
   GripVertical,
+  Hand,
   Layers,
   Loader2,
+  Lock,
   Maximize2,
   Minus,
   Monitor,
   Plus,
   Share2,
+  Shield,
   SlidersHorizontal,
   Sparkles,
   Swords,
   Trash2,
   Upload,
+  UserCheck,
   Users,
   X,
   Zap,
 } from 'lucide-react';
 import type {
+  CampaignMember,
   CharacterSheet,
   CustomSheetTemplate,
   SheetBlock,
   SheetBlockType,
+  SheetBlockVttRole,
+  SheetCalloutTone,
+  SheetVisibility,
 } from '../types/vtt';
 import {
   resolveMediaUrl,
@@ -46,9 +55,11 @@ import { parseSheetPdfInBrowser } from '../lib/clientPdfParser';
 import { buildAutoItemFormula, previewFormulaBonus } from '../lib/diceEngine';
 import {
   analyzeSheetSystem,
+  extractSheetVttStats,
   getSheetDefaultCritSettings,
   getSystemFieldSuggestions,
   recalculateDerivedBars,
+  tokenizeTextWithInlineDice,
 } from '../lib/sheetIntelligence';
 import {
   buildSheetBlocksFromTemplate,
@@ -58,10 +69,19 @@ import {
   loadLocalCustomTemplates,
   saveLocalCustomTemplate,
 } from '../lib/customSheetTemplates';
+import {
+  deletePersonalCharacter,
+  loadPersonalCharacters,
+  savePersonalCharacter,
+} from '../lib/personalCharactersStore';
+import { exportCharacterSheetToPdf } from '../lib/sheetPdfExporter';
 import { FormulaAutocompleteInput } from './FormulaAutocompleteInput';
 import { FormulaHelperPopover } from './FormulaHelperPopover';
 
 export interface CreateSheetPayload {
+  ownerUid?: string;
+  ownerName?: string;
+  visibility?: SheetVisibility;
   name: string;
   subtitle?: string;
   bio?: string;
@@ -80,6 +100,9 @@ interface CharacterSheetPanelProps {
   sheets: CharacterSheet[];
   campaignSystem?: string;
   canDragToCanvas?: boolean;
+  isGM?: boolean;
+  campaignMembers?: CampaignMember[];
+  isOutOfSessionVault?: boolean;
   campaignTemplates?: CustomSheetTemplate[];
   currentUserUid?: string;
   currentUserName?: string;
@@ -222,6 +245,9 @@ export function CharacterSheetPanel({
   sheets,
   campaignSystem,
   canDragToCanvas = false,
+  isGM = false,
+  campaignMembers = [],
+  isOutOfSessionVault = false,
   campaignTemplates = [],
   currentUserUid = '',
   currentUserName = 'Mestre',
@@ -237,8 +263,32 @@ export function CharacterSheetPanel({
 }: CharacterSheetPanelProps) {
   const [selectedId, setSelectedId] = useState<string>(sheets[0]?.id || '');
   const [showNewDrawer, setShowNewDrawer] = useState(false);
+  const [newCreationTab, setNewCreationTab] = useState<
+    'scratch' | 'personal' | 'templates' | 'pdf'
+  >('scratch');
+  const [scratchStructureMode, setScratchStructureMode] = useState<'empty' | 'guided'>('empty');
+  const [scratchSectionsCsv, setScratchSectionsCsv] = useState(
+    'Atributos, Combate, Inventário, História'
+  );
+  const [newInitialVisibility, setNewInitialVisibility] = useState<SheetVisibility>('private');
+  const [newAssignedPlayerUid, setNewAssignedPlayerUid] = useState<string>('');
   const [showA4Modal, setShowA4Modal] = useState(false);
-  const [showBioEditor, setShowBioEditor] = useState(true);
+  const [showBioEditor, setShowBioEditor] = useState(false);
+
+  // Interactive Custom Section Tabs & Category Management
+  const [activeSectionTab, setActiveSectionTab] = useState<string>('all');
+  const [showNewSectionInput, setShowNewSectionInput] = useState(false);
+  const [newSectionName, setNewSectionName] = useState('');
+  const [renamingSectionName, setRenamingSectionName] = useState<string | null>(null);
+  const [renameSectionValue, setRenameSectionValue] = useState('');
+  const [newChecklistLabelByBlock, setNewChecklistLabelByBlock] = useState<
+    Record<string, string>
+  >({});
+
+  // Out-of-Session Personal Character Vault state
+  const [personalCharacters, setPersonalCharacters] = useState<CharacterSheet[]>(() =>
+    loadPersonalCharacters(currentUserUid)
+  );
 
   // Progressive disclosure: collapsible sub-sections & quick section visibility toggles
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
@@ -246,6 +296,7 @@ export function CharacterSheetPanel({
   const [showSectionFilterBar, setShowSectionFilterBar] = useState(false);
   const [showQuickTools, setShowQuickTools] = useState(false);
   const [showAddBlockMenu, setShowAddBlockMenu] = useState(false);
+  const [addBlockTargetSection, setAddBlockTargetSection] = useState<string>('');
 
   // Shareable Custom System / Sheet Templates state
   const [localTemplates, setLocalTemplates] = useState<CustomSheetTemplate[]>(() =>
@@ -368,6 +419,15 @@ export function CharacterSheetPanel({
     uploadContext.campaignId,
   ]);
 
+  useEffect(() => {
+    setPersonalCharacters(loadPersonalCharacters(currentUserUid));
+  }, [currentUserUid, showNewDrawer]);
+
+  const vttStats = useMemo(
+    () => extractSheetVttStats(activeSheet, campaignSystem),
+    [activeSheet, campaignSystem]
+  );
+
   const groupedBlocks = useMemo(() => {
     if (!activeSheet) return [];
     const groups: Array<{ section: string; items: Array<{ block: SheetBlock; index: number }> }> = [];
@@ -376,12 +436,12 @@ export function CharacterSheetPanel({
     activeSheet.blocks.forEach((block, index) => {
       const defaultSec =
         block.type === 'item'
-          ? 'Itens & Habilidades'
+          ? 'Combate & Ações'
           : block.type === 'attribute'
             ? 'Atributos'
-            : block.type === 'bar' || block.type === 'counter'
+            : block.type === 'bar' || block.type === 'counter' || block.type === 'checklist'
               ? 'Recursos'
-              : 'Notas';
+              : 'Notas & História';
       const sec = (block.section || defaultSec).trim() || defaultSec;
       let bucket = map.get(sec);
       if (!bucket) {
@@ -398,19 +458,180 @@ export function CharacterSheetPanel({
   async function handleCreateBlank(e: React.FormEvent) {
     e.preventDefault();
     if (!newName.trim()) return;
-    const starterBlocks = buildStarterBlocksForPreset(newSystemPreset, newAttrsCsv);
+
+    let initialBlocks: SheetBlock[] = [];
+    if (scratchStructureMode === 'empty') {
+      // Criar do Zero (Quest Portal style): create clean custom category sections ready to edit
+      const ts = Date.now().toString(36);
+      const secList = scratchSectionsCsv
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const sections = secList.length > 0 ? secList : ['Principal'];
+      initialBlocks = [
+        {
+          id: `blk_${ts}_hp`,
+          type: 'bar',
+          section: sections[0],
+          label: 'Vida (PV)',
+          vttRole: 'hp',
+          current: 15,
+          max: 15,
+          barColor: '#8f2d2d',
+        },
+        ...sections.map((secName, idx) => ({
+          id: `blk_${ts}_sec_${idx}`,
+          type: 'text' as const,
+          section: secName,
+          label: `Notas de ${secName}`,
+          text:
+            idx === 0
+              ? 'Escreva livremente ou insira fórmulas clicáveis como [1d20 + 2] ou [Espada: 1d8 + 3]. Use "+ Adicionar Elemento" para criar atributos, modificadores dinâmicos, tabelas e caixas de seleção.'
+              : '',
+        })),
+      ];
+    } else {
+      initialBlocks = buildStarterBlocksForPreset(newSystemPreset, newAttrsCsv);
+    }
+
+    const assignedMember =
+      isGM && newAssignedPlayerUid
+        ? campaignMembers.find((m) => m.uid === newAssignedPlayerUid)
+        : undefined;
+
     const id = await onCreateSheet({
+      ownerUid: assignedMember ? assignedMember.uid : currentUserUid || undefined,
+      ownerName: assignedMember ? assignedMember.displayName : currentUserName || undefined,
+      visibility: newInitialVisibility,
       name: newName.trim(),
-      subtitle: newSystem.trim() || 'Sistema Personalizado',
-      systemName: newSystem.trim() || 'Sistema Livre',
+      subtitle: newSystem.trim() || 'Ficha Customizada',
+      systemName: newSystem.trim() || campaignSystem || 'Sistema Livre',
       mode: 'modular',
-      blocks: starterBlocks,
+      blocks: initialBlocks,
     });
     setSelectedId(id);
+    setActiveSectionTab('all');
     setNewName('');
     setNewSystem('');
     setShowNewDrawer(false);
-    onNotify('Ficha personalizada criada com atributos e rolagens automáticas.');
+    onNotify(
+      scratchStructureMode === 'empty'
+        ? 'Ficha criada do zero! Adicione abas, atributos e widgets livremente.'
+        : 'Ficha personalizada criada com estrutura base.'
+    );
+  }
+
+  async function handleImportPersonalCharacterToSession(char: CharacterSheet) {
+    const clonedBlocks = char.blocks.map((b, i) => ({
+      ...b,
+      id: `blk_${Date.now().toString(36)}_${i}`,
+    }));
+    const id = await onCreateSheet({
+      ownerUid: currentUserUid || undefined,
+      ownerName: currentUserName || undefined,
+      visibility: 'private',
+      name: char.name,
+      subtitle: char.subtitle,
+      bio: char.bio || '',
+      systemName: char.templateId || 'Sistema Livre',
+      mode: char.mode || 'modular',
+      avatarUrl: char.avatarUrl || '',
+      avatarMediaId: char.avatarMediaId || '',
+      pdfUrl: char.pdfUrl || '',
+      pdfMediaId: char.pdfMediaId || '',
+      pdfFileName: char.pdfFileName || '',
+      blocks: clonedBlocks,
+    });
+    if (id) {
+      setSelectedId(id);
+      setShowNewDrawer(false);
+      onNotify(`Personagem "${char.name}" importado para esta campanha!`);
+    }
+  }
+
+  function handleSaveActiveToPersonalVault() {
+    if (!activeSheet) return;
+    const { list } = savePersonalCharacter(
+      {
+        name: activeSheet.name,
+        subtitle: activeSheet.subtitle,
+        bio: activeSheet.bio || '',
+        templateId: activeSheet.templateId,
+        mode: activeSheet.mode,
+        avatarUrl: activeSheet.avatarUrl || '',
+        avatarMediaId: activeSheet.avatarMediaId || '',
+        pdfUrl: activeSheet.pdfUrl,
+        pdfMediaId: activeSheet.pdfMediaId,
+        pdfFileName: activeSheet.pdfFileName,
+        blocks: activeSheet.blocks,
+      },
+      currentUserUid || 'local_player',
+      currentUserName || 'Jogador'
+    );
+    setPersonalCharacters(list);
+    onNotify(
+      `Personagem "${activeSheet.name}" salvo em "Meus Personagens" (disponível fora de sessões)!`
+    );
+  }
+
+  function handleClaimActiveSheet() {
+    if (!activeSheet || !currentUserUid) return;
+    patchSheet({
+      ...activeSheet,
+      ownerUid: currentUserUid,
+      ownerName: currentUserName || 'Jogador',
+      visibility: 'private',
+    });
+    onNotify(`Você reivindicou o personagem "${activeSheet.name}"!`);
+  }
+
+  function handleCreateNewSection(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeSheet || !newSectionName.trim()) return;
+    const sec = newSectionName.trim();
+    const id = `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    const starterBlock: SheetBlock = {
+      id,
+      type: 'text',
+      section: sec,
+      label: `Bloco em ${sec}`,
+      text: '',
+    };
+    patchSheet({
+      ...activeSheet,
+      blocks: [...activeSheet.blocks, starterBlock],
+    });
+    setActiveSectionTab(sec);
+    setNewSectionName('');
+    setShowNewSectionInput(false);
+    onNotify(`Aba "${sec}" adicionada à ficha.`);
+  }
+
+  function handleCommitRenameSection(oldSec: string) {
+    if (!activeSheet) return;
+    const nextSec = renameSectionValue.trim();
+    setRenamingSectionName(null);
+    if (!nextSec || nextSec === oldSec) return;
+    const updatedBlocks = activeSheet.blocks.map((b) => {
+      const curSec =
+        (b.section || '').trim() ||
+        (b.type === 'item'
+          ? 'Combate & Ações'
+          : b.type === 'attribute'
+            ? 'Atributos'
+            : b.type === 'bar' || b.type === 'counter' || b.type === 'checklist'
+              ? 'Recursos'
+              : 'Notas & História');
+      if (curSec === oldSec) {
+        return { ...b, section: nextSec };
+      }
+      return b;
+    });
+    patchSheet({ ...activeSheet, blocks: updatedBlocks });
+    if (activeSectionTab === oldSec) {
+      setActiveSectionTab(nextSec);
+    }
+    onNotify(`Seção renomeada para "${nextSec}".`);
   }
 
   async function handleDuplicateCurrent() {
@@ -730,9 +951,12 @@ export function CharacterSheetPanel({
       }
       return merged;
     });
-    // Auto-recalculate any resource bar linked via maxFormula whenever attributes or formulas change
+    // Auto-recalculate any dynamic modifier attributes (`valueFormula`) and resource bars (`maxFormula`)
     const blocks =
-      'value' in patch || 'maxFormula' in patch || 'label' in patch
+      'value' in patch ||
+      'valueFormula' in patch ||
+      'maxFormula' in patch ||
+      'label' in patch
         ? recalculateDerivedBars(mapped)
         : mapped;
     patchSheet({ ...activeSheet, blocks });
@@ -747,7 +971,7 @@ export function CharacterSheetPanel({
     const newBlock: SheetBlock = {
       id: `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
       type: 'attribute',
-      section: 'Atributos',
+      section: activeSectionTab !== 'all' ? activeSectionTab : 'Atributos',
       label,
       value: quickAttrVal,
       diceType: dicePreset,
@@ -771,7 +995,7 @@ export function CharacterSheetPanel({
     const newBar: SheetBlock = {
       id: `bar_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
       type: 'bar',
-      section: 'Recursos',
+      section: activeSectionTab !== 'all' ? activeSectionTab : 'Recursos',
       label: rec.name,
       current: 10,
       max: 10,
@@ -797,7 +1021,7 @@ export function CharacterSheetPanel({
     const newBlock: SheetBlock = {
       id: `itm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
       type: 'item',
-      section: 'Itens & Habilidades',
+      section: activeSectionTab !== 'all' ? activeSectionTab : 'Combate & Ações',
       label,
       linkedAttribute: itemAttr1,
       secondaryAttribute: itemAttr2,
@@ -821,17 +1045,22 @@ export function CharacterSheetPanel({
     onNotify(`Item "${label}" adicionado com rolagem automática!`);
   }
 
-  function addBlock(type: SheetBlockType) {
+  function addBlock(type: SheetBlockType, explicitSection?: string) {
     if (!activeSheet) return;
     const id = `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
     const firstAttr = sheetAttributes[0]?.label || '';
     const inferredDice = sheetAttributes[0]?.diceType || '1d20';
+    const targetSec =
+      explicitSection?.trim() ||
+      addBlockTargetSection.trim() ||
+      (activeSectionTab !== 'all' ? activeSectionTab : '');
+
     const defaults: Record<SheetBlockType, SheetBlock> = {
       bar: {
         id,
         type: 'bar',
-        section: 'Recursos',
-        label: 'Recurso (Vida / Sanidade / Mana)',
+        section: targetSec || 'Recursos',
+        label: 'Recurso (Vida / Mana / Sanidade)',
         current: 10,
         max: 10,
         barColor: '#8f2d2d',
@@ -839,20 +1068,20 @@ export function CharacterSheetPanel({
       attribute: {
         id,
         type: 'attribute',
-        section: 'Atributos',
-        label: 'Novo Atributo',
+        section: targetSec || 'Atributos',
+        label: 'Novo Atributo / Modificador',
         value: inferredDice === '1d100' ? 50 : 2,
         diceType: inferredDice,
         formula: buildAutoItemFormula({
           diceType: inferredDice,
-          linkedAttribute: 'Novo Atributo',
+          linkedAttribute: 'Novo Atributo / Modificador',
         }),
       },
       item: {
         id,
         type: 'item',
-        section: 'Itens & Habilidades',
-        label: 'Novo Item / Habilidade',
+        section: targetSec || 'Combate & Ações',
+        label: 'Novo Botão de Rolagem / Ação',
         linkedAttribute: firstAttr,
         secondaryAttribute: '',
         diceType: inferredDice,
@@ -869,21 +1098,59 @@ export function CharacterSheetPanel({
       counter: {
         id,
         type: 'counter',
-        section: 'Recursos',
-        label: 'Contador / Munição',
+        section: targetSec || 'Recursos',
+        label: 'Contador de Cargas / Munição',
         count: 3,
         maxCount: 6,
+      },
+      checklist: {
+        id,
+        type: 'checklist',
+        section: targetSec || 'Recursos',
+        label: 'Rastreador / Caixas de Seleção',
+        checklistItems: [
+          { id: `chk_${id}_1`, label: 'Espaço 1 / Condição', checked: false },
+          { id: `chk_${id}_2`, label: 'Espaço 2', checked: false },
+          { id: `chk_${id}_3`, label: 'Espaço 3', checked: false },
+        ],
       },
       text: {
         id,
         type: 'text',
-        section: 'Notas',
-        label: 'Anotações / Inventário',
+        section: targetSec || 'Notas & História',
+        label: 'Bloco de Documento Interativo',
+        text: 'Escreva notas ou fórmulas clicáveis como [1d20 + 2] para rolar direto no chat.',
+      },
+      callout: {
+        id,
+        type: 'callout',
+        section: targetSec || 'Notas & História',
+        label: 'Caixa de Destaque / Passiva',
+        calloutTone: 'amber',
+        text: 'Regra ou talento especial. Você pode incluir rolagens clicáveis como [2d6 + 3].',
+      },
+      table: {
+        id,
+        type: 'table',
+        section: targetSec || 'Inventário & Tabelas',
+        label: 'Tabela Interativa (Armas / Magias / Itens)',
+        tableHeaders: ['Nome', 'Rolagem / Efeito', 'Notas'],
+        tableRows: [
+          ['Ataque Rápido', firstAttr ? `1d20 + {${firstAttr}}` : '1d20 + 3', 'Alcance curto'],
+          ['Dano Base', firstAttr ? `1d8 + {${firstAttr}}` : '1d8 + 2', 'Cortante'],
+        ],
+      },
+      divider: {
+        id,
+        type: 'divider',
+        section: targetSec || 'Notas & História',
+        label: 'Subseção / Divisor',
         text: '',
       },
     };
-    patchSheet({ ...activeSheet, blocks: [...activeSheet.blocks, defaults[type]] });
-    if (type === 'item') {
+    const nextBlocks = recalculateDerivedBars([...activeSheet.blocks, defaults[type]]);
+    patchSheet({ ...activeSheet, blocks: nextBlocks });
+    if (type === 'item' || type === 'attribute') {
       setExpandedItemConfigId(id);
     }
   }
@@ -1102,12 +1369,126 @@ export function CharacterSheetPanel({
       );
     }
 
-    const visibleGroups = groupedBlocks.filter((g) => !hiddenSections[g.section]);
+    const renderTextWithInlineDiceChips = (rawText: string, defaultLabel: string) => {
+      if (!rawText || !rawText.trim()) return null;
+      const segments = tokenizeTextWithInlineDice(rawText);
+      const rollSegments = segments.filter((s) => s.type === 'roll') as Array<{
+        type: 'roll';
+        rawText: string;
+        formula: string;
+        label?: string;
+      }>;
+      if (rollSegments.length === 0) return null;
+      return (
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          <span className="text-[10px] font-semibold uppercase tracking-wider vtt-muted">
+            Dados Clicáveis:
+          </span>
+          {rollSegments.map((seg, i) => (
+            <button
+              key={`${seg.formula}_${i}`}
+              type="button"
+              onClick={() =>
+                void onRollFromSheet({
+                  sheetName: activeSheet.name,
+                  label: seg.label || defaultLabel,
+                  formula: seg.formula,
+                  blocks: activeSheet.blocks,
+                  critMin: sheetDefaultCrit.critMin,
+                  critMultiplier: sheetDefaultCrit.critMultiplier,
+                  fumbleMax: sheetDefaultCrit.fumbleMax,
+                })
+              }
+              className="px-2 py-0.5 text-[11px] font-mono font-semibold border border-amber-500/60 vtt-surface hover:vtt-accent-btn transition-colors inline-flex items-center gap-1"
+              title={`Rolar ${seg.formula} no chat da campanha`}
+            >
+              <Dices className="w-3 h-3 vtt-accent-text" />
+              <span>{seg.label ? `${seg.label}: ${seg.formula}` : seg.formula}</span>
+            </button>
+          ))}
+        </div>
+      );
+    };
+
+    const allGroups = groupedBlocks.filter((g) => !hiddenSections[g.section]);
+    const visibleGroups =
+      activeSectionTab === 'all'
+        ? allGroups
+        : allGroups.filter((g) => g.section === activeSectionTab);
 
     return (
       <div className="space-y-4">
-        {/* Compact Sub-bar: Section Visibility Toggles & Quick Add Collapsible */}
+        {/* Quest Portal-Style Section / Category Tabs + Create Custom Tab */}
         <div className="space-y-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b vtt-border">
+            <button
+              type="button"
+              onClick={() => setActiveSectionTab('all')}
+              className={`px-2.5 py-1.5 text-[11px] font-semibold border whitespace-nowrap transition-colors ${
+                activeSectionTab === 'all'
+                  ? 'vtt-accent-btn border-transparent'
+                  : 'vtt-border vtt-canvas vtt-muted hover:opacity-100'
+              }`}
+            >
+              Tudo ({activeSheet.blocks.length})
+            </button>
+            {groupedBlocks.map((g) => (
+              <button
+                key={g.section}
+                type="button"
+                onClick={() => setActiveSectionTab(g.section)}
+                className={`px-2.5 py-1.5 text-[11px] font-semibold border whitespace-nowrap transition-colors ${
+                  activeSectionTab === g.section
+                    ? 'vtt-accent-btn border-transparent'
+                    : 'vtt-border vtt-canvas vtt-muted hover:opacity-100'
+                }`}
+              >
+                {g.section}{' '}
+                <span className="opacity-75 tabular-nums">({g.items.length})</span>
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setShowNewSectionInput((v) => !v)}
+              className="px-2.5 py-1.5 text-[11px] font-semibold border border-dashed vtt-border vtt-surface hover:vtt-subtle flex items-center gap-1 whitespace-nowrap shrink-0"
+              title="Criar uma nova aba ou categoria personalizada nesta ficha"
+            >
+              <Plus className="w-3 h-3 vtt-accent-text" />
+              <span>Nova Aba</span>
+            </button>
+          </div>
+
+          {showNewSectionInput && (
+            <form
+              onSubmit={handleCreateNewSection}
+              className="p-2.5 border vtt-border vtt-canvas flex items-center gap-2"
+            >
+              <input
+                type="text"
+                value={newSectionName}
+                onChange={(e) => setNewSectionName(e.target.value)}
+                maxLength={48}
+                placeholder="Nome da nova aba/categoria (ex: Magias, Inventário, História, Passivas)..."
+                className="flex-1 px-2.5 py-1.5 text-xs border vtt-border vtt-surface"
+              />
+              <button
+                type="submit"
+                disabled={!newSectionName.trim()}
+                className="px-3 py-1.5 text-xs font-semibold vtt-accent-btn disabled:opacity-45 whitespace-nowrap"
+              >
+                Criar Aba
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowNewSectionInput(false)}
+                className="px-2 py-1.5 text-xs border vtt-border vtt-surface"
+              >
+                Cancelar
+              </button>
+            </form>
+          )}
+
+          {/* Compact Sub-bar: Quick Add, Save Template, Save Personal Vault & PDF Export */}
           <div className="flex items-center justify-between gap-1.5 flex-wrap">
             <button
               type="button"
@@ -1120,10 +1501,22 @@ export function CharacterSheetPanel({
                 <ChevronRight className="w-3.5 h-3.5" />
               )}
               <Swords className="w-3 h-3" />
-              + Item / Atributo
+              + Item / Atributo Rápido
             </button>
 
             <div className="flex items-center gap-1.5 flex-wrap">
+              {!isOutOfSessionVault && (
+                <button
+                  type="button"
+                  onClick={handleSaveActiveToPersonalVault}
+                  className="px-2.5 py-1.5 text-[11px] border vtt-border vtt-canvas vtt-muted hover:opacity-100 flex items-center gap-1 whitespace-nowrap"
+                  title="Salvar cópia deste personagem em Meus Personagens para editar fora de sessões ou usar em outras mesas"
+                >
+                  <UserCheck className="w-3 h-3 vtt-accent-text" />
+                  <span>Salvar Personagem</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={openSaveTemplateBox}
@@ -1132,16 +1525,29 @@ export function CharacterSheetPanel({
                     ? 'vtt-subtle border-amber-500/60 font-semibold'
                     : 'vtt-border vtt-canvas vtt-muted hover:opacity-100'
                 }`}
-                title="Salvar esta ficha como modelo de sistema para jogadores ou outras campanhas"
+                title="Converter esta ficha em um template compartilhável com outros usuários"
               >
                 <BookmarkPlus className="w-3 h-3" />
-                Salvar Modelo
+                <span>Virar Template</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  exportCharacterSheetToPdf(activeSheet);
+                  onNotify('Preparando exportação da ficha em formato PDF (Folha A4)...');
+                }}
+                className="px-2.5 py-1.5 text-[11px] border vtt-border vtt-canvas vtt-muted hover:opacity-100 flex items-center gap-1 whitespace-nowrap"
+                title="Exportar ou imprimir esta ficha em formato PDF A4"
+              >
+                <Download className="w-3 h-3 vtt-accent-text" />
+                <span>Exportar PDF</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowSectionFilterBar((v) => !v)}
-                className={`px-2.5 py-1.5 text-[11px] border flex items-center gap-1 whitespace-nowrap ${
+                className={`px-2 py-1.5 text-[11px] border flex items-center gap-1 whitespace-nowrap ${
                   showSectionFilterBar
                     ? 'vtt-subtle border-amber-500/60 font-semibold'
                     : 'vtt-border vtt-canvas vtt-muted hover:opacity-100'
@@ -1149,12 +1555,7 @@ export function CharacterSheetPanel({
                 title="Escolher quais seções da ficha ficam visíveis"
               >
                 <SlidersHorizontal className="w-3 h-3" />
-                Seções ({visibleGroups.length}/{groupedBlocks.length})
-                {showSectionFilterBar ? (
-                  <ChevronDown className="w-3 h-3" />
-                ) : (
-                  <ChevronRight className="w-3 h-3" />
-                )}
+                <span>Abas</span>
               </button>
             </div>
           </div>
@@ -1602,25 +2003,78 @@ export function CharacterSheetPanel({
         <div className={isA4View ? 'grid grid-cols-1 md:grid-cols-2 gap-5 items-start' : 'space-y-4'}>
           {visibleGroups.map((group) => {
             const isCollapsed = Boolean(collapsedSections[group.section]);
+            const isRenamingThisSection = renamingSectionName === group.section;
             return (
               <section key={group.section} className="border vtt-border vtt-surface/60">
-                <button
-                  type="button"
-                  onClick={() => toggleSectionCollapsed(group.section)}
-                  className="w-full px-3 py-2 flex items-center justify-between gap-2 vtt-subtle hover:opacity-95 transition-opacity text-left"
-                >
-                  <span className="text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5">
-                    {isCollapsed ? (
-                      <ChevronRight className="w-3.5 h-3.5 vtt-accent-text" />
-                    ) : (
-                      <ChevronDown className="w-3.5 h-3.5 vtt-accent-text" />
+                <div className="w-full px-3 py-2 flex items-center justify-between gap-2 vtt-subtle">
+                  {isRenamingThisSection ? (
+                    <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                      <input
+                        type="text"
+                        value={renameSectionValue}
+                        onChange={(e) => setRenameSectionValue(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleCommitRenameSection(group.section);
+                          if (e.key === 'Escape') setRenamingSectionName(null);
+                        }}
+                        className="flex-1 px-2 py-0.5 text-xs font-bold border vtt-border vtt-canvas"
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleCommitRenameSection(group.section)}
+                        className="px-2 py-0.5 text-[10px] font-semibold vtt-accent-btn"
+                      >
+                        Salvar
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => toggleSectionCollapsed(group.section)}
+                      className="flex-1 flex items-center gap-1.5 text-left min-w-0"
+                    >
+                      {isCollapsed ? (
+                        <ChevronRight className="w-3.5 h-3.5 vtt-accent-text shrink-0" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5 vtt-accent-text shrink-0" />
+                      )}
+                      <span className="text-[11px] font-bold uppercase tracking-wider truncate">
+                        {group.section}
+                      </span>
+                    </button>
+                  )}
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!isRenamingThisSection && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRenamingSectionName(group.section);
+                          setRenameSectionValue(group.section);
+                        }}
+                        className="text-[10px] vtt-muted hover:opacity-100 underline"
+                        title="Renomear esta seção/aba"
+                      >
+                        Renomear
+                      </button>
                     )}
-                    {group.section}
-                  </span>
-                  <span className="text-[10px] vtt-muted tabular-nums">
-                    {group.items.length} {group.items.length === 1 ? 'bloco' : 'blocos'}
-                  </span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddBlockTargetSection(group.section);
+                        setShowAddBlockMenu(true);
+                      }}
+                      className="px-1.5 py-0.5 text-[10px] font-semibold border vtt-border vtt-canvas hover:vtt-surface"
+                      title={`Adicionar novo elemento em ${group.section}`}
+                    >
+                      + Elemento
+                    </button>
+                    <span className="text-[10px] vtt-muted tabular-nums">
+                      {group.items.length}
+                    </span>
+                  </div>
+                </div>
 
                 {!isCollapsed && (
                   <div className="p-2.5 space-y-2.5">
@@ -1644,20 +2098,89 @@ export function CharacterSheetPanel({
                           ? previewFormulaBonus(block.damageFormula, activeSheet.blocks)
                           : null;
 
+                      if (block.type === 'divider') {
+                        return (
+                          <div
+                            key={block.id}
+                            className="pt-2 pb-1 border-b-2 vtt-border flex items-center justify-between gap-2"
+                          >
+                            <div className="flex-1 min-w-0 flex items-center gap-2">
+                              <input
+                                type="text"
+                                value={block.label}
+                                onChange={(e) => updateBlock(block.id, { label: e.target.value })}
+                                className="text-xs font-bold uppercase tracking-wider font-typewriter bg-transparent border-b border-transparent focus:border-current"
+                                placeholder="Título do Divisor..."
+                              />
+                              <input
+                                type="text"
+                                value={block.text || ''}
+                                onChange={(e) => updateBlock(block.id, { text: e.target.value })}
+                                className="flex-1 text-[11px] vtt-muted bg-transparent border-b border-transparent focus:border-current min-w-0"
+                                placeholder="Subtítulo opcional..."
+                              />
+                            </div>
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => moveBlock(index, -1)}
+                                disabled={index === 0}
+                                className="p-1 vtt-muted hover:opacity-100 disabled:opacity-30"
+                                aria-label="Mover para cima"
+                              >
+                                <ArrowUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => moveBlock(index, 1)}
+                                disabled={index === activeSheet.blocks.length - 1}
+                                className="p-1 vtt-muted hover:opacity-100 disabled:opacity-30"
+                                aria-label="Mover para baixo"
+                              >
+                                <ArrowDown className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeBlock(block.id)}
+                                className="p-1 vtt-muted hover:text-red-700"
+                                aria-label="Remover divisor"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      }
+
                       return (
                         <div key={block.id} className="border vtt-border p-3 space-y-2.5 vtt-canvas">
                           {/* Block Header */}
                           <div className="flex items-center justify-between gap-2">
-                            <input
-                              type="text"
-                              value={block.label}
-                              onChange={(e) => updateBlock(block.id, { label: e.target.value })}
-                              className="flex-1 text-xs font-bold bg-transparent border-b border-transparent focus:border-current min-w-0"
-                            />
+                            <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                              <input
+                                type="text"
+                                value={block.label}
+                                onChange={(e) => updateBlock(block.id, { label: e.target.value })}
+                                className="flex-1 text-xs font-bold bg-transparent border-b border-transparent focus:border-current min-w-0"
+                              />
+                              {block.vttRole && block.vttRole !== 'none' && (
+                                <span className="px-1.5 py-0.5 text-[9px] font-mono uppercase tracking-wider border border-amber-500/60 vtt-accent-text shrink-0">
+                                  VTT:{' '}
+                                  {block.vttRole === 'hp'
+                                    ? 'VIDA'
+                                    : block.vttRole === 'ac'
+                                      ? 'CA/DEF'
+                                      : block.vttRole === 'initiative'
+                                        ? 'INIC'
+                                        : 'MANA'}
+                                </span>
+                              )}
+                            </div>
                             <div className="flex items-center gap-0.5 shrink-0">
                               {(block.type === 'item' ||
                                 block.type === 'attribute' ||
-                                block.type === 'bar') && (
+                                block.type === 'bar' ||
+                                block.type === 'callout') && (
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -1668,11 +2191,7 @@ export function CharacterSheetPanel({
                                   className={`p-1 ${
                                     isItemExpanded ? 'vtt-accent-text' : 'vtt-muted hover:opacity-100'
                                   }`}
-                                  title={
-                                    block.type === 'bar'
-                                      ? 'Automatizar fórmula do valor máximo desta barra'
-                                      : 'Configurar atributo, fórmula e crítico desta rolagem'
-                                  }
+                                  title="Configurar fórmulas, modificador dinâmico, vínculo VTT ou seção"
                                 >
                                   <SlidersHorizontal className="w-3 h-3" />
                                 </button>
@@ -1795,7 +2314,7 @@ export function CharacterSheetPanel({
                                 </p>
                               )}
                               {isItemExpanded && (
-                                <div className="pt-2 border-t vtt-border space-y-1.5">
+                                <div className="pt-2 border-t vtt-border space-y-2">
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="text-[10px] font-semibold vtt-muted">
                                       Fórmula Automática do Máximo
@@ -1821,27 +2340,48 @@ export function CharacterSheetPanel({
                                     placeholder="Digite 'vig', 'con', 'pre' ou use o Assistente..."
                                     className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-surface font-mono"
                                   />
+                                  <label className="flex items-center justify-between gap-2 text-[10px] vtt-muted">
+                                    <span>Vínculo com a Mesa (VTT / Token / Combate):</span>
+                                    <select
+                                      value={block.vttRole || ''}
+                                      onChange={(e) =>
+                                        updateBlock(block.id, {
+                                          vttRole: (e.target.value || undefined) as
+                                            | SheetBlockVttRole
+                                            | undefined,
+                                        })
+                                      }
+                                      className="px-2 py-1 text-xs border vtt-border vtt-surface"
+                                    >
+                                      <option value="">Automático pelo nome</option>
+                                      <option value="hp">Vida Principal (PV do Token)</option>
+                                      <option value="mana">Mana / PE / Sanidade</option>
+                                      <option value="none">Não vincular ao Token</option>
+                                    </select>
+                                  </label>
                                 </div>
                               )}
                             </div>
                           )}
 
-                          {/* Rollable Attribute / Skill */}
+                          {/* Rollable Attribute / Skill / Dynamic Modifier */}
                           {block.type === 'attribute' && (
                             <div className="space-y-2">
                               <div className="flex items-center gap-2">
                                 <div className="flex items-center border vtt-border vtt-surface">
                                   <button
                                     type="button"
+                                    disabled={Boolean(block.valueFormula?.trim())}
                                     onClick={() =>
                                       updateBlock(block.id, { value: (block.value ?? 0) - 1 })
                                     }
-                                    className="px-2 py-1.5 text-xs vtt-muted hover:opacity-100"
+                                    className="px-2 py-1.5 text-xs vtt-muted hover:opacity-100 disabled:opacity-30"
                                   >
                                     -
                                   </button>
                                   <input
                                     type="number"
+                                    readOnly={Boolean(block.valueFormula?.trim())}
                                     value={block.value ?? 0}
                                     onChange={(e) =>
                                       updateBlock(block.id, { value: Number(e.target.value) })
@@ -1851,10 +2391,11 @@ export function CharacterSheetPanel({
                                   />
                                   <button
                                     type="button"
+                                    disabled={Boolean(block.valueFormula?.trim())}
                                     onClick={() =>
                                       updateBlock(block.id, { value: (block.value ?? 0) + 1 })
                                     }
-                                    className="px-2 py-1.5 text-xs vtt-muted hover:opacity-100"
+                                    className="px-2 py-1.5 text-xs vtt-muted hover:opacity-100 disabled:opacity-30"
                                   >
                                     +
                                   </button>
@@ -1884,7 +2425,8 @@ export function CharacterSheetPanel({
                                       formula: autoItemFormula,
                                       blocks: activeSheet.blocks,
                                       critMin: block.critMin ?? sheetDefaultCrit.critMin,
-                                      critMultiplier: block.critMultiplier ?? sheetDefaultCrit.critMultiplier,
+                                      critMultiplier:
+                                        block.critMultiplier ?? sheetDefaultCrit.critMultiplier,
                                       fumbleMax: block.fumbleMax ?? sheetDefaultCrit.fumbleMax,
                                     })
                                   }
@@ -1894,6 +2436,15 @@ export function CharacterSheetPanel({
                                   Rolar
                                 </button>
                               </div>
+
+                              {block.valueFormula?.trim() && !isItemExpanded && (
+                                <p className="text-[10px] font-mono vtt-accent-text truncate">
+                                  Modificador Dinâmico: {block.valueFormula} ={' '}
+                                  {(block.value ?? 0) >= 0
+                                    ? `+${block.value ?? 0}`
+                                    : block.value ?? 0}
+                                </p>
+                              )}
 
                               {rollPreview &&
                                 (rollPreview.variables.length >= 2 || Boolean(block.formula)) && (
@@ -1918,9 +2469,37 @@ export function CharacterSheetPanel({
 
                               {isItemExpanded && (
                                 <div className="space-y-2 pt-1.5 border-t vtt-border">
+                                  <div className="space-y-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[10px] font-semibold vtt-muted">
+                                        Modificador Dinâmico (calcula valor automaticamente)
+                                      </span>
+                                      <FormulaHelperPopover
+                                        value={block.valueFormula || ''}
+                                        onChange={(nextVal) =>
+                                          updateBlock(block.id, { valueFormula: nextVal })
+                                        }
+                                        sheet={activeSheet}
+                                        mode="derived"
+                                        compact
+                                      />
+                                    </div>
+                                    <FormulaAutocompleteInput
+                                      value={block.valueFormula || ''}
+                                      onChange={(nextVal) =>
+                                        updateBlock(block.id, { valueFormula: nextVal })
+                                      }
+                                      sheet={activeSheet}
+                                      campaignSystem={campaignSystem}
+                                      mode="derived"
+                                      placeholder="Ex: floor(({Força} - 10) / 2) ou 10 + {Agilidade} (deixe vazio p/ manual)"
+                                      className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-surface font-mono"
+                                    />
+                                  </div>
+
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="text-[10px] font-semibold vtt-muted">
-                                      Fórmula customizada
+                                      Fórmula de rolagem customizada
                                     </span>
                                     <FormulaHelperPopover
                                       value={block.formula || autoItemFormula}
@@ -1943,9 +2522,9 @@ export function CharacterSheetPanel({
                                     placeholder="Fórmula customizada (digite 'for', 'des', '4d6k3'...)..."
                                     className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-surface font-mono"
                                   />
-                                  <div className="grid grid-cols-2 gap-1.5">
+                                  <div className="grid grid-cols-3 gap-1.5">
                                     <label className="space-y-0.5">
-                                      <span className="text-[10px] vtt-muted">Margem de Crítico</span>
+                                      <span className="text-[10px] vtt-muted">Margem Crítico</span>
                                       <input
                                         type="number"
                                         min={1}
@@ -1960,7 +2539,7 @@ export function CharacterSheetPanel({
                                       />
                                     </label>
                                     <label className="space-y-0.5">
-                                      <span className="text-[10px] vtt-muted">Falha Crítica (até)</span>
+                                      <span className="text-[10px] vtt-muted">Falha Crítica</span>
                                       <input
                                         type="number"
                                         min={1}
@@ -1973,6 +2552,25 @@ export function CharacterSheetPanel({
                                         }
                                         className="w-full px-2 py-1 text-xs border vtt-border vtt-surface text-center tabular-nums"
                                       />
+                                    </label>
+                                    <label className="space-y-0.5">
+                                      <span className="text-[10px] vtt-muted">Vínculo VTT</span>
+                                      <select
+                                        value={block.vttRole || ''}
+                                        onChange={(e) =>
+                                          updateBlock(block.id, {
+                                            vttRole: (e.target.value || undefined) as
+                                              | SheetBlockVttRole
+                                              | undefined,
+                                          })
+                                        }
+                                        className="w-full px-1.5 py-1 text-xs border vtt-border vtt-surface"
+                                      >
+                                        <option value="">Padrão</option>
+                                        <option value="ac">CA / Defesa</option>
+                                        <option value="initiative">Iniciativa</option>
+                                        <option value="none">Sem vínculo</option>
+                                      </select>
                                     </label>
                                   </div>
                                 </div>
@@ -2369,15 +2967,363 @@ export function CharacterSheetPanel({
                             </div>
                           )}
 
-                          {/* Free Text */}
+                          {/* Checklist / Named Trackers (Conditions, Spell Slots, Ammo) */}
+                          {block.type === 'checklist' && (
+                            <div className="space-y-2">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                {(block.checklistItems || []).map((item) => (
+                                  <div
+                                    key={item.id}
+                                    className={`px-2 py-1.5 border flex items-center justify-between gap-2 ${
+                                      item.checked
+                                        ? 'vtt-subtle border-amber-500/60'
+                                        : 'vtt-surface vtt-border'
+                                    }`}
+                                  >
+                                    <label className="flex items-center gap-2 text-xs cursor-pointer flex-1 min-w-0">
+                                      <input
+                                        type="checkbox"
+                                        checked={item.checked}
+                                        onChange={(e) => {
+                                          const nextItems = (block.checklistItems || []).map(
+                                            (it) =>
+                                              it.id === item.id
+                                                ? { ...it, checked: e.target.checked }
+                                                : it
+                                          );
+                                          updateBlock(block.id, { checklistItems: nextItems });
+                                        }}
+                                        className="accent-amber-600 shrink-0"
+                                      />
+                                      <span
+                                        className={`truncate ${
+                                          item.checked ? 'line-through opacity-75' : ''
+                                        }`}
+                                      >
+                                        {item.label}
+                                      </span>
+                                    </label>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const nextItems = (block.checklistItems || []).filter(
+                                          (it) => it.id !== item.id
+                                        );
+                                        updateBlock(block.id, { checklistItems: nextItems });
+                                      }}
+                                      className="p-0.5 vtt-muted hover:text-red-500 shrink-0"
+                                      aria-label={`Remover ${item.label}`}
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={newChecklistLabelByBlock[block.id] || ''}
+                                  onChange={(e) =>
+                                    setNewChecklistLabelByBlock((prev) => ({
+                                      ...prev,
+                                      [block.id]: e.target.value,
+                                    }))
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      const val = (
+                                        newChecklistLabelByBlock[block.id] || ''
+                                      ).trim();
+                                      if (!val) return;
+                                      const nextItems = [
+                                        ...(block.checklistItems || []),
+                                        {
+                                          id: `chk_${Date.now().toString(36)}_${Math.random()
+                                            .toString(36)
+                                            .slice(2, 5)}`,
+                                          label: val,
+                                          checked: false,
+                                        },
+                                      ];
+                                      updateBlock(block.id, { checklistItems: nextItems });
+                                      setNewChecklistLabelByBlock((prev) => ({
+                                        ...prev,
+                                        [block.id]: '',
+                                      }));
+                                    }
+                                  }}
+                                  placeholder="Nova condição, magia ou item de caixa..."
+                                  className="flex-1 px-2 py-1 text-xs border vtt-border vtt-surface"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const val = (newChecklistLabelByBlock[block.id] || '').trim();
+                                    if (!val) return;
+                                    const nextItems = [
+                                      ...(block.checklistItems || []),
+                                      {
+                                        id: `chk_${Date.now().toString(36)}_${Math.random()
+                                          .toString(36)
+                                          .slice(2, 5)}`,
+                                        label: val,
+                                        checked: false,
+                                      },
+                                    ];
+                                    updateBlock(block.id, { checklistItems: nextItems });
+                                    setNewChecklistLabelByBlock((prev) => ({
+                                      ...prev,
+                                      [block.id]: '',
+                                    }));
+                                  }}
+                                  className="px-2.5 py-1 text-xs font-semibold border vtt-border vtt-surface hover:vtt-subtle whitespace-nowrap"
+                                >
+                                  + Caixa
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Interactive RPG Table (with Clickable Dice Formula Cells) */}
+                          {block.type === 'table' && (
+                            <div className="space-y-2 overflow-x-auto">
+                              <table className="w-full text-xs border-collapse border vtt-border">
+                                <thead>
+                                  <tr className="vtt-subtle">
+                                    {(block.tableHeaders || ['Nome', 'Rolagem', 'Notas']).map(
+                                      (hdr, colIdx) => (
+                                        <th
+                                          key={colIdx}
+                                          className="border vtt-border p-1.5 text-left"
+                                        >
+                                          <input
+                                            type="text"
+                                            value={hdr}
+                                            onChange={(e) => {
+                                              const nextHeaders = [
+                                                ...(block.tableHeaders || [
+                                                  'Nome',
+                                                  'Rolagem',
+                                                  'Notas',
+                                                ]),
+                                              ];
+                                              nextHeaders[colIdx] = e.target.value;
+                                              updateBlock(block.id, {
+                                                tableHeaders: nextHeaders,
+                                              });
+                                            }}
+                                            className="w-full font-bold bg-transparent text-[11px] uppercase tracking-wider"
+                                          />
+                                        </th>
+                                      )
+                                    )}
+                                    <th className="border vtt-border p-1 w-7" />
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {(block.tableRows || []).map((row, rowIdx) => (
+                                    <tr key={rowIdx} className="vtt-surface">
+                                      {(block.tableHeaders || ['Nome', 'Rolagem', 'Notas']).map(
+                                        (_, colIdx) => {
+                                          const cellVal = row[colIdx] || '';
+                                          const cellDice = tokenizeTextWithInlineDice(
+                                            cellVal
+                                          ).find((s) => s.type === 'roll') as
+                                            | {
+                                                type: 'roll';
+                                                formula: string;
+                                                label?: string;
+                                              }
+                                            | undefined;
+                                          return (
+                                            <td
+                                              key={colIdx}
+                                              className="border vtt-border p-1.5 align-middle"
+                                            >
+                                              <div className="flex items-center gap-1">
+                                                <input
+                                                  type="text"
+                                                  value={cellVal}
+                                                  onChange={(e) => {
+                                                    const nextRows = (
+                                                      block.tableRows || []
+                                                    ).map((r, rIdx) => {
+                                                      if (rIdx !== rowIdx) return r;
+                                                      const copy = [...r];
+                                                      copy[colIdx] = e.target.value;
+                                                      return copy;
+                                                    });
+                                                    updateBlock(block.id, {
+                                                      tableRows: nextRows,
+                                                    });
+                                                  }}
+                                                  placeholder="Texto ou 1d20+{Força}..."
+                                                  className="flex-1 min-w-[70px] bg-transparent text-xs"
+                                                />
+                                                {cellDice && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      void onRollFromSheet({
+                                                        sheetName: activeSheet.name,
+                                                        label:
+                                                          row[0]?.trim() ||
+                                                          cellDice.label ||
+                                                          block.label,
+                                                        formula: cellDice.formula,
+                                                        blocks: activeSheet.blocks,
+                                                        critMin: sheetDefaultCrit.critMin,
+                                                        critMultiplier:
+                                                          sheetDefaultCrit.critMultiplier,
+                                                        fumbleMax: sheetDefaultCrit.fumbleMax,
+                                                      })
+                                                    }
+                                                    className="px-1.5 py-0.5 text-[10px] font-mono font-semibold vtt-accent-btn inline-flex items-center gap-1 shrink-0"
+                                                    title={`Rolar ${cellDice.formula}`}
+                                                  >
+                                                    <Dices className="w-3 h-3" />
+                                                    <span>Rolar</span>
+                                                  </button>
+                                                )}
+                                              </div>
+                                            </td>
+                                          );
+                                        }
+                                      )}
+                                      <td className="border vtt-border p-1 text-center">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const nextRows = (block.tableRows || []).filter(
+                                              (_, rIdx) => rIdx !== rowIdx
+                                            );
+                                            updateBlock(block.id, { tableRows: nextRows });
+                                          }}
+                                          className="p-0.5 vtt-muted hover:text-red-500"
+                                          aria-label="Remover linha"
+                                        >
+                                          <X className="w-3 h-3" />
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const cols = (
+                                      block.tableHeaders || ['Nome', 'Rolagem', 'Notas']
+                                    ).length;
+                                    const nextRows = [
+                                      ...(block.tableRows || []),
+                                      Array.from({ length: cols }, () => ''),
+                                    ];
+                                    updateBlock(block.id, { tableRows: nextRows });
+                                  }}
+                                  className="px-2.5 py-1 text-[11px] font-semibold border vtt-border vtt-surface hover:vtt-subtle"
+                                >
+                                  + Linha
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const curHeaders = block.tableHeaders || [
+                                      'Nome',
+                                      'Rolagem',
+                                      'Notas',
+                                    ];
+                                    if (curHeaders.length >= 6) return;
+                                    const nextHeaders = [
+                                      ...curHeaders,
+                                      `Coluna ${curHeaders.length + 1}`,
+                                    ];
+                                    const nextRows = (block.tableRows || []).map((r) => [
+                                      ...r,
+                                      '',
+                                    ]);
+                                    updateBlock(block.id, {
+                                      tableHeaders: nextHeaders,
+                                      tableRows: nextRows,
+                                    });
+                                  }}
+                                  className="px-2.5 py-1 text-[11px] border vtt-border vtt-surface hover:vtt-subtle"
+                                >
+                                  + Coluna
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Callout / Highlight Box with Inline Clickable Dice */}
+                          {block.type === 'callout' && (
+                            <div
+                              className={`p-2.5 border-l-4 space-y-2 ${
+                                block.calloutTone === 'crimson'
+                                  ? 'border-l-red-500 bg-red-500/10'
+                                  : block.calloutTone === 'emerald'
+                                    ? 'border-l-emerald-500 bg-emerald-500/10'
+                                    : block.calloutTone === 'sky'
+                                      ? 'border-l-sky-500 bg-sky-500/10'
+                                      : block.calloutTone === 'neutral'
+                                        ? 'border-l-stone-400 vtt-subtle'
+                                        : 'border-l-amber-500 bg-amber-500/10'
+                              }`}
+                            >
+                              {isItemExpanded && (
+                                <div className="flex items-center gap-1.5 pb-1">
+                                  <span className="text-[10px] vtt-muted">Cor do destaque:</span>
+                                  {(
+                                    [
+                                      ['amber', 'Âmbar'],
+                                      ['crimson', 'Carmesim'],
+                                      ['emerald', 'Esmeralda'],
+                                      ['sky', 'Azul'],
+                                      ['neutral', 'Neutro'],
+                                    ] as Array<[SheetCalloutTone, string]>
+                                  ).map(([toneId, toneLabel]) => (
+                                    <button
+                                      key={toneId}
+                                      type="button"
+                                      onClick={() =>
+                                        updateBlock(block.id, { calloutTone: toneId })
+                                      }
+                                      className={`px-2 py-0.5 text-[10px] border ${
+                                        (block.calloutTone || 'amber') === toneId
+                                          ? 'vtt-accent-btn border-transparent'
+                                          : 'vtt-border vtt-surface'
+                                      }`}
+                                    >
+                                      {toneLabel}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                              <textarea
+                                value={block.text || ''}
+                                onChange={(e) => updateBlock(block.id, { text: e.target.value })}
+                                rows={2}
+                                placeholder="Destaque regras, talentos, passivas ou rolagens como [1d20 + {Força}]..."
+                                className="w-full px-2 py-1.5 text-xs border vtt-border vtt-surface/80 resize-y leading-relaxed"
+                              />
+                              {renderTextWithInlineDiceChips(block.text || '', block.label)}
+                            </div>
+                          )}
+
+                          {/* Free Document Text with Clickable Inline Dice Formulas */}
                           {block.type === 'text' && (
-                            <textarea
-                              value={block.text || ''}
-                              onChange={(e) => updateBlock(block.id, { text: e.target.value })}
-                              rows={isA4View ? 4 : 3}
-                              placeholder="Escreva habilidades, equipamentos, magias ou anotações..."
-                              className="w-full px-2.5 py-2 text-xs border vtt-border vtt-surface resize-y leading-relaxed"
-                            />
+                            <div className="space-y-1.5">
+                              <textarea
+                                value={block.text || ''}
+                                onChange={(e) => updateBlock(block.id, { text: e.target.value })}
+                                rows={isA4View ? 4 : 3}
+                                placeholder="Escreva habilidades, história ou insira fórmulas como [1d20 + {Força}] ou 2d6 + 3 para criar botões de rolagem..."
+                                className="w-full px-2.5 py-2 text-xs border vtt-border vtt-surface resize-y leading-relaxed"
+                              />
+                              {renderTextWithInlineDiceChips(block.text || '', block.label)}
+                            </div>
                           )}
                         </div>
                       );
@@ -2389,16 +3335,17 @@ export function CharacterSheetPanel({
           })}
         </div>
 
-        {/* Collapsible Add Block Sub-menu */}
-        <div className="border-t vtt-border pt-3 space-y-2">
+        {/* Collapsible Add Block Sub-menu (Quest Portal Document & RPG Widgets) */}
+        <div className="border-t vtt-border pt-3 space-y-2.5">
           <button
             type="button"
             onClick={() => setShowAddBlockMenu((v) => !v)}
-            className="w-full py-2 px-3 text-xs font-semibold border vtt-border vtt-surface hover:vtt-subtle flex items-center justify-between"
+            className="w-full py-2.5 px-3 text-xs font-semibold border vtt-border vtt-surface hover:vtt-subtle flex items-center justify-between"
           >
             <span className="flex items-center gap-1.5">
               <Plus className="w-3.5 h-3.5 vtt-accent-text" />
-              Adicionar bloco na ficha
+              Adicionar elemento ou widget na ficha
+              {activeSectionTab !== 'all' ? ` (em ${activeSectionTab})` : ''}
             </span>
             {showAddBlockMenu ? (
               <ChevronDown className="w-3.5 h-3.5" />
@@ -2408,42 +3355,97 @@ export function CharacterSheetPanel({
           </button>
 
           {showAddBlockMenu && (
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => addBlock('item')}
-                className="py-2 px-2.5 text-xs font-semibold border vtt-border vtt-surface hover:vtt-subtle flex items-center justify-center gap-1.5"
-              >
-                <Swords className="w-3.5 h-3.5 vtt-accent-text" /> + Item com Rolagem
-              </button>
-              <button
-                type="button"
-                onClick={() => addBlock('attribute')}
-                className="py-2 px-2.5 text-xs border vtt-border vtt-surface hover:opacity-80 flex items-center justify-center gap-1.5"
-              >
-                <Plus className="w-3.5 h-3.5" /> + Atributo
-              </button>
-              <button
-                type="button"
-                onClick={() => addBlock('bar')}
-                className="py-2 px-2.5 text-xs border vtt-border vtt-surface hover:opacity-80 flex items-center justify-center gap-1.5"
-              >
-                <Plus className="w-3.5 h-3.5" /> + Barra (Vida/Mana)
-              </button>
-              <button
-                type="button"
-                onClick={() => addBlock('counter')}
-                className="py-2 px-2.5 text-xs border vtt-border vtt-surface hover:opacity-80 flex items-center justify-center gap-1.5"
-              >
-                <Plus className="w-3.5 h-3.5" /> + Contador / Munição
-              </button>
-              <button
-                type="button"
-                onClick={() => addBlock('text')}
-                className="col-span-2 py-2 px-2.5 text-xs border vtt-border vtt-surface hover:opacity-80 flex items-center justify-center gap-1.5"
-              >
-                <Plus className="w-3.5 h-3.5" /> + Bloco de Texto / Notas
-              </button>
+            <div className="p-3 border vtt-border vtt-canvas space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider vtt-muted">
+                  Inserir na aba / seção:
+                </span>
+                <input
+                  type="text"
+                  value={
+                    addBlockTargetSection ||
+                    (activeSectionTab !== 'all' ? activeSectionTab : '')
+                  }
+                  onChange={(e) => setAddBlockTargetSection(e.target.value)}
+                  placeholder="Automático (ou digite nome da seção)..."
+                  className="px-2 py-1 text-xs border vtt-border vtt-surface w-48"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => addBlock('item')}
+                  className="py-2 px-2.5 text-xs font-semibold border vtt-border vtt-surface hover:vtt-subtle flex items-center justify-start gap-1.5 text-left"
+                >
+                  <Swords className="w-3.5 h-3.5 vtt-accent-text shrink-0" />
+                  <span>+ Botão de Rolagem / Ação</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addBlock('attribute')}
+                  className="py-2 px-2.5 text-xs font-semibold border vtt-border vtt-surface hover:vtt-subtle flex items-center justify-start gap-1.5 text-left"
+                >
+                  <Sparkles className="w-3.5 h-3.5 vtt-accent-text shrink-0" />
+                  <span>+ Atributo / Mod. Dinâmico</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addBlock('bar')}
+                  className="py-2 px-2.5 text-xs border vtt-border vtt-surface hover:vtt-subtle flex items-center justify-start gap-1.5 text-left"
+                >
+                  <Plus className="w-3.5 h-3.5 vtt-accent-text shrink-0" />
+                  <span>+ Barra (Vida / Mana / SAN)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addBlock('checklist')}
+                  className="py-2 px-2.5 text-xs border vtt-border vtt-surface hover:vtt-subtle flex items-center justify-start gap-1.5 text-left"
+                >
+                  <Check className="w-3.5 h-3.5 vtt-accent-text shrink-0" />
+                  <span>+ Caixas de Seleção / Slots</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addBlock('counter')}
+                  className="py-2 px-2.5 text-xs border vtt-border vtt-surface hover:vtt-subtle flex items-center justify-start gap-1.5 text-left"
+                >
+                  <Plus className="w-3.5 h-3.5 vtt-accent-text shrink-0" />
+                  <span>+ Contador / Munição</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addBlock('table')}
+                  className="py-2 px-2.5 text-xs border vtt-border vtt-surface hover:vtt-subtle flex items-center justify-start gap-1.5 text-left"
+                >
+                  <Layers className="w-3.5 h-3.5 vtt-accent-text shrink-0" />
+                  <span>+ Tabela Interativa</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addBlock('callout')}
+                  className="py-2 px-2.5 text-xs border vtt-border vtt-surface hover:vtt-subtle flex items-center justify-start gap-1.5 text-left"
+                >
+                  <Zap className="w-3.5 h-3.5 vtt-accent-text shrink-0" />
+                  <span>+ Caixa de Destaque</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addBlock('divider')}
+                  className="py-2 px-2.5 text-xs border vtt-border vtt-surface hover:vtt-subtle flex items-center justify-start gap-1.5 text-left"
+                >
+                  <Minus className="w-3.5 h-3.5 vtt-accent-text shrink-0" />
+                  <span>+ Divisor de Subseção</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addBlock('text')}
+                  className="col-span-2 py-2 px-2.5 text-xs border vtt-border vtt-surface hover:vtt-subtle flex items-center justify-center gap-1.5"
+                >
+                  <FileText className="w-3.5 h-3.5 vtt-accent-text shrink-0" />
+                  <span>+ Texto & Notas com Fórmulas Clicáveis</span>
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -2462,11 +3464,26 @@ export function CharacterSheetPanel({
           aria-label="Selecionar ficha"
         >
           {sheets.length === 0 && <option value="">Nenhuma ficha criada</option>}
-          {sheets.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name} {s.templateId ? `· ${s.templateId}` : ''}
-            </option>
-          ))}
+          {sheets.map((s) => {
+            const visLabel =
+              s.visibility === 'claimable'
+                ? ' [Reivindicável]'
+                : s.visibility === 'public'
+                  ? ' [Pública]'
+                  : s.visibility === 'gm_hidden'
+                    ? ' [Oculta]'
+                    : '';
+            const ownerSuffix =
+              s.ownerName && s.ownerUid !== currentUserUid ? ` (${s.ownerName})` : '';
+            return (
+              <option key={s.id} value={s.id}>
+                {s.name}
+                {s.templateId ? ` · ${s.templateId}` : ''}
+                {visLabel}
+                {ownerSuffix}
+              </option>
+            );
+          })}
         </select>
         {activeSheet && onProjectToTv && (
           <button
@@ -2492,7 +3509,10 @@ export function CharacterSheetPanel({
         )}
         <button
           type="button"
-          onClick={() => setShowNewDrawer((v) => !v)}
+          onClick={() => {
+            setNewCreationTab('scratch');
+            setShowNewDrawer((v) => !v);
+          }}
           className="px-2.5 py-2 text-xs font-semibold vtt-accent-btn flex items-center gap-1 whitespace-nowrap shrink-0"
         >
           <Plus className="w-3.5 h-3.5" />
@@ -2500,89 +3520,513 @@ export function CharacterSheetPanel({
         </button>
       </div>
 
-      {/* Universal Custom RPG Sheet Builder, Shareable Templates & PDF Importer Drawer */}
+      {/* Universal Custom RPG Sheet Builder, Personal Vault, Shareable Templates & PDF Importer Drawer */}
       {showNewDrawer && (
-        <div className="p-4 border-b vtt-border vtt-canvas space-y-4 overflow-y-auto max-h-[80vh]">
-          {/* Option 0: Shareable Campaign & Personal System Templates */}
-          <div className="border vtt-border vtt-surface p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5 vtt-accent-text shrink-0" />
-                <p className="text-xs font-bold font-typewriter">
-                  Modelos Prontos da Mesa & Sistemas Salvos
-                </p>
-              </div>
+        <div className="p-3.5 border-b vtt-border vtt-canvas space-y-3 overflow-y-auto max-h-[82vh]">
+          {/* Clean 4-Tab Bar (Default: Criar do Zero) */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1 overflow-x-auto pb-0.5 flex-1">
               <button
                 type="button"
-                onClick={() => setShowImportTemplateBox((v) => !v)}
-                className="px-2 py-1 text-[11px] border vtt-border vtt-canvas flex items-center gap-1 whitespace-nowrap"
+                onClick={() => setNewCreationTab('scratch')}
+                className={`px-2.5 py-1.5 text-[11px] font-semibold border whitespace-nowrap flex items-center gap-1 ${
+                  newCreationTab === 'scratch'
+                    ? 'vtt-accent-btn border-transparent'
+                    : 'vtt-border vtt-surface vtt-muted hover:opacity-100'
+                }`}
               >
-                <Upload className="w-3 h-3" />
-                {showImportTemplateBox ? 'Fechar importação' : 'Importar código / .json'}
+                <Plus className="w-3 h-3" />
+                <span>Criar do Zero</span>
+              </button>
+              {!isOutOfSessionVault && (
+                <button
+                  type="button"
+                  onClick={() => setNewCreationTab('personal')}
+                  className={`px-2.5 py-1.5 text-[11px] font-semibold border whitespace-nowrap flex items-center gap-1 ${
+                    newCreationTab === 'personal'
+                      ? 'vtt-accent-btn border-transparent'
+                      : 'vtt-border vtt-surface vtt-muted hover:opacity-100'
+                  }`}
+                >
+                  <BookmarkPlus className="w-3 h-3" />
+                  <span>Meus Personagens ({personalCharacters.length})</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setNewCreationTab('templates')}
+                className={`px-2.5 py-1.5 text-[11px] font-semibold border whitespace-nowrap flex items-center gap-1 ${
+                  newCreationTab === 'templates'
+                    ? 'vtt-accent-btn border-transparent'
+                    : 'vtt-border vtt-surface vtt-muted hover:opacity-100'
+                }`}
+              >
+                <Layers className="w-3 h-3" />
+                <span>
+                  Modelos ({campaignTemplates.length + dedupedLocalTemplates.length})
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setNewCreationTab('pdf')}
+                className={`px-2.5 py-1.5 text-[11px] font-semibold border whitespace-nowrap flex items-center gap-1 ${
+                  newCreationTab === 'pdf'
+                    ? 'vtt-accent-btn border-transparent'
+                    : 'vtt-border vtt-surface vtt-muted hover:opacity-100'
+                }`}
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>Ler PDF</span>
               </button>
             </div>
+            <button
+              type="button"
+              onClick={() => setShowNewDrawer(false)}
+              className="p-1.5 border vtt-border vtt-surface vtt-muted hover:opacity-100 shrink-0"
+              aria-label="Fechar"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
 
-            {showImportTemplateBox && (
-              <div className="p-2.5 border vtt-border vtt-canvas space-y-2">
-                <p className="text-[11px] vtt-muted leading-snug">
-                  Cole um código <span className="font-mono">FOLIO-TPL:...</span> recebido de outro mestre ou carregue um arquivo <span className="font-mono">.json</span>.
-                </p>
-                <textarea
-                  value={importTemplateText}
-                  onChange={(e) => setImportTemplateText(e.target.value)}
-                  rows={3}
-                  placeholder="Cole aqui o código FOLIO-TPL:... ou JSON do modelo"
-                  className="w-full px-2.5 py-1.5 text-[11px] font-mono border vtt-border vtt-surface resize-y"
-                />
-                {onSaveCampaignTemplate && (
-                  <label className="flex items-center gap-2 text-[11px] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={importShareWithCampaign}
-                      onChange={(e) => setImportShareWithCampaign(e.target.checked)}
-                      className="accent-amber-600"
-                    />
-                    <span>Também compartilhar com os jogadores desta campanha</span>
-                  </label>
-                )}
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <label className="px-2.5 py-1 text-[11px] border vtt-border vtt-surface cursor-pointer flex items-center gap-1 whitespace-nowrap">
-                    <FileUp className="w-3 h-3" />
-                    Carregar .json
-                    <input
-                      type="file"
-                      accept="application/json,.json"
-                      className="hidden"
-                      onChange={(e) => {
-                        void handleImportTemplateJsonFile(e.target.files?.[0]);
-                        e.target.value = '';
-                      }}
-                    />
-                  </label>
+          {/* TAB 1 (DEFAULT): CRIAR DO ZERO */}
+          {newCreationTab === 'scratch' && (
+            <form onSubmit={handleCreateBlank} className="space-y-3 border vtt-border vtt-surface p-3.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <p className="text-xs font-bold font-typewriter">
+                    Criar Ficha do Zero (Editor Visual Personalizável)
+                  </p>
+                  <p className="text-[11px] vtt-muted leading-snug">
+                    Monte sua ficha livremente bloco a bloco, com abas próprias, fórmulas clicáveis e vínculo com a mesa.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-semibold">Nome do Personagem *</span>
+                  <input
+                    type="text"
+                    required
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    maxLength={100}
+                    placeholder="Ex: Kaelen, Investigador..."
+                    className="w-full px-3 py-2 text-xs border vtt-border vtt-canvas"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-semibold">Sistema ou Subtítulo</span>
+                  <input
+                    type="text"
+                    value={newSystem}
+                    onChange={(e) => setNewSystem(e.target.value)}
+                    maxLength={80}
+                    placeholder="Ex: Sistema Próprio, Ordem, D&D..."
+                    className="w-full px-3 py-2 text-xs border vtt-border vtt-canvas"
+                  />
+                </label>
+              </div>
+
+              {/* Scratch Mode Switcher: Em Branco (Do Zero) vs. Com Estrutura Base */}
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-semibold block">Ponto de Partida</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   <button
                     type="button"
-                    disabled={!importTemplateText.trim()}
-                    onClick={() => void handleImportTemplateSubmit()}
-                    className="px-3 py-1 text-xs font-semibold vtt-accent-btn disabled:opacity-50 whitespace-nowrap"
+                    onClick={() => setScratchStructureMode('empty')}
+                    className={`p-2.5 text-left border transition-colors ${
+                      scratchStructureMode === 'empty'
+                        ? 'vtt-accent-btn border-transparent'
+                        : 'vtt-canvas vtt-border'
+                    }`}
                   >
-                    Importar Modelo
+                    <p className="text-xs font-semibold">Em Branco (Criar do Zero)</p>
+                    <p
+                      className={`text-[10px] leading-snug ${
+                        scratchStructureMode === 'empty' ? 'opacity-90' : 'vtt-muted'
+                      }`}
+                    >
+                      Cria suas abas personalizadas para você adicionar cada bloco, texto, tabela e atributo do seu jeito.
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScratchStructureMode('guided')}
+                    className={`p-2.5 text-left border transition-colors ${
+                      scratchStructureMode === 'guided'
+                        ? 'vtt-accent-btn border-transparent'
+                        : 'vtt-canvas vtt-border'
+                    }`}
+                  >
+                    <p className="text-xs font-semibold">Com Atributos Pré-Configurados</p>
+                    <p
+                      className={`text-[10px] leading-snug ${
+                        scratchStructureMode === 'guided' ? 'opacity-90' : 'vtt-muted'
+                      }`}
+                    >
+                      Inicia já com atributos roláveis e tipo de dado principal (d20, d100, pool de dados).
+                    </p>
                   </button>
                 </div>
               </div>
-            )}
 
-            {campaignTemplates.length === 0 && dedupedLocalTemplates.length === 0 ? (
-              <p className="text-[11px] vtt-muted leading-relaxed">
-                Nenhum modelo salvo ainda. Monte uma ficha completa com fórmulas e clique em <strong>Salvar Modelo</strong> para que todos os jogadores criem fichas prontas em 1 clique.
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {campaignTemplates.map((tpl) => {
-                  const canDelete =
-                    Boolean(onDeleteCampaignTemplate) &&
-                    (canManageCampaignTemplates ||
-                      (Boolean(currentUserUid) && tpl.creatorUid === currentUserUid));
-                  return (
+              {scratchStructureMode === 'empty' ? (
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-semibold">
+                    Abas / Seções Iniciais da Ficha (separadas por vírgula)
+                  </span>
+                  <input
+                    type="text"
+                    value={scratchSectionsCsv}
+                    onChange={(e) => setScratchSectionsCsv(e.target.value)}
+                    placeholder="Atributos, Combate, Inventário, História"
+                    className="w-full px-3 py-2 text-xs border vtt-border vtt-canvas"
+                  />
+                  <span className="text-[10px] vtt-muted block">
+                    Você poderá criar novas abas, renomear categorias e adicionar widgets a qualquer momento.
+                  </span>
+                </label>
+              ) : (
+                <div className="space-y-2.5 pt-1">
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-semibold block">
+                      Como funcionam os dados do seu sistema?
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {SYSTEM_DICE_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            setNewSystemPreset(preset.id);
+                            if (preset.id === '1d100') {
+                              setNewAttrsCsv('Força, Destreza, Inteligência, Poder, Investigação');
+                            }
+                          }}
+                          className={`p-2 text-left border transition-colors ${
+                            newSystemPreset === preset.id
+                              ? 'vtt-accent-btn border-transparent'
+                              : 'vtt-canvas vtt-border'
+                          }`}
+                        >
+                          <p className="text-[11px] font-semibold">{preset.label}</p>
+                          <p
+                            className={`text-[10px] truncate ${
+                              newSystemPreset === preset.id ? 'opacity-90' : 'vtt-muted'
+                            }`}
+                          >
+                            {preset.shortDesc}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold">
+                      Atributos iniciais (separados por vírgula)
+                    </span>
+                    <input
+                      type="text"
+                      value={newAttrsCsv}
+                      onChange={(e) => setNewAttrsCsv(e.target.value)}
+                      placeholder="Força, Agilidade, Intelecto, Vigor, Presença"
+                      className="w-full px-3 py-2 text-xs border vtt-border vtt-canvas"
+                    />
+                  </label>
+                </div>
+              )}
+
+              {/* Visibility & Player Binding (when inside a campaign session) */}
+              {!isOutOfSessionVault && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t vtt-border">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold">Visibilidade da Ficha</span>
+                    <select
+                      value={newInitialVisibility}
+                      onChange={(e) =>
+                        setNewInitialVisibility(e.target.value as SheetVisibility)
+                      }
+                      className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-canvas"
+                    >
+                      <option value="private">Privada (Só Dono e Mestre)</option>
+                      <option value="public">Pública para o Grupo</option>
+                      {isGM && (
+                        <option value="claimable">
+                          Reivindicável (Claimable — Jogadores podem pegar)
+                        </option>
+                      )}
+                      {isGM && (
+                        <option value="gm_hidden">Oculta (Somente Mestre / NPC Secreto)</option>
+                      )}
+                    </select>
+                  </label>
+
+                  {isGM && campaignMembers.length > 0 && (
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-semibold">Vincular a Jogador</span>
+                      <select
+                        value={newAssignedPlayerUid}
+                        onChange={(e) => setNewAssignedPlayerUid(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-canvas"
+                      >
+                        <option value="">Mestre / Sem vínculo fixo</option>
+                        {campaignMembers.map((m) => (
+                          <option key={m.uid} value={m.uid}>
+                            {m.displayName} ({m.role === 'gm' ? 'Mestre' : 'Jogador'})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                {activeSheet ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleDuplicateCurrent()}
+                    className="px-3 py-1.5 text-xs border vtt-border vtt-canvas flex items-center gap-1.5"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    Duplicar ficha atual
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowNewDrawer(false)}
+                    className="px-3 py-1.5 text-xs border vtt-border"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!newName.trim() || importingPdf}
+                    className="px-4 py-1.5 text-xs font-semibold vtt-accent-btn disabled:opacity-50"
+                  >
+                    {scratchStructureMode === 'empty'
+                      ? 'Criar Ficha do Zero'
+                      : 'Criar com Estrutura'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {/* TAB 2: MEUS PERSONAGENS (OUT-OF-SESSION VAULT) */}
+          {newCreationTab === 'personal' && !isOutOfSessionVault && (
+            <div className="border vtt-border vtt-surface p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold font-typewriter">
+                    Meus Personagens (Criados Fora da Sessão)
+                  </p>
+                  <p className="text-[11px] vtt-muted leading-snug">
+                    Traga personagens que você criou no Lobby ou salvou de outras campanhas direto para esta sessão.
+                  </p>
+                </div>
+              </div>
+
+              {personalCharacters.length === 0 ? (
+                <div className="p-4 border vtt-border vtt-canvas text-center space-y-1.5">
+                  <p className="text-xs font-semibold">Nenhum personagem salvo fora de sessão</p>
+                  <p className="text-[11px] vtt-muted">
+                    Você pode criar personagens no Lobby antes da sessão começar ou clicar em{' '}
+                    <strong>Salvar em Meus Personagens</strong> em qualquer ficha ativa.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {personalCharacters.map((char) => (
+                    <div
+                      key={char.id}
+                      className="p-2.5 border vtt-border vtt-canvas flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold truncate">{char.name}</p>
+                        <p className="text-[10px] vtt-muted truncate">
+                          {char.subtitle || 'Sem classe'} · {char.templateId || 'Sistema Livre'} ·{' '}
+                          {char.blocks.length} elementos
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleImportPersonalCharacterToSession(char)}
+                        className="px-3 py-1.5 text-[11px] font-semibold vtt-accent-btn whitespace-nowrap shrink-0"
+                      >
+                        Trazer para a Mesa
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: MODELOS PRONTOS & TEMPLATES COMPARTILHÁVEIS */}
+          {newCreationTab === 'templates' && (
+            <div className="border vtt-border vtt-surface p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 vtt-accent-text shrink-0" />
+                  <p className="text-xs font-bold font-typewriter">
+                    Modelos Prontos da Mesa & Sistemas Salvos
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowImportTemplateBox((v) => !v)}
+                  className="px-2 py-1 text-[11px] border vtt-border vtt-canvas flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Upload className="w-3 h-3" />
+                  {showImportTemplateBox ? 'Fechar importação' : 'Importar código / .json'}
+                </button>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-[10px] font-semibold vtt-muted">
+                  Nome do Personagem ao usar modelo (opcional)
+                </span>
+                <input
+                  type="text"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  maxLength={100}
+                  placeholder="Deixe em branco para usar o nome padrão do modelo..."
+                  className="w-full px-2.5 py-1.5 text-xs border vtt-border vtt-canvas"
+                />
+              </label>
+
+              {showImportTemplateBox && (
+                <div className="p-2.5 border vtt-border vtt-canvas space-y-2">
+                  <p className="text-[11px] vtt-muted leading-snug">
+                    Cole um código <span className="font-mono">FOLIO-TPL:...</span> recebido de outro usuário ou carregue um arquivo <span className="font-mono">.json</span>.
+                  </p>
+                  <textarea
+                    value={importTemplateText}
+                    onChange={(e) => setImportTemplateText(e.target.value)}
+                    rows={3}
+                    placeholder="Cole aqui o código FOLIO-TPL:... ou JSON do modelo"
+                    className="w-full px-2.5 py-1.5 text-[11px] font-mono border vtt-border vtt-surface resize-y"
+                  />
+                  {onSaveCampaignTemplate && (
+                    <label className="flex items-center gap-2 text-[11px] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={importShareWithCampaign}
+                        onChange={(e) => setImportShareWithCampaign(e.target.checked)}
+                        className="accent-amber-600"
+                      />
+                      <span>Também compartilhar com os jogadores desta campanha</span>
+                    </label>
+                  )}
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label className="px-2.5 py-1 text-[11px] border vtt-border vtt-surface cursor-pointer flex items-center gap-1 whitespace-nowrap">
+                      <FileUp className="w-3 h-3" />
+                      Carregar .json
+                      <input
+                        type="file"
+                        accept="application/json,.json"
+                        className="hidden"
+                        onChange={(e) => {
+                          void handleImportTemplateJsonFile(e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={!importTemplateText.trim()}
+                      onClick={() => void handleImportTemplateSubmit()}
+                      className="px-3 py-1 text-xs font-semibold vtt-accent-btn disabled:opacity-50 whitespace-nowrap"
+                    >
+                      Importar Modelo
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {campaignTemplates.length === 0 && dedupedLocalTemplates.length === 0 ? (
+                <p className="text-[11px] vtt-muted leading-relaxed">
+                  Nenhum modelo salvo ainda. Monte uma ficha do zero e clique em <strong>Virar Template</strong> na barra da ficha para transformá-la em um modelo reutilizável.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {campaignTemplates.map((tpl) => {
+                    const canDelete =
+                      Boolean(onDeleteCampaignTemplate) &&
+                      (canManageCampaignTemplates ||
+                        (Boolean(currentUserUid) && tpl.creatorUid === currentUserUid));
+                    return (
+                      <div
+                        key={tpl.id}
+                        className="p-2.5 border vtt-border vtt-canvas flex flex-col gap-1.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold truncate">{tpl.name}</p>
+                            <p className="text-[10px] vtt-muted truncate">
+                              Da campanha · {tpl.systemName} · por {tpl.creatorName} ·{' '}
+                              {tpl.blocks.length} blocos
+                            </p>
+                            {tpl.description && (
+                              <p className="text-[10px] vtt-muted mt-0.5 line-clamp-2">
+                                {tpl.description}
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyTemplateCode(tpl)}
+                              className="p-1.5 border vtt-border vtt-surface vtt-muted hover:opacity-100"
+                              title="Copiar código para outra campanha"
+                            >
+                              {copiedTemplateId === tpl.id ? (
+                                <Check className="w-3 h-3 text-emerald-500" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadTemplateJson(tpl)}
+                              className="p-1.5 border vtt-border vtt-surface vtt-muted hover:opacity-100"
+                              title="Baixar arquivo .json do template"
+                            >
+                              <Download className="w-3 h-3" />
+                            </button>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => void onDeleteCampaignTemplate?.(tpl.id)}
+                                className="p-1.5 border vtt-border vtt-surface vtt-muted hover:text-red-500"
+                                title="Remover modelo da campanha"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={creatingFromTemplateId === tpl.id}
+                              onClick={() => void handleCreateSheetFromTemplate(tpl)}
+                              className="px-2.5 py-1 text-[11px] font-semibold vtt-accent-btn disabled:opacity-50 whitespace-nowrap"
+                            >
+                              {creatingFromTemplateId === tpl.id ? 'Criando...' : 'Usar modelo'}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {dedupedLocalTemplates.map((tpl) => (
                     <div
                       key={tpl.id}
                       className="p-2.5 border vtt-border vtt-canvas flex flex-col gap-1.5"
@@ -2591,8 +4035,7 @@ export function CharacterSheetPanel({
                         <div className="min-w-0">
                           <p className="text-xs font-bold truncate">{tpl.name}</p>
                           <p className="text-[10px] vtt-muted truncate">
-                            Da campanha · {tpl.systemName} · por {tpl.creatorName} ·{' '}
-                            {tpl.blocks.length} blocos
+                            Biblioteca pessoal · {tpl.systemName} · {tpl.blocks.length} blocos
                           </p>
                           {tpl.description && (
                             <p className="text-[10px] vtt-muted mt-0.5 line-clamp-2">
@@ -2601,6 +4044,16 @@ export function CharacterSheetPanel({
                           )}
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
+                          {onSaveCampaignTemplate && (
+                            <button
+                              type="button"
+                              onClick={() => void handlePublishLocalToCampaign(tpl)}
+                              className="p-1.5 border vtt-border vtt-surface vtt-muted hover:opacity-100"
+                              title="Compartilhar este modelo com todos os jogadores desta campanha"
+                            >
+                              <Share2 className="w-3 h-3" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => void handleCopyTemplateCode(tpl)}
@@ -2613,16 +4066,22 @@ export function CharacterSheetPanel({
                               <Copy className="w-3 h-3" />
                             )}
                           </button>
-                          {canDelete && (
-                            <button
-                              type="button"
-                              onClick={() => void onDeleteCampaignTemplate?.(tpl.id)}
-                              className="p-1.5 border vtt-border vtt-surface vtt-muted hover:text-red-500"
-                              title="Remover modelo da campanha"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadTemplateJson(tpl)}
+                            className="p-1.5 border vtt-border vtt-surface vtt-muted hover:opacity-100"
+                            title="Baixar arquivo .json do template"
+                          >
+                            <Download className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setLocalTemplates(deleteLocalCustomTemplate(tpl.id))}
+                            className="p-1.5 border vtt-border vtt-surface vtt-muted hover:text-red-500"
+                            title="Remover da biblioteca pessoal"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
                           <button
                             type="button"
                             disabled={creatingFromTemplateId === tpl.id}
@@ -2634,209 +4093,51 @@ export function CharacterSheetPanel({
                         </div>
                       </div>
                     </div>
-                  );
-                })}
-
-                {dedupedLocalTemplates.map((tpl) => (
-                  <div
-                    key={tpl.id}
-                    className="p-2.5 border vtt-border vtt-canvas flex flex-col gap-1.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold truncate">{tpl.name}</p>
-                        <p className="text-[10px] vtt-muted truncate">
-                          Biblioteca pessoal · {tpl.systemName} · {tpl.blocks.length} blocos
-                        </p>
-                        {tpl.description && (
-                          <p className="text-[10px] vtt-muted mt-0.5 line-clamp-2">
-                            {tpl.description}
-                          </p>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        {onSaveCampaignTemplate && (
-                          <button
-                            type="button"
-                            onClick={() => void handlePublishLocalToCampaign(tpl)}
-                            className="p-1.5 border vtt-border vtt-surface vtt-muted hover:opacity-100"
-                            title="Compartilhar este modelo com todos os jogadores desta campanha"
-                          >
-                            <Share2 className="w-3 h-3" />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => void handleCopyTemplateCode(tpl)}
-                          className="p-1.5 border vtt-border vtt-surface vtt-muted hover:opacity-100"
-                          title="Copiar código para outra campanha"
-                        >
-                          {copiedTemplateId === tpl.id ? (
-                            <Check className="w-3 h-3 text-emerald-500" />
-                          ) : (
-                            <Copy className="w-3 h-3" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setLocalTemplates(deleteLocalCustomTemplate(tpl.id))}
-                          className="p-1.5 border vtt-border vtt-surface vtt-muted hover:text-red-500"
-                          title="Remover da biblioteca pessoal"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={creatingFromTemplateId === tpl.id}
-                          onClick={() => void handleCreateSheetFromTemplate(tpl)}
-                          className="px-2.5 py-1 text-[11px] font-semibold vtt-accent-btn disabled:opacity-50 whitespace-nowrap"
-                        >
-                          {creatingFromTemplateId === tpl.id ? 'Criando...' : 'Usar modelo'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Option 1: Smart Custom RPG System Sheet Builder */}
-          <form onSubmit={handleCreateBlank} className="space-y-3 border vtt-border vtt-surface p-3.5">
-            <p className="text-xs font-bold font-typewriter">
-              Criar Ficha de Sistema Personalizado
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input
-                type="text"
-                required
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                maxLength={100}
-                placeholder="Nome do personagem"
-                className="w-full px-3 py-2 text-xs border vtt-border vtt-canvas"
-              />
-              <input
-                type="text"
-                value={newSystem}
-                onChange={(e) => setNewSystem(e.target.value)}
-                maxLength={80}
-                placeholder="Nome do sistema (ex: Meu RPG)"
-                className="w-full px-3 py-2 text-xs border vtt-border vtt-canvas"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <span className="text-[11px] font-semibold block">
-                Como funcionam os dados do seu sistema?
-              </span>
-              <div className="grid grid-cols-2 gap-1.5">
-                {SYSTEM_DICE_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => {
-                      setNewSystemPreset(preset.id);
-                      if (preset.id === '1d100') {
-                        setNewAttrsCsv('Força, Destreza, Inteligência, Poder, Investigação');
-                      }
-                    }}
-                    className={`p-2 text-left border transition-colors ${
-                      newSystemPreset === preset.id
-                        ? 'vtt-accent-btn border-transparent'
-                        : 'vtt-canvas vtt-border'
-                    }`}
-                  >
-                    <p className="text-[11px] font-semibold">{preset.label}</p>
-                    <p
-                      className={`text-[10px] truncate ${
-                        newSystemPreset === preset.id ? 'opacity-90' : 'vtt-muted'
-                      }`}
-                    >
-                      {preset.shortDesc}
-                    </p>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <label className="block space-y-1">
-              <span className="text-[11px] font-semibold">
-                Atributos iniciais (separados por vírgula)
-              </span>
-              <input
-                type="text"
-                value={newAttrsCsv}
-                onChange={(e) => setNewAttrsCsv(e.target.value)}
-                placeholder="Força, Agilidade, Intelecto, Vigor, Presença"
-                className="w-full px-3 py-2 text-xs border vtt-border vtt-canvas"
-              />
-            </label>
-
-            <div className="flex items-center justify-between gap-2 pt-1">
-              {activeSheet ? (
-                <button
-                  type="button"
-                  onClick={() => void handleDuplicateCurrent()}
-                  className="px-3 py-1.5 text-xs border vtt-border vtt-canvas flex items-center gap-1.5"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  Duplicar atual
-                </button>
-              ) : (
-                <span />
+                  ))}
+                </div>
               )}
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowNewDrawer(false)}
-                  className="px-3 py-1.5 text-xs border vtt-border"
-                >
-                  Fechar
-                </button>
-                <button
-                  type="submit"
-                  disabled={!newName.trim() || importingPdf}
-                  className="px-4 py-1.5 text-xs font-semibold vtt-accent-btn disabled:opacity-50"
-                >
-                  Criar ficha pronta
-                </button>
-              </div>
             </div>
-          </form>
+          )}
 
-          {/* Option 2: Smart PDF Import */}
-          <div className="border vtt-border vtt-surface p-3 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 vtt-accent-text shrink-0" />
-                <span className="text-xs font-semibold">Ou importar PDF (auto-montar)</span>
+          {/* TAB 4: LER PDF (AUTO-MONTAR) */}
+          {newCreationTab === 'pdf' && (
+            <div className="border vtt-border vtt-surface p-4 space-y-2.5">
+              <div className="flex items-start justify-between gap-3 flex-wrap">
+                <div className="space-y-1 max-w-sm">
+                  <p className="text-xs font-bold font-typewriter flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 vtt-accent-text shrink-0" />
+                    Gerar Ficha Automaticamente Lendo PDF
+                  </p>
+                  <p className="text-[11px] vtt-muted leading-relaxed">
+                    Envie uma ficha em PDF de qualquer sistema. O leitor extrai automaticamente atributos, perícias e barras de vida para você jogar imediatamente.
+                  </p>
+                </div>
+                <label className="py-2 px-3.5 text-xs font-semibold vtt-accent-btn cursor-pointer flex items-center gap-1.5 whitespace-nowrap">
+                  {importingPdf ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>{importStatus || 'Lendo PDF...'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <FileUp className="w-3.5 h-3.5" />
+                      <span>Escolher PDF da Ficha</span>
+                    </>
+                  )}
+                  <input
+                    type="file"
+                    accept="application/pdf"
+                    className="hidden"
+                    disabled={importingPdf}
+                    onChange={(e) => {
+                      void handleSmartPdfImport(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
               </div>
-              <label className="py-1.5 px-3 text-xs font-semibold border vtt-border vtt-canvas hover:vtt-subtle cursor-pointer flex items-center gap-1.5 whitespace-nowrap">
-                {importingPdf ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>{importStatus || 'Lendo...'}</span>
-                  </>
-                ) : (
-                  <>
-                    <FileUp className="w-3.5 h-3.5" />
-                    <span>Escolher PDF</span>
-                  </>
-                )}
-                <input
-                  type="file"
-                  accept="application/pdf"
-                  className="hidden"
-                  disabled={importingPdf}
-                  onChange={(e) => {
-                    void handleSmartPdfImport(e.target.files?.[0]);
-                    e.target.value = '';
-                  }}
-                />
-              </label>
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -2845,18 +4146,21 @@ export function CharacterSheetPanel({
         <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-4">
           <FileText className="w-8 h-8 vtt-muted" />
           <div className="space-y-1.5 max-w-xs">
-            <p className="text-sm font-bold font-typewriter">Fichas Universais</p>
+            <p className="text-sm font-bold font-typewriter">Editor Visual de Fichas</p>
             <p className="text-xs vtt-muted leading-relaxed">
-              Crie fichas para qualquer sistema personalizado com itens que rolam automaticamente com base nos seus atributos, ou importe um PDF.
+              Crie fichas do zero organizando abas, textos com fórmulas clicáveis, modificadores dinâmicos e tabelas, ou importe um PDF.
             </p>
           </div>
           <div className="flex flex-col sm:flex-row items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowNewDrawer(true)}
+              onClick={() => {
+                setNewCreationTab('scratch');
+                setShowNewDrawer(true);
+              }}
               className="px-4 py-2.5 text-xs font-semibold vtt-accent-btn"
             >
-              Criar ficha personalizada
+              + Criar Ficha do Zero
             </button>
             <label className="px-4 py-2.5 text-xs font-semibold border vtt-border vtt-surface cursor-pointer flex items-center gap-1.5">
               {importingPdf ? (
@@ -2885,6 +4189,30 @@ export function CharacterSheetPanel({
         </div>
       ) : (
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {/* Claimable Sheet Banner for Players */}
+          {!isOutOfSessionVault &&
+            activeSheet.visibility === 'claimable' &&
+            activeSheet.ownerUid !== currentUserUid && (
+              <div className="p-3 border border-amber-500/70 bg-amber-500/10 flex items-center justify-between gap-3 flex-wrap">
+                <div className="space-y-0.5 min-w-0">
+                  <p className="text-xs font-bold font-typewriter flex items-center gap-1.5">
+                    <Hand className="w-3.5 h-3.5 vtt-accent-text shrink-0" />
+                    Personagem Disponível para Reivindicar (Claimable)
+                  </p>
+                  <p className="text-[11px] vtt-muted leading-snug">
+                    O Mestre disponibilizou esta ficha pronta para o grupo. Reivindique-a para vinculá-la ao seu jogador.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleClaimActiveSheet}
+                  className="px-3 py-1.5 text-xs font-semibold vtt-accent-btn whitespace-nowrap shrink-0"
+                >
+                  Reivindicar Personagem para Mim
+                </button>
+              </div>
+            )}
+
           {/* Character Header with Local Portrait Photo Upload + Drag to Tabletop */}
           <div className="space-y-3 border-b vtt-border pb-3.5">
             <div className="flex items-start gap-3">
@@ -2962,6 +4290,148 @@ export function CharacterSheetPanel({
                 <Trash2 className="w-4 h-4" />
               </button>
             </div>
+
+            {/* VTT Integration Summary Strip (Linked HP, AC/Defesa & 1-Click Initiative Roll) */}
+            <div className="p-2 border vtt-border vtt-canvas flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span
+                  className="px-2 py-0.5 text-[11px] font-mono border vtt-border vtt-surface inline-flex items-center gap-1"
+                  title="Vinculado automaticamente aos tokens da cena e ao Rastreador de Combate"
+                >
+                  <span className="font-semibold text-red-500">PV:</span>
+                  <span className="font-bold tabular-nums">
+                    {vttStats.hpCurrent}/{vttStats.hpMax}
+                  </span>
+                </span>
+                {vttStats.manaBlock && (
+                  <span className="px-2 py-0.5 text-[11px] font-mono border vtt-border vtt-surface inline-flex items-center gap-1">
+                    <span className="font-semibold text-sky-400">
+                      {vttStats.manaBlock.label.slice(0, 8)}:
+                    </span>
+                    <span className="font-bold tabular-nums">
+                      {vttStats.manaBlock.current ?? 0}/{vttStats.manaBlock.max ?? 10}
+                    </span>
+                  </span>
+                )}
+                <span
+                  className="px-2 py-0.5 text-[11px] font-mono border vtt-border vtt-surface inline-flex items-center gap-1"
+                  title="Classe de Armadura / Defesa vinculada à mesa (configure em qualquer atributo)"
+                >
+                  <Shield className="w-3 h-3 vtt-accent-text" />
+                  <span className="font-semibold">CA/Def:</span>
+                  <span className="font-bold tabular-nums">{vttStats.acValue ?? '—'}</span>
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  void onRollFromSheet({
+                    sheetName: activeSheet.name,
+                    label: 'Iniciativa',
+                    formula: vttStats.initiativeFormula,
+                    blocks: activeSheet.blocks,
+                    critMin: sheetDefaultCrit.critMin,
+                    critMultiplier: sheetDefaultCrit.critMultiplier,
+                    fumbleMax: sheetDefaultCrit.fumbleMax,
+                  })
+                }
+                className="px-2.5 py-1 text-[11px] font-semibold border vtt-border vtt-surface hover:vtt-accent-btn transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+                title={`Rolar Iniciativa (${vttStats.initiativeFormula}) para o chat e combate`}
+              >
+                <Dices className="w-3 h-3 vtt-accent-text" />
+                <span>Iniciativa ({vttStats.initiativeFormula})</span>
+              </button>
+            </div>
+
+            {/* Player Binding & Visibility Controls (Campaign Session Mode) */}
+            {!isOutOfSessionVault && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {/* Player Link / Owner Control */}
+                <div className="px-2.5 py-1.5 border vtt-border vtt-canvas flex items-center justify-between gap-1.5">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider vtt-muted flex items-center gap-1 shrink-0">
+                    <UserCheck className="w-3 h-3 vtt-accent-text" />
+                    <span>Jogador:</span>
+                  </span>
+                  {isGM && campaignMembers.length > 0 ? (
+                    <select
+                      value={activeSheet.ownerUid || ''}
+                      onChange={(e) => {
+                        const targetUid = e.target.value;
+                        const member = campaignMembers.find((m) => m.uid === targetUid);
+                        patchSheet({
+                          ...activeSheet,
+                          ownerUid: member ? member.uid : currentUserUid || activeSheet.ownerUid,
+                          ownerName: member ? member.displayName : 'Mestre',
+                        });
+                        onNotify(
+                          member
+                            ? `Ficha vinculada ao jogador ${member.displayName}.`
+                            : 'Ficha vinculada ao Mestre.'
+                        );
+                      }}
+                      className="flex-1 min-w-0 px-1.5 py-0.5 text-[11px] font-semibold border vtt-border vtt-surface truncate"
+                      title="Vincular esta ficha a um jogador da campanha"
+                    >
+                      <option value={activeSheet.gmUid || currentUserUid || ''}>
+                        Mestre (Sem jogador fixo)
+                      </option>
+                      {campaignMembers.map((m) => (
+                        <option key={m.uid} value={m.uid}>
+                          {m.displayName} {m.role === 'gm' ? '(Mestre)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="text-[11px] font-semibold truncate">
+                      {activeSheet.ownerName ||
+                        (activeSheet.ownerUid === currentUserUid ? 'Você' : 'Mestre')}
+                    </span>
+                  )}
+                </div>
+
+                {/* Sheet Visibility Control */}
+                <div className="px-2.5 py-1.5 border vtt-border vtt-canvas flex items-center justify-between gap-1.5">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider vtt-muted flex items-center gap-1 shrink-0">
+                    {activeSheet.visibility === 'public' ? (
+                      <Globe className="w-3 h-3 text-emerald-500" />
+                    ) : activeSheet.visibility === 'claimable' ? (
+                      <Hand className="w-3 h-3 vtt-accent-text" />
+                    ) : (
+                      <Lock className="w-3 h-3 vtt-muted" />
+                    )}
+                    <span>Visibilidade:</span>
+                  </span>
+                  <select
+                    value={activeSheet.visibility || 'private'}
+                    onChange={(e) => {
+                      const nextVis = e.target.value as SheetVisibility;
+                      patchSheet({ ...activeSheet, visibility: nextVis });
+                      onNotify(
+                        nextVis === 'public'
+                          ? 'Ficha agora está pública para o grupo.'
+                          : nextVis === 'claimable'
+                            ? 'Ficha configurada como Reivindicável (Claimable) para os jogadores!'
+                            : nextVis === 'gm_hidden'
+                              ? 'Ficha oculta (somente o Mestre vê).'
+                              : 'Ficha configurada como privada.'
+                      );
+                    }}
+                    disabled={!isGM && activeSheet.ownerUid !== currentUserUid}
+                    className="flex-1 min-w-0 px-1.5 py-0.5 text-[11px] font-semibold border vtt-border vtt-surface truncate disabled:opacity-60"
+                  >
+                    <option value="private">Privada (Dono & Mestre)</option>
+                    <option value="public">Pública para o Grupo</option>
+                    {(isGM || activeSheet.visibility === 'claimable') && (
+                      <option value="claimable">Reivindicável (Claimable)</option>
+                    )}
+                    {(isGM || activeSheet.visibility === 'gm_hidden') && (
+                      <option value="gm_hidden">Oculta (Só Mestre)</option>
+                    )}
+                  </select>
+                </div>
+              </div>
+            )}
 
             {/* Character Bio (shown during JRPG TV Presentation) */}
             <div className="border vtt-border vtt-canvas">

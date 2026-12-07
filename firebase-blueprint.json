@@ -174,6 +174,7 @@
         "gmUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "ownerUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "ownerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "visibility": { "type": "string", "enum": ["private", "public", "gm_hidden", "claimable"] },
         "name": { "type": "string", "minLength": 1, "maxLength": 100 },
         "subtitle": { "type": "string", "maxLength": 120 },
         "bio": { "type": "string", "maxLength": 1200 },

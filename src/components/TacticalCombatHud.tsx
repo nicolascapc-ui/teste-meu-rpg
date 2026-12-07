@@ -42,6 +42,7 @@ import {
   saveCampaignAttackSfx,
 } from '../lib/duelEngine';
 import { uploadMediaFile } from '../lib/mediaStore';
+import { extractSheetVttStats } from '../lib/sheetIntelligence';
 
 export function playTacticalAttackSfx(
   mode: Exclude<DuelCursorAttackMode, 'none'>,
@@ -74,26 +75,44 @@ export function createInitialTacticalCombatState(
       t.tokenCategory !== 'item'
   );
 
-  const combatants: ActiveTacticalCombatant[] = validTokens.map((t) => {
-    const linkedSheet = t.sheetId
-      ? sheets.find((s) => s.id === t.sheetId)
-      : undefined;
-    const hpBar = linkedSheet?.blocks.find((b) => b.type === 'bar');
-    const hpCurrent = hpBar?.current ?? 20;
-    const hpMax = Math.max(1, hpBar?.max ?? 20);
+  const combatantsWithInit = validTokens.map((t) => {
+    const tNameLower = (t.name || '').trim().toLowerCase();
+    const linkedSheet =
+      (t.sheetId ? sheets.find((s) => s.id === t.sheetId) : undefined) ||
+      (tNameLower
+        ? sheets.find(
+            (s) =>
+              s.name.trim().toLowerCase() === tNameLower ||
+              s.ownerName.trim().toLowerCase() === tNameLower
+          )
+        : undefined);
+    const vttStats = linkedSheet ? extractSheetVttStats(linkedSheet) : null;
+    const hpCurrent = vttStats ? vttStats.hpCurrent : 20;
+    const hpMax = vttStats ? vttStats.hpMax : 20;
+    const initMod = vttStats?.initiativeValue ?? 0;
+
     return {
-      id: `tcb_${t.id}`,
-      name: t.name || linkedSheet?.name || 'Combatente',
-      tokenId: t.id,
-      ownerUid: linkedSheet?.ownerUid || '',
-      role: t.tokenCategory === 'npc' ? 'npc' : 'player',
-      color: t.color || '#c93b3b',
-      imageUrl: t.imageUrl || linkedSheet?.avatarUrl || '',
-      mediaId: t.mediaId || linkedSheet?.avatarMediaId || '',
-      hpCurrent,
-      hpMax,
+      initMod,
+      combatant: {
+        id: `tcb_${t.id}`,
+        name: t.name || linkedSheet?.name || 'Combatente',
+        tokenId: t.id,
+        ownerUid: linkedSheet?.ownerUid || '',
+        role: (t.tokenCategory === 'npc' ? 'npc' : 'player') as 'npc' | 'player',
+        color: t.color || '#c93b3b',
+        imageUrl: t.imageUrl || linkedSheet?.avatarUrl || '',
+        mediaId: t.mediaId || linkedSheet?.avatarMediaId || '',
+        hpCurrent,
+        hpMax,
+      } satisfies ActiveTacticalCombatant,
     };
   });
+
+  // Sort combatants by linked sheet Initiative modifier descending when any sheet has initiative
+  if (combatantsWithInit.some((c) => c.initMod !== 0)) {
+    combatantsWithInit.sort((a, b) => b.initMod - a.initMod);
+  }
+  const combatants = combatantsWithInit.map((c) => c.combatant);
 
   return {
     id: `tac_${Date.now().toString(36)}`,

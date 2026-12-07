@@ -1275,17 +1275,41 @@ export function getSystemFieldSuggestions(
 }
 
 /**
- * Recalculates any resource bars that have a `maxFormula` when attributes change.
+ * Recalculates any dynamic modifier attributes (`valueFormula`) in cascade and then
+ * any resource bars (`maxFormula`) when attributes change.
  */
 export function recalculateDerivedBars(blocks: SheetBlock[]): SheetBlock[] {
-  let changed = false;
-  const next = blocks.map((b) => {
+  let working = blocks;
+  let anyChanged = false;
+
+  // Pass 1 & 2: Dynamic Modifiers (attributes with valueFormula)
+  for (let pass = 0; pass < 2; pass++) {
+    let passChanged = false;
+    working = working.map((b) => {
+      if (b.type !== 'attribute' || !b.valueFormula?.trim()) return b;
+      const computed = evaluateDerivedFormula(b.valueFormula, working);
+      if (computed === null || !Number.isFinite(computed)) return b;
+      if (computed !== b.value) {
+        passChanged = true;
+        anyChanged = true;
+        return {
+          ...b,
+          value: computed,
+        };
+      }
+      return b;
+    });
+    if (!passChanged) break;
+  }
+
+  // Pass 3: Resource Bars with maxFormula
+  working = working.map((b) => {
     if (b.type !== 'bar' || !b.maxFormula?.trim()) return b;
-    const computed = evaluateDerivedFormula(b.maxFormula, blocks);
+    const computed = evaluateDerivedFormula(b.maxFormula, working);
     if (computed === null || computed <= 0) return b;
     const clampedMax = Math.max(1, computed);
     if (clampedMax !== b.max) {
-      changed = true;
+      anyChanged = true;
       const prevMax = b.max ?? clampedMax;
       const prevCur = b.current ?? clampedMax;
       // Preserve current HP/resource ratio or keep full if it was full
@@ -1299,7 +1323,8 @@ export function recalculateDerivedBars(blocks: SheetBlock[]): SheetBlock[] {
     }
     return b;
   });
-  return changed ? next : blocks;
+
+  return anyChanged ? working : blocks;
 }
 
 /**
@@ -1332,3 +1357,186 @@ export function getSheetDefaultCritSettings(
     critMultiplier: profile.defaultCritMultiplier,
   };
 }
+
+export interface SheetVttLinkedStats {
+  hpBlock: SheetBlock | null;
+  manaBlock: SheetBlock | null;
+  acBlock: SheetBlock | null;
+  initiativeBlock: SheetBlock | null;
+  hpCurrent: number;
+  hpMax: number;
+  acValue: number | null;
+  initiativeValue: number | null;
+  initiativeFormula: string;
+}
+
+/**
+ * Extracts VTT-linked stats (Vida/PV, Mana/PE/SAN, CA/Defesa, Iniciativa) from a sheet,
+ * respecting explicit `vttRole` bindings first and falling back to smart label matching.
+ */
+export function extractSheetVttStats(
+  sheet: CharacterSheet | null | undefined,
+  campaignSystem?: string
+): SheetVttLinkedStats {
+  const blocks = sheet?.blocks || [];
+  const profile = analyzeSheetSystem(sheet, campaignSystem);
+
+  const bars = blocks.filter((b) => b.type === 'bar');
+  const attrs = blocks.filter((b) => b.type === 'attribute');
+  const items = blocks.filter((b) => b.type === 'item');
+
+  const hpBlock =
+    bars.find((b) => b.vttRole === 'hp') ||
+    bars.find((b) => {
+      const k = normalizeSheetKey(b.label);
+      return (
+        b.vttRole !== 'none' &&
+        (k.includes('vida') || k === 'pv' || k === 'hp' || k.includes('vitalidade'))
+      );
+    }) ||
+    bars.find((b) => b.vttRole !== 'none') ||
+    null;
+
+  const manaBlock =
+    bars.find((b) => b.vttRole === 'mana' && b.id !== hpBlock?.id) ||
+    bars.find((b) => b.id !== hpBlock?.id && b.vttRole !== 'none') ||
+    null;
+
+  const acBlock =
+    attrs.find((b) => b.vttRole === 'ac') ||
+    attrs.find((b) => {
+      const k = normalizeSheetKey(b.label);
+      return (
+        b.vttRole !== 'none' &&
+        (k === 'ca' ||
+          k === 'ac' ||
+          k.includes('defesa') ||
+          k.includes('classedeamadura') ||
+          k.includes('classearmadura') ||
+          k.includes('armadura') ||
+          k === 'esquiva')
+      );
+    }) ||
+    null;
+
+  const initiativeBlock =
+    blocks.find(
+      (b) => (b.type === 'attribute' || b.type === 'item') && b.vttRole === 'initiative'
+    ) ||
+    [...attrs, ...items].find((b) => {
+      const k = normalizeSheetKey(b.label);
+      return b.vttRole !== 'none' && (k.includes('iniciativa') || k === 'inic' || k === 'init');
+    }) ||
+    attrs.find((b) => {
+      const k = normalizeSheetKey(b.label);
+      return b.vttRole !== 'none' && (k.includes('destreza') || k.includes('agilidade') || k === 'des' || k === 'agi');
+    }) ||
+    null;
+
+  const hpCurrent = hpBlock ? Number(hpBlock.current ?? 20) : 20;
+  const hpMax = hpBlock ? Math.max(1, Number(hpBlock.max ?? 20)) : 20;
+  const acValue = acBlock ? Number(acBlock.value ?? 10) : null;
+  const initiativeValue =
+    initiativeBlock && initiativeBlock.type === 'attribute'
+      ? Number(initiativeBlock.value ?? 0)
+      : initiativeBlock && initiativeBlock.type === 'item'
+      ? Number(initiativeBlock.bonus ?? 0)
+      : null;
+
+  let initiativeFormula = `${profile.baseDie}`;
+  if (initiativeBlock) {
+    if (initiativeBlock.formula?.trim()) {
+      initiativeFormula = initiativeBlock.formula.trim();
+    } else if (initiativeBlock.type === 'attribute') {
+      const dt = initiativeBlock.diceType || profile.baseDie;
+      if (dt === 'pool_d20') {
+        initiativeFormula = `max(1, {${initiativeBlock.label}})d20k1`;
+      } else {
+        initiativeFormula = `${dt} + {${initiativeBlock.label}}`;
+      }
+    } else if (initiativeBlock.type === 'item') {
+      const dt = initiativeBlock.diceType || profile.baseDie;
+      const parts = [dt];
+      if (initiativeBlock.linkedAttribute) parts.push(`{${initiativeBlock.linkedAttribute}}`);
+      if (initiativeBlock.bonus) parts.push(String(initiativeBlock.bonus));
+      initiativeFormula = parts.join(' + ');
+    }
+  }
+
+  return {
+    hpBlock,
+    manaBlock,
+    acBlock,
+    initiativeBlock,
+    hpCurrent,
+    hpMax,
+    acValue,
+    initiativeValue,
+    initiativeFormula,
+  };
+}
+
+export type InlineDiceSegment =
+  | { type: 'text'; text: string }
+  | { type: 'roll'; rawText: string; formula: string; label?: string };
+
+/**
+ * Parses text inside Document Notes, Callouts, or Table cells into plain text and
+ * clickable Quest Portal-style dice roll buttons.
+ * Supports:
+ * - Bracketed formulas: `[1d20 + {Força}]` or `[Espada Longa: 1d20 + {Força}]`
+ * - Inline dice notation: `1d20 + {Força}`, `2d6 + 3`, `4d6k3`, `1d8+{Vigor}`, `d20+5`
+ */
+export function tokenizeTextWithInlineDice(input: string): InlineDiceSegment[] {
+  if (!input) return [];
+  const pattern =
+    /\[([^[\]\n]{2,80})\]|(\b\d*d\d+(?:k\d*|kl\d*|d\d*|dh\d*|!p|!!|!|ro?[<>=\d]+|cs[<>=\d]+|cf[<>=\d]+|s[ad]?|[><=]\d+|f[><=]\d+)*(?:\s*[+-]\s*(?:\{[^}\n]+\}|\d+))*)/gi;
+
+  const segments: InlineDiceSegment[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = pattern.exec(input)) !== null) {
+    const matchStart = match.index;
+    const raw = match[0];
+
+    if (matchStart > lastIndex) {
+      segments.push({ type: 'text', text: input.slice(lastIndex, matchStart) });
+    }
+
+    if (match[1] !== undefined) {
+      // Bracketed expression: check if it contains a dice roll or attribute reference
+      const inner = match[1].trim();
+      const colonIdx = inner.indexOf(':');
+      const potentialLabel = colonIdx > 0 ? inner.slice(0, colonIdx).trim() : undefined;
+      const potentialFormula = colonIdx > 0 ? inner.slice(colonIdx + 1).trim() : inner;
+
+      if (/\b\d*d\d+/i.test(potentialFormula) || /\{[^}]+\}/.test(potentialFormula)) {
+        segments.push({
+          type: 'roll',
+          rawText: raw,
+          formula: potentialFormula,
+          label: potentialLabel,
+        });
+      } else {
+        segments.push({ type: 'text', text: raw });
+      }
+    } else if (match[2] !== undefined) {
+      const formula = match[2].trim();
+      segments.push({
+        type: 'roll',
+        rawText: raw,
+        formula,
+      });
+    }
+
+    lastIndex = matchStart + raw.length;
+  }
+
+  if (lastIndex < input.length) {
+    segments.push({ type: 'text', text: input.slice(lastIndex) });
+  }
+
+  return segments;
+}
+

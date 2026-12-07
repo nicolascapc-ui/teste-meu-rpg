@@ -517,6 +517,7 @@ export function PlayerMobileView({
           <CharacterSheetPanel
             uploadContext={uploadContext}
             sheets={sheets}
+            isGM={Boolean(liveState && liveState.gmUid === user.uid)}
             campaignTemplates={sheetTemplates}
             currentUserUid={user.uid}
             currentUserName={user.displayName || 'Jogador'}
@@ -539,13 +540,16 @@ export function PlayerMobileView({
               return createCharacterSheet({
                 campaignId,
                 gmUid: liveState.gmUid,
-                ownerUid: user.uid,
-                ownerName: user.displayName || 'Jogador',
+                ownerUid: payload.ownerUid || user.uid,
+                ownerName: payload.ownerName || user.displayName || 'Jogador',
                 ...payload,
               });
             }}
             onUpdateSheet={(sheet) =>
               updateCharacterSheet(campaignId, sheet.id, {
+                ownerUid: sheet.ownerUid,
+                ownerName: sheet.ownerName,
+                visibility: sheet.visibility,
                 name: sheet.name,
                 subtitle: sheet.subtitle,
                 bio: sheet.bio || '',

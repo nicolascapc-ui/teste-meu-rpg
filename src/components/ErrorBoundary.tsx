@@ -1,4 +1,5 @@
 import React from 'react';
+import { navigateToRoute } from '../lib/router';
 
 interface State {
   hasError: boolean;
@@ -11,17 +12,25 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
     this.state = { hasError: false, message: '' };
   }
 
-  static getDerivedStateFromError(error: Error): State {
-    return { hasError: true, message: error?.message || 'Erro inesperado na aplicação.' };
+  static getDerivedStateFromError(error: unknown): State {
+    const rawMsg =
+      error instanceof Error
+        ? error.message
+        : typeof error === 'string'
+          ? error
+          : error && typeof error === 'object' && 'message' in error
+            ? String((error as { message?: unknown }).message ?? '')
+            : '';
+    return { hasError: true, message: rawMsg.trim() || 'Erro inesperado na aplicação.' };
   }
 
-  componentDidCatch(error: Error) {
+  componentDidCatch(error: unknown) {
     console.error('Folio ErrorBoundary caught:', error);
   }
 
   render() {
     if (this.state.hasError) {
-      let friendly = this.state.message;
+      let friendly = String(this.state.message || 'Erro inesperado na aplicação.');
       if (friendly.includes('Missing or insufficient permissions')) {
         friendly = 'Sem permissão para acessar este recurso da mesa. Verifique se você entrou com a conta correta.';
       } else if (friendly.includes('Quota exceeded')) {
@@ -45,7 +54,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
               <button
                 type="button"
                 onClick={() => {
-                  window.history.pushState({}, '', '/');
+                  navigateToRoute('/');
                   window.location.reload();
                 }}
                 className="px-4 py-2.5 text-sm border vtt-border hover:opacity-80 whitespace-nowrap shrink-0"

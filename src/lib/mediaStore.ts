@@ -7,7 +7,7 @@ import {
   type DocumentReference,
   type DocumentSnapshot,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { db, logFirestoreError, OperationType } from './firebase';
 import {
   formatBytes,
   optimizeMediaFile,
@@ -637,7 +637,7 @@ async function fetchFromCampaignCloud(
         if (direct.exists()) metaSnap = direct;
       } catch (err) {
         if (isPermissionDeniedError(err)) {
-          handleFirestoreError(err, OperationType.GET, assetPath);
+          logFirestoreError(err, OperationType.GET, assetPath);
           return '';
         }
       }
@@ -671,7 +671,7 @@ async function fetchFromCampaignCloud(
         if (directLast.exists()) lastChunkSnap = directLast;
       } catch (err) {
         if (isPermissionDeniedError(err)) {
-          handleFirestoreError(err, OperationType.GET, assetPath);
+          logFirestoreError(err, OperationType.GET, assetPath);
           return '';
         }
       }
@@ -698,7 +698,7 @@ async function fetchFromCampaignCloud(
       return objUrl;
     } catch (err) {
       if (isPermissionDeniedError(err)) {
-        handleFirestoreError(err, OperationType.GET, assetPath);
+        logFirestoreError(err, OperationType.GET, assetPath);
       }
       return '';
     }

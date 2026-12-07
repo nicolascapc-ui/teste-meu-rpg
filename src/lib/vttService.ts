@@ -66,6 +66,7 @@ import {
   type SceneToken,
   type SceneWall,
   type SheetBlock,
+  type SheetVisibility,
   type UserMembership,
 } from '../types/vtt';
 
@@ -561,6 +562,18 @@ export function subscribeLiveState(
   );
 }
 
+export async function fetchLiveStateOnce(
+  campaignId: string
+): Promise<LiveTableState | null> {
+  const snap = await withTimeout(
+    getDoc(doc(db, 'campaigns', campaignId, 'live', 'state')),
+    8000,
+    'Tempo limite ao buscar o estado ao vivo da mesa.'
+  );
+  if (!snap.exists()) return null;
+  return snap.data() as LiveTableState;
+}
+
 export function subscribeLiveWiki(
   campaignId: string,
   onData: (wiki: LivePublicWiki | null) => void
@@ -666,24 +679,96 @@ export function subscribeSheets(
   onData: (sheets: CharacterSheet[]) => void
 ): Unsubscribe {
   const path = `campaigns/${campaignId}/sheets`;
-  const q = query(collection(db, 'campaigns', campaignId, 'sheets'), where(filterField, '==', uid));
-  return resilientSubscribe(
+  const qPrimary = query(
+    collection(db, 'campaigns', campaignId, 'sheets'),
+    where(filterField, '==', uid)
+  );
+
+  if (filterField === 'gmUid') {
+    return resilientSubscribe(
+      (reset, fail) =>
+        onSnapshot(
+          qPrimary,
+          (snap) => {
+            reset();
+            const list = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<CharacterSheet, 'id'>),
+            }));
+            onData(list);
+          },
+          fail
+        ),
+      OperationType.LIST,
+      path
+    );
+  }
+
+  // Player view: merge player's own sheets with public & claimable campaign sheets
+  let ownSheets: CharacterSheet[] = [];
+  let sharedSheets: CharacterSheet[] = [];
+
+  const emitMerged = () => {
+    const map = new Map<string, CharacterSheet>();
+    for (const s of ownSheets) map.set(s.id, s);
+    for (const s of sharedSheets) {
+      if (!map.has(s.id) && s.visibility !== 'gm_hidden') {
+        map.set(s.id, s);
+      }
+    }
+    const merged = Array.from(map.values()).sort((a, b) => {
+      const aOwn = a.ownerUid === uid ? 0 : a.visibility === 'claimable' ? 1 : 2;
+      const bOwn = b.ownerUid === uid ? 0 : b.visibility === 'claimable' ? 1 : 2;
+      if (aOwn !== bOwn) return aOwn - bOwn;
+      return a.name.localeCompare(b.name);
+    });
+    onData(merged);
+  };
+
+  const unsubOwn = resilientSubscribe(
     (reset, fail) =>
       onSnapshot(
-        q,
+        qPrimary,
         (snap) => {
           reset();
-          const list = snap.docs.map((d) => ({
+          ownSheets = snap.docs.map((d) => ({
             id: d.id,
             ...(d.data() as Omit<CharacterSheet, 'id'>),
           }));
-          onData(list);
+          emitMerged();
         },
         fail
       ),
     OperationType.LIST,
     path
   );
+
+  const qShared = query(
+    collection(db, 'campaigns', campaignId, 'sheets'),
+    where('visibility', 'in', ['public', 'claimable'])
+  );
+  const unsubShared = resilientSubscribe(
+    (reset, fail) =>
+      onSnapshot(
+        qShared,
+        (snap) => {
+          reset();
+          sharedSheets = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<CharacterSheet, 'id'>),
+          }));
+          emitMerged();
+        },
+        fail
+      ),
+    OperationType.LIST,
+    path
+  );
+
+  return () => {
+    unsubOwn();
+    unsubShared();
+  };
 }
 
 export function subscribeGMNotes(
@@ -1756,6 +1841,7 @@ export async function createCharacterSheet(params: {
   gmUid: string;
   ownerUid: string;
   ownerName: string;
+  visibility?: SheetVisibility;
   name: string;
   subtitle?: string;
   bio?: string;
@@ -1774,6 +1860,12 @@ export async function createCharacterSheet(params: {
       ? params.blocks.slice(0, FIELD_LIMITS.MAX_BLOCKS)
       : createBlankSheetBlocks()
   );
+  const validVis: SheetVisibility =
+    params.visibility === 'public' ||
+    params.visibility === 'gm_hidden' ||
+    params.visibility === 'claimable'
+      ? params.visibility
+      : 'private';
 
   try {
     await setDoc(doc(db, 'campaigns', params.campaignId, 'sheets', id), {
@@ -1781,6 +1873,7 @@ export async function createCharacterSheet(params: {
       gmUid: params.gmUid,
       ownerUid: params.ownerUid,
       ownerName: clampStr(params.ownerName, FIELD_LIMITS.DISPLAY_NAME) || 'Jogador',
+      visibility: validVis,
       name: clampStr(params.name, FIELD_LIMITS.SHEET_NAME) || 'Novo Personagem',
       subtitle: clampStr(params.subtitle || 'Ficha Livre', FIELD_LIMITS.SHEET_SUBTITLE),
       bio: clampStr(params.bio, FIELD_LIMITS.SHEET_BIO),
@@ -1805,6 +1898,9 @@ export async function updateCharacterSheet(
   campaignId: string,
   sheetId: string,
   updates: {
+    ownerUid?: string;
+    ownerName?: string;
+    visibility?: SheetVisibility;
     name: string;
     subtitle: string;
     bio?: string;
@@ -1819,7 +1915,7 @@ export async function updateCharacterSheet(
   }
 ) {
   try {
-    await updateDoc(doc(db, 'campaigns', campaignId, 'sheets', sheetId), {
+    const payload: Record<string, unknown> = {
       name: clampStr(updates.name, FIELD_LIMITS.SHEET_NAME) || 'Personagem',
       subtitle: clampStr(updates.subtitle, FIELD_LIMITS.SHEET_SUBTITLE),
       bio: clampStr(updates.bio, FIELD_LIMITS.SHEET_BIO),
@@ -1832,7 +1928,22 @@ export async function updateCharacterSheet(
       pdfFileName: clampStr(updates.pdfFileName, 200),
       blocks: stripUndefinedDeep(updates.blocks.slice(0, FIELD_LIMITS.MAX_BLOCKS)),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (updates.ownerUid && updates.ownerUid.trim()) {
+      payload.ownerUid = updates.ownerUid.trim();
+    }
+    if (updates.ownerName && updates.ownerName.trim()) {
+      payload.ownerName = clampStr(updates.ownerName, FIELD_LIMITS.DISPLAY_NAME) || 'Jogador';
+    }
+    if (
+      updates.visibility === 'private' ||
+      updates.visibility === 'public' ||
+      updates.visibility === 'gm_hidden' ||
+      updates.visibility === 'claimable'
+    ) {
+      payload.visibility = updates.visibility;
+    }
+    await updateDoc(doc(db, 'campaigns', campaignId, 'sheets', sheetId), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `campaigns/${campaignId}/sheets/${sheetId}`);
   }

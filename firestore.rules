@@ -250,11 +250,12 @@ service cloud.firestore {
 
     function isValidSheet(data, campaignId) {
       return data.keys().hasAll(['campaignId', 'gmUid', 'ownerUid', 'ownerName', 'name', 'subtitle', 'templateId', 'mode', 'pdfUrl', 'pdfMediaId', 'pdfFileName', 'blocks', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['campaignId', 'gmUid', 'ownerUid', 'ownerName', 'name', 'subtitle', 'bio', 'templateId', 'mode', 'avatarUrl', 'avatarMediaId', 'pdfUrl', 'pdfMediaId', 'pdfFileName', 'blocks', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['campaignId', 'gmUid', 'ownerUid', 'ownerName', 'visibility', 'name', 'subtitle', 'bio', 'templateId', 'mode', 'avatarUrl', 'avatarMediaId', 'pdfUrl', 'pdfMediaId', 'pdfFileName', 'blocks', 'createdAt', 'updatedAt']) &&
         isValidId(data.campaignId) && data.campaignId == campaignId &&
         isValidId(data.gmUid) &&
         isValidId(data.ownerUid) &&
         data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80 &&
+        (!('visibility' in data) || data.visibility in ['private', 'public', 'gm_hidden', 'claimable']) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
         data.subtitle is string && data.subtitle.size() <= 120 &&
         (!('bio' in data) || (data.bio is string && data.bio.size() <= 1200)) &&
@@ -705,13 +706,17 @@ service cloud.firestore {
       // Character Sheets (Modular & PDF)
       match /sheets/{sheetId} {
         allow get: if isVerified() && isValidId(campaignId) && isValidId(sheetId) &&
-          (existing().gmUid == request.auth.uid || existing().ownerUid == request.auth.uid);
+          (existing().gmUid == request.auth.uid ||
+            existing().ownerUid == request.auth.uid ||
+            (existing().visibility in ['public', 'claimable'] && isCampaignMember(campaignId)));
         allow list: if isVerified() &&
-          (resource.data.gmUid == request.auth.uid || resource.data.ownerUid == request.auth.uid);
+          (resource.data.gmUid == request.auth.uid ||
+            resource.data.ownerUid == request.auth.uid ||
+            resource.data.visibility in ['public', 'claimable']);
         allow create: if isVerified() &&
           isValidId(campaignId) && isValidId(sheetId) &&
           isValidSheet(incoming(), campaignId) &&
-          incoming().ownerUid == request.auth.uid &&
+          (incoming().ownerUid == request.auth.uid || isCampaignGM(campaignId)) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           isCampaignMember(campaignId) &&
@@ -721,11 +726,14 @@ service cloud.firestore {
           isValidSheet(incoming(), campaignId) &&
           incoming().campaignId == existing().campaignId &&
           incoming().gmUid == existing().gmUid &&
-          incoming().ownerUid == existing().ownerUid &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          (existing().ownerUid == request.auth.uid || isCampaignGM(campaignId)) &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'subtitle', 'bio', 'templateId', 'mode', 'avatarUrl', 'avatarMediaId', 'pdfUrl', 'pdfMediaId', 'pdfFileName', 'blocks', 'updatedAt']);
+          (
+            isCampaignGM(campaignId) ||
+            (existing().ownerUid == request.auth.uid && incoming().ownerUid == existing().ownerUid) ||
+            (existing().visibility == 'claimable' && isCampaignMember(campaignId) && incoming().ownerUid == request.auth.uid)
+          ) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'ownerName', 'visibility', 'name', 'subtitle', 'bio', 'templateId', 'mode', 'avatarUrl', 'avatarMediaId', 'pdfUrl', 'pdfMediaId', 'pdfFileName', 'blocks', 'updatedAt']);
         allow delete: if isVerified() && isValidId(campaignId) && isValidId(sheetId) &&
           (existing().ownerUid == request.auth.uid || isCampaignGM(campaignId));
       }

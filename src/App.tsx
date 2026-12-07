@@ -36,10 +36,31 @@ function FolioApp() {
   }, []);
 
   useEffect(() => {
-    return onAuthStateChanged(auth, (u) => {
-      setUser(u);
-      setAuthReady(true);
-    });
+    let settled = false;
+    const fallbackTimer = window.setTimeout(() => {
+      if (!settled) {
+        setAuthReady(true);
+      }
+    }, 6000);
+    const unsub = onAuthStateChanged(
+      auth,
+      (u) => {
+        settled = true;
+        window.clearTimeout(fallbackTimer);
+        setUser(u);
+        setAuthReady(true);
+      },
+      (err) => {
+        settled = true;
+        window.clearTimeout(fallbackTimer);
+        console.warn('Auth listener error:', err);
+        setAuthReady(true);
+      }
+    );
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      unsub();
+    };
   }, []);
 
   // Reset to default "Papel e Tinta" theme when on Lobby or Auth screen
@@ -84,13 +105,19 @@ function FolioApp() {
       route.view === 'join' && route.param
         ? `Entre com sua conta Google para conectar seu celular à sala ${route.param} e acessar sua ficha.`
         : route.view === 'screen'
-          ? 'Entre com a mesma conta do mestre para sincronizar a Tela dos Jogadores.'
+          ? 'Entre com sua conta Google para sincronizar a Tela dos Jogadores.'
           : undefined;
     return <AuthGate subtitle={subtitle} />;
   }
 
   if (route.view === 'screen' && route.param) {
-    return <SecondScreenView campaignId={route.param} />;
+    return (
+      <SecondScreenView
+        campaignId={route.param}
+        user={user}
+        onExit={() => navigate('/')}
+      />
+    );
   }
 
   if (route.view === 'join' && route.param) {

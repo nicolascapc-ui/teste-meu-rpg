@@ -23,7 +23,49 @@
     />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div
+        id="folio-boot-placeholder"
+        style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;background:#111114;color:#e7e5e4;font-family:system-ui,-apple-system,sans-serif;"
+      >
+        <div style="font-size:16px;font-weight:700;letter-spacing:0.04em;">Folio · Carregando mesa...</div>
+        <div id="folio-boot-status" style="font-size:12px;color:#a8a29e;">Inicializando interface...</div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        function showBootError(reason) {
+          if (window.__FOLIO_MOUNTED__) return;
+          var root = document.getElementById('root');
+          if (!root) return;
+          var status = document.getElementById('folio-boot-status');
+          if (status) {
+            status.textContent = reason || 'Não foi possível carregar a tela. Tente recarregar.';
+          }
+          if (!document.getElementById('folio-boot-reload-btn')) {
+            var wrap = document.getElementById('folio-boot-placeholder') || root;
+            var btn = document.createElement('button');
+            btn.id = 'folio-boot-reload-btn';
+            btn.type = 'button';
+            btn.textContent = 'Recarregar página';
+            btn.style.cssText = 'margin-top:8px;padding:10px 18px;font-size:13px;font-weight:600;background:#c93b3b;color:#fff;border:none;cursor:pointer;';
+            btn.onclick = function () { window.location.reload(); };
+            wrap.appendChild(btn);
+          }
+        }
+        window.addEventListener('error', function (ev) {
+          if (!window.__FOLIO_MOUNTED__) {
+            var msg = (ev && ev.message) ? 'Erro ao abrir a mesa: ' + ev.message : 'Erro ao carregar os scripts da mesa.';
+            showBootError(msg);
+          }
+        });
+        window.setTimeout(function () {
+          if (!window.__FOLIO_MOUNTED__) {
+            showBootError('O carregamento demorou mais que o esperado. Clique abaixo para recarregar.');
+          }
+        }, 7000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

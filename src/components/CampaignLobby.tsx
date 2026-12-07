@@ -5,6 +5,8 @@ import {
   BookmarkCheck,
   Check,
   Compass,
+  Dices,
+  FileText,
   FolderOpen,
   KeyRound,
   Layout,
@@ -27,6 +29,7 @@ import type {
   CampaignFontId,
   CampaignLayoutStyle,
   CampaignTheme,
+  CharacterSheet,
   SavedThemePreset,
   UserMembership,
 } from '../types/vtt';
@@ -48,6 +51,14 @@ import {
   joinCampaignByRoomCode,
 } from '../lib/vttService';
 import { logOut } from '../lib/firebase';
+import { CharacterSheetPanel } from './CharacterSheetPanel';
+import {
+  deletePersonalCharacter,
+  loadPersonalCharacters,
+  savePersonalCharacter,
+  updatePersonalCharacter,
+} from '../lib/personalCharactersStore';
+import { evaluateDiceFormula } from '../lib/diceEngine';
 
 interface CampaignLobbyProps {
   user: User;
@@ -80,6 +91,18 @@ export function CampaignLobby({
   const [creating, setCreating] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showThemeStudio, setShowThemeStudio] = useState(false);
+  const [showPersonalCharacterStudio, setShowPersonalCharacterStudio] = useState(false);
+  const [personalChars, setPersonalChars] = useState<CharacterSheet[]>(() =>
+    loadPersonalCharacters(user.uid)
+  );
+  const [lobbyToast, setLobbyToast] = useState('');
+  const [testRollResult, setTestRollResult] = useState<{
+    sheetName: string;
+    label: string;
+    summary: string;
+    breakdown: string;
+    total: number;
+  } | null>(null);
 
   const [title, setTitle] = useState('');
   const [system, setSystem] = useState('Sistema Livre');
@@ -99,6 +122,17 @@ export function CampaignLobby({
   const [joinError, setJoinError] = useState('');
   const [lobbyError, setLobbyError] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPersonalChars(loadPersonalCharacters(user.uid));
+  }, [user.uid, showPersonalCharacterStudio]);
+
+  function notifyLobby(msg: string) {
+    setLobbyToast(msg);
+    window.setTimeout(() => {
+      setLobbyToast((cur) => (cur === msg ? '' : cur));
+    }, 3500);
+  }
 
   useEffect(() => {
     applyCampaignTheme(activeTheme);
@@ -601,6 +635,23 @@ export function CampaignLobby({
           <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
+              onClick={() => setShowPersonalCharacterStudio((v) => !v)}
+              className={`px-3.5 py-2 text-xs font-semibold border flex items-center gap-2 whitespace-nowrap transition-colors ${
+                showPersonalCharacterStudio
+                  ? 'vtt-accent-btn border-transparent'
+                  : 'vtt-border vtt-canvas hover:vtt-subtle'
+              }`}
+              title="Criar e customizar fichas de personagens fora de sessões"
+            >
+              <FileText className="w-3.5 h-3.5 vtt-accent-text" />
+              <span>Meus Personagens</span>
+              <span className="text-[11px] opacity-80 hidden md:inline">
+                ({personalChars.length})
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowThemeStudio((v) => !v)}
               className={`px-3.5 py-2 text-xs font-semibold border flex items-center gap-2 whitespace-nowrap transition-colors ${
                 showThemeStudio
@@ -638,6 +689,138 @@ export function CampaignLobby({
       </header>
 
       <main className="flex-1 w-full max-w-7xl mx-auto px-5 py-8 space-y-10">
+        {lobbyToast && (
+          <div className="p-3 border border-amber-500/60 vtt-surface flex items-center justify-between gap-3 text-xs font-semibold">
+            <span>{lobbyToast}</span>
+            <button
+              type="button"
+              onClick={() => setLobbyToast('')}
+              className="vtt-muted hover:opacity-100"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Out-of-Session Personal Character Studio ("Meus Personagens") */}
+        {showPersonalCharacterStudio && (
+          <section className="vtt-surface border p-5 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-4 border-b vtt-border pb-4 flex-wrap">
+              <div className="space-y-1">
+                <p className="text-[11px] uppercase tracking-widest vtt-accent-text font-semibold">
+                  Cofre de Personagens Fora de Sessão
+                </p>
+                <h2 className="text-xl font-bold font-typewriter">
+                  Meus Personagens Customizados ({personalChars.length})
+                </h2>
+                <p className="text-xs vtt-muted max-w-2xl">
+                  Crie e personalize suas fichas do zero fora das sessões, teste rolagens, exporte em PDF ou leve seu personagem pronto para qualquer campanha em 1 clique.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPersonalCharacterStudio(false)}
+                className="p-2 border vtt-border vtt-canvas vtt-muted hover:opacity-100"
+                aria-label="Fechar Meus Personagens"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {testRollResult && (
+              <div className="p-3 border border-amber-500/70 vtt-canvas flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Dices className="w-4 h-4 vtt-accent-text shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold">
+                      Teste de Rolagem · {testRollResult.sheetName} — {testRollResult.label}:{' '}
+                      <span className="vtt-accent-text">{testRollResult.summary}</span>
+                    </p>
+                    <p className="text-[11px] font-mono vtt-muted truncate">
+                      {testRollResult.breakdown}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTestRollResult(null)}
+                  className="px-2 py-1 text-[11px] border vtt-border vtt-surface"
+                >
+                  Limpar
+                </button>
+              </div>
+            )}
+
+            <div className="border vtt-border vtt-canvas min-h-[540px] max-h-[78vh] flex flex-col overflow-hidden">
+              <CharacterSheetPanel
+                uploadContext={{
+                  campaignId: `personal_vault_${user.uid}`,
+                  gmUid: user.uid,
+                  uploaderUid: user.uid,
+                }}
+                sheets={personalChars}
+                isOutOfSessionVault
+                currentUserUid={user.uid}
+                currentUserName={user.displayName || 'Jogador'}
+                onCreateSheet={async (payload) => {
+                  const { saved, list } = savePersonalCharacter(
+                    {
+                      name: payload.name,
+                      subtitle: payload.subtitle,
+                      bio: payload.bio || '',
+                      templateId: payload.systemName || 'Sistema Livre',
+                      mode: payload.mode,
+                      avatarUrl: payload.avatarUrl || '',
+                      avatarMediaId: payload.avatarMediaId || '',
+                      pdfUrl: payload.pdfUrl || '',
+                      pdfMediaId: payload.pdfMediaId || '',
+                      pdfFileName: payload.pdfFileName || '',
+                      blocks: payload.blocks || [],
+                    },
+                    user.uid,
+                    user.displayName || 'Jogador'
+                  );
+                  setPersonalChars(list);
+                  return saved.id;
+                }}
+                onUpdateSheet={async (sheet) => {
+                  const next = updatePersonalCharacter(sheet.id, sheet, user.uid);
+                  setPersonalChars(next);
+                }}
+                onDeleteSheet={async (sheetId) => {
+                  const next = deletePersonalCharacter(sheetId, user.uid);
+                  setPersonalChars(next);
+                  notifyLobby('Personagem removido de Meus Personagens.');
+                }}
+                onRollFromSheet={async ({
+                  sheetName,
+                  label,
+                  formula,
+                  blocks,
+                  critMin,
+                  critMultiplier,
+                  fumbleMax,
+                }) => {
+                  const ev = evaluateDiceFormula(formula, {
+                    blocks,
+                    critMin,
+                    critMultiplier,
+                    fumbleMax,
+                  });
+                  setTestRollResult({
+                    sheetName,
+                    label,
+                    summary: ev.summary,
+                    breakdown: ev.breakdown,
+                    total: ev.total,
+                  });
+                }}
+                onNotify={notifyLobby}
+              />
+            </div>
+          </section>
+        )}
+
         {/* Expandable Tabletop Theme & Layout Studio right in the Lobby */}
         {showThemeStudio && (
           <section className="vtt-surface border p-6 space-y-5">
@@ -689,6 +872,18 @@ export function CampaignLobby({
               >
                 <Plus className="w-4 h-4" />
                 <span>Criar Nova Campanha</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowPersonalCharacterStudio((v) => !v)}
+                className="px-4 py-2.5 text-xs font-semibold border vtt-border vtt-canvas hover:vtt-subtle flex items-center gap-2 whitespace-nowrap"
+              >
+                <FileText className="w-3.5 h-3.5 vtt-accent-text" />
+                <span>
+                  {showPersonalCharacterStudio
+                    ? 'Ocultar Meus Personagens'
+                    : `Criar / Editar Personagens (${personalChars.length})`}
+                </span>
               </button>
               <button
                 type="button"

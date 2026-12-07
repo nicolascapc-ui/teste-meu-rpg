@@ -128,6 +128,7 @@ import {
   deleteHandout,
   deleteNote,
   deleteScene,
+  openTableChannel,
   projectHandoutToAll,
   recordDiceRoll,
   removeInvestigationJournalEntry,
@@ -558,7 +559,21 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
       subscribeCampaignMembers(campaignId, user.uid, setMembers),
       subscribeLiveCallState(campaignId, setLiveCallState),
     ];
+    // Instant local handshake: when a Second Screen tab opens on the same machine, push current liveState immediately
+    const tableChannel = openTableChannel(campaignId);
+    if (tableChannel) {
+      tableChannel.onmessage = (ev) => {
+        if (ev.data?.type === 'REQUEST_LIVE_STATE' && liveStateRef.current) {
+          try {
+            tableChannel.postMessage({ type: 'LIVE_STATE', payload: liveStateRef.current });
+          } catch {
+            // Ignore closed channel
+          }
+        }
+      };
+    }
     return () => {
+      tableChannel?.close();
       unsubs.forEach((u) => u());
       const activeOnExit = audioEngine.getActiveTrackIds();
       if (activeOnExit.musicId || activeOnExit.ambienceId) {
@@ -3878,6 +3893,8 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
                 sheets={sheets}
                 campaignSystem={campaign.system}
                 canDragToCanvas
+                isGM
+                campaignMembers={members}
                 campaignTemplates={sheetTemplates}
                 currentUserUid={user.uid}
                 currentUserName={user.displayName || campaign.gmName || 'Mestre'}
@@ -3897,13 +3914,16 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
                   createCharacterSheet({
                     campaignId: campaign.id,
                     gmUid: campaign.gmUid,
-                    ownerUid: user.uid,
-                    ownerName: user.displayName || 'Mestre',
+                    ownerUid: payload.ownerUid || user.uid,
+                    ownerName: payload.ownerName || user.displayName || 'Mestre',
                     ...payload,
                   })
                 }
                 onUpdateSheet={(sheet) =>
                   updateCharacterSheet(campaign.id, sheet.id, {
+                    ownerUid: sheet.ownerUid,
+                    ownerName: sheet.ownerName,
+                    visibility: sheet.visibility,
                     name: sheet.name,
                     subtitle: sheet.subtitle,
                     bio: sheet.bio || '',
