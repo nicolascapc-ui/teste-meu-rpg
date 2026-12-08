@@ -1,0 +1,6011 @@
+{
+  "systemId": "tormenta20_jda",
+  "systemName": "Tormenta 20 (Jogo do Ano - Automação Completa)",
+  "version": "2.0.0",
+  "headerFields": [
+    {
+      "id": "personagem",
+      "label": "Personagem",
+      "type": "text",
+      "value": ""
+    },
+    {
+      "id": "raca",
+      "label": "Raça",
+      "type": "ruleSelect",
+      "source": "rules.racas",
+      "value": ""
+    },
+    {
+      "id": "origem",
+      "label": "Origem",
+      "type": "ruleSelect",
+      "source": "rules.origens",
+      "value": ""
+    },
+    {
+      "id": "classe",
+      "label": "Classe",
+      "type": "ruleSelect",
+      "source": "rules.classes",
+      "value": ""
+    },
+    {
+      "id": "nivel",
+      "label": "Nível",
+      "type": "number",
+      "min": 1,
+      "max": 20,
+      "value": 1,
+      "triggersLevelUp": true
+    },
+    {
+      "id": "divindade",
+      "label": "Divindade",
+      "type": "select",
+      "options": [
+        "Aharadak",
+        "Allihanna",
+        "Arsenal",
+        "Azgher",
+        "Hyninn",
+        "Kallyadranoch",
+        "Khalmyr",
+        "Lena",
+        "Lin-Wu",
+        "Marah",
+        "Megalokk",
+        "Nimb",
+        "Oceano",
+        "Sszzaas",
+        "Tanna-Toh",
+        "Tenebra",
+        "Thwor",
+        "Thyatis",
+        "Valkaria",
+        "Wynna"
+      ],
+      "value": ""
+    },
+    {
+      "id": "tamanho",
+      "label": "Tamanho",
+      "type": "select",
+      "options": [
+        "Minúsculo",
+        "Pequeno",
+        "Médio",
+        "Grande",
+        "Enorme",
+        "Colossal"
+      ],
+      "value": "Médio"
+    }
+  ],
+  "attributes": [
+    {
+      "id": "for",
+      "name": "Força (FOR)",
+      "value": 0,
+      "rollFormula": "1d20 + @value"
+    },
+    {
+      "id": "des",
+      "name": "Destreza (DES)",
+      "value": 0,
+      "rollFormula": "1d20 + @value"
+    },
+    {
+      "id": "con",
+      "name": "Constituição (CON)",
+      "value": 0,
+      "rollFormula": "1d20 + @value"
+    },
+    {
+      "id": "int",
+      "name": "Inteligência (INT)",
+      "value": 0,
+      "rollFormula": "1d20 + @value"
+    },
+    {
+      "id": "sab",
+      "name": "Sabedoria (SAB)",
+      "value": 0,
+      "rollFormula": "1d20 + @value"
+    },
+    {
+      "id": "car",
+      "name": "Carisma (CAR)",
+      "value": 0,
+      "rollFormula": "1d20 + @value"
+    }
+  ],
+  "derivedStats": [
+    {
+      "id": "metadeNivel",
+      "label": "Metade do Nível",
+      "formula": "Math.floor(@nivel / 2)"
+    },
+    {
+      "id": "bonusTreinamento",
+      "label": "Bônus de Treinamento",
+      "formula": "@nivel >= 15 ? 6 : (@nivel >= 7 ? 4 : 2)"
+    },
+    {
+      "id": "deslocamentoQuadrados",
+      "label": "Deslocamento (Quadrados 1,5m)",
+      "formula": "Number((@combatStats.deslocamento / 1.5).toFixed(1))"
+    }
+  ],
+  "resources": {
+    "pv": {
+      "label": "Pontos de Vida (PV)",
+      "current": 10,
+      "maxFormula": "@vidaEMana.vidaClasseInicial + (@vidaEMana.vidaPorNivel * (@nivel - 1)) + (@attributes.con.value * @nivel) + @vidaEMana.vidaExtra + (@vidaEMana.vidaExtraPorNivel * @nivel)"
+    },
+    "pm": {
+      "label": "Pontos de Mana (PM)",
+      "current": 3,
+      "maxFormula": "(@vidaEMana.manaPorNivel * @nivel) + @vidaEMana.manaExtra + (@vidaEMana.manaExtraPorNivel * @nivel)"
+    }
+  },
+  "vidaEMana": {
+    "classeInicial": "",
+    "vidaClasseInicial": 10,
+    "vidaPorNivel": 3,
+    "manaPorNivel": 3,
+    "vidaExtra": 0,
+    "vidaExtraPorNivel": 0,
+    "manaExtra": 0,
+    "manaExtraPorNivel": 0
+  },
+  "combatStats": {
+    "defesa": 10,
+    "defesaFormula": "10 + @attributes.des.value + @protecoesDefesaTotal + @combatStats.outrosDefesa",
+    "outrosDefesa": 0,
+    "deslocamento": 9,
+    "penalidadeArmaduraTotal": 0
+  },
+  "protecoes": [],
+  "ataques": [],
+  "skills": [
+    {
+      "id": "acrobacia",
+      "name": "Acrobacia",
+      "attribute": "des",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": true,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.des.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "adestramento",
+      "name": "Adestramento",
+      "attribute": "car",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.car.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "atletismo",
+      "name": "Atletismo",
+      "attribute": "for",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.for.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "atuacao",
+      "name": "Atuação",
+      "attribute": "car",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.car.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "cavalgar",
+      "name": "Cavalgar",
+      "attribute": "des",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.des.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "conhecimento",
+      "name": "Conhecimento",
+      "attribute": "int",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.int.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "cura",
+      "name": "Cura",
+      "attribute": "sab",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.sab.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "diplomacia",
+      "name": "Diplomacia",
+      "attribute": "car",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.car.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "enganacao",
+      "name": "Enganação",
+      "attribute": "car",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.car.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "fortitude",
+      "name": "Fortitude",
+      "attribute": "con",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.con.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "furtividade",
+      "name": "Furtividade",
+      "attribute": "des",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": true,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.des.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "guerra",
+      "name": "Guerra",
+      "attribute": "int",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.int.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "iniciativa",
+      "name": "Iniciativa",
+      "attribute": "des",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.des.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "intimidacao",
+      "name": "Intimidação",
+      "attribute": "car",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.car.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "intuicao",
+      "name": "Intuição",
+      "attribute": "sab",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.sab.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "investigacao",
+      "name": "Investigação",
+      "attribute": "int",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.int.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "jogatina",
+      "name": "Jogatina",
+      "attribute": "car",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.car.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "ladinagem",
+      "name": "Ladinagem",
+      "attribute": "des",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": true,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.des.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "luta",
+      "name": "Luta",
+      "attribute": "for",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.for.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "misticismo",
+      "name": "Misticismo",
+      "attribute": "int",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.int.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "nobreza",
+      "name": "Nobreza",
+      "attribute": "int",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.int.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "oficio_1",
+      "name": "Ofício (Especialidade 1)",
+      "specialty": "",
+      "attribute": "int",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.int.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "oficio_2",
+      "name": "Ofício (Especialidade 2)",
+      "specialty": "",
+      "attribute": "int",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.int.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "oficio_3",
+      "name": "Ofício (Especialidade 3)",
+      "specialty": "",
+      "attribute": "int",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.int.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "oficio_4",
+      "name": "Ofício (Especialidade 4)",
+      "specialty": "",
+      "attribute": "int",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.int.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "percepcao",
+      "name": "Percepção",
+      "attribute": "sab",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.sab.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "pilotagem",
+      "name": "Pilotagem",
+      "attribute": "des",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.des.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "pontaria",
+      "name": "Pontaria",
+      "attribute": "des",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.des.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "reflexos",
+      "name": "Reflexos",
+      "attribute": "des",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.des.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "religiao",
+      "name": "Religião",
+      "attribute": "sab",
+      "trained": false,
+      "onlyTrained": true,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.sab.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "sobrevivencia",
+      "name": "Sobrevivência",
+      "attribute": "sab",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.sab.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "vontade",
+      "name": "Vontade",
+      "attribute": "sab",
+      "trained": false,
+      "onlyTrained": false,
+      "armorPenalty": false,
+      "others": 0,
+      "formula": "@derivedStats.metadeNivel + @attributes.sab.value + (@trained ? @derivedStats.bonusTreinamento : 0) + @others",
+      "rollFormula": "1d20 + @total"
+    }
+  ],
+  "habilidadesEPoderes": {
+    "proficiencias": "",
+    "lista": [],
+    "anotacoes": ""
+  },
+  "magias": {
+    "atributoChave": "sab",
+    "dtExtra": 0,
+    "cdMagiaFormula": "10 + @derivedStats.metadeNivel + @attributes[@magias.atributoChave].value + @magias.dtExtra",
+    "anotacoes": "",
+    "lista": []
+  },
+  "inventarioEEconomia": {
+    "dinheiroTotalTibar": 0,
+    "cargaExtra": 0,
+    "cargaMaximaFormula": "10 + (@attributes.for.value > 0 ? @attributes.for.value * 2 : @attributes.for.value) + @inventarioEEconomia.cargaExtra",
+    "itens": [],
+    "transacoes": [],
+    "anotacoes": ""
+  },
+  "antecedente": {
+    "nomeCompleto": "",
+    "idade": "",
+    "altura": "",
+    "genero": "",
+    "dataAniversario": "",
+    "nacionalidade": "",
+    "tracosPersonalidade": "",
+    "descricao": "",
+    "ocupacao": "",
+    "filiacao": "",
+    "gostosEHobbies": "",
+    "comidaFavorita": "",
+    "pessoasImportantes": "",
+    "locaisImportantes": "",
+    "medosEFobias": "",
+    "traumas": "",
+    "maniasEVicios": "",
+    "cicatrizesEFerimentos": "",
+    "historico": ""
+  },
+  "rules": {
+    "racas": [
+      {
+        "id": "humano",
+        "name": "Humano",
+        "tamanho": "Médio",
+        "deslocamento": 9,
+        "effects": [
+          {
+            "target": "headerFields.tamanho",
+            "operation": "set",
+            "value": "Médio"
+          },
+          {
+            "target": "combatStats.deslocamento",
+            "operation": "set",
+            "value": 9
+          },
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "attributeBonus",
+            "count": 3,
+            "value": 1,
+            "options": [
+              "for",
+              "des",
+              "con",
+              "int",
+              "sab",
+              "car"
+            ],
+            "label": "+1 em 3 Atributos Diferentes"
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Versátil: Você se torna treinado em duas perícias a sua escolha (não precisam ser da sua classe). Você pode trocar uma dessas perícias por um poder geral a sua escolha."
+          }
+        ]
+      },
+      {
+        "id": "anao",
+        "name": "Anão",
+        "tamanho": "Médio",
+        "deslocamento": 6,
+        "effects": [
+          {
+            "target": "headerFields.tamanho",
+            "operation": "set",
+            "value": "Médio"
+          },
+          {
+            "target": "combatStats.deslocamento",
+            "operation": "set",
+            "value": 6
+          },
+          {
+            "target": "attributes.con.value",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "attributes.sab.value",
+            "operation": "add",
+            "value": 1
+          },
+          {
+            "target": "attributes.des.value",
+            "operation": "add",
+            "value": -1
+          },
+          {
+            "target": "vidaEMana.vidaExtra",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "vidaEMana.vidaExtraPorNivel",
+            "operation": "add",
+            "value": 1
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Conhecimento das Rochas: Visão no Escuro e +2 em testes de Percepção e Sobrevivência no subterrâneo."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Devagar e Sempre: Seu deslocamento é 6m, mas não é reduzido por uso de armadura ou excesso de carga."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Duro como Pedra: +3 PV no 1º nível e +1 PV por nível seguinte."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Tradição de Heredrimm: Proficiência com machados, martelos, marretas e picaretas; para você, são armas simples e dão +2 em ataques."
+          }
+        ]
+      },
+      {
+        "id": "dahllan",
+        "name": "Dahllan",
+        "tamanho": "Médio",
+        "deslocamento": 9,
+        "effects": [
+          {
+            "target": "headerFields.tamanho",
+            "operation": "set",
+            "value": "Médio"
+          },
+          {
+            "target": "combatStats.deslocamento",
+            "operation": "set",
+            "value": 9
+          },
+          {
+            "target": "attributes.sab.value",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "attributes.des.value",
+            "operation": "add",
+            "value": 1
+          },
+          {
+            "target": "attributes.int.value",
+            "operation": "add",
+            "value": -1
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Amiga das Plantas: Pode lançar Controlar Plantas (atributo-chave Sabedoria). Se aprender novamente, o custo diminui em -1 PM."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Armadura de Allihanna: Ação de movimento e 1 PM para receber +2 na Defesa até o fim da cena."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Empatia Selvagem: Pode se comunicar com animais por linguagem corporal e vocalizações; +2 em Adestramento para mudar atitude."
+          }
+        ]
+      },
+      {
+        "id": "elfo",
+        "name": "Elfo",
+        "tamanho": "Médio",
+        "deslocamento": 12,
+        "effects": [
+          {
+            "target": "headerFields.tamanho",
+            "operation": "set",
+            "value": "Médio"
+          },
+          {
+            "target": "combatStats.deslocamento",
+            "operation": "set",
+            "value": 12
+          },
+          {
+            "target": "attributes.int.value",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "attributes.des.value",
+            "operation": "add",
+            "value": 1
+          },
+          {
+            "target": "attributes.con.value",
+            "operation": "add",
+            "value": -1
+          },
+          {
+            "target": "vidaEMana.manaExtraPorNivel",
+            "operation": "add",
+            "value": 1
+          },
+          {
+            "target": "skills.misticismo.others",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "skills.percepcao.others",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Graça de Glórienn: Seu deslocamento é 12m (em vez de 9m)."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Sangue Mágico: Você recebe +1 PM por nível."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Sentidos Élficos: Visão na Penumbra e +2 em Misticismo e Percepção."
+          }
+        ]
+      },
+      {
+        "id": "goblin",
+        "name": "Goblin",
+        "tamanho": "Pequeno",
+        "deslocamento": 9,
+        "effects": [
+          {
+            "target": "headerFields.tamanho",
+            "operation": "set",
+            "value": "Pequeno"
+          },
+          {
+            "target": "combatStats.deslocamento",
+            "operation": "set",
+            "value": 9
+          },
+          {
+            "target": "attributes.des.value",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "attributes.int.value",
+            "operation": "add",
+            "value": 1
+          },
+          {
+            "target": "attributes.car.value",
+            "operation": "add",
+            "value": -1
+          },
+          {
+            "target": "skills.fortitude.others",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Engenhoso: Não sofre penalidade em testes de perícia por não usar ferramentas; se usar, recebe +2."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Espelunqueiro: Visão no Escuro e deslocamento de escalada igual ao deslocamento terrestre."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Peste Esguia: Tamanho Pequeno, mas deslocamento permanece 9m."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Rato das Ruas: +2 em Fortitude; recuperação de PV e PM nunca é inferior ao seu nível."
+          }
+        ]
+      },
+      {
+        "id": "lefou",
+        "name": "Lefou",
+        "tamanho": "Médio",
+        "deslocamento": 9,
+        "effects": [
+          {
+            "target": "headerFields.tamanho",
+            "operation": "set",
+            "value": "Médio"
+          },
+          {
+            "target": "combatStats.deslocamento",
+            "operation": "set",
+            "value": 9
+          },
+          {
+            "target": "attributes.car.value",
+            "operation": "add",
+            "value": -1
+          },
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "attributeBonus",
+            "count": 3,
+            "value": 1,
+            "options": [
+              "for",
+              "des",
+              "con",
+              "int",
+              "sab"
+            ],
+            "label": "+1 em 3 Atributos Diferentes (exceto Carisma)"
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Cria da Tormenta: Tipo monstro; +5 em testes de resistência contra efeitos causados por lefeu e pela Tormenta."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Deformidade: +2 em duas perícias a sua escolha (ou +2 em uma perícia e um Poder da Tormenta)."
+          }
+        ]
+      },
+      {
+        "id": "minotauro",
+        "name": "Minotauro",
+        "tamanho": "Médio",
+        "deslocamento": 9,
+        "effects": [
+          {
+            "target": "headerFields.tamanho",
+            "operation": "set",
+            "value": "Médio"
+          },
+          {
+            "target": "combatStats.deslocamento",
+            "operation": "set",
+            "value": 9
+          },
+          {
+            "target": "attributes.for.value",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "attributes.con.value",
+            "operation": "add",
+            "value": 1
+          },
+          {
+            "target": "attributes.sab.value",
+            "operation": "add",
+            "value": -1
+          },
+          {
+            "target": "combatStats.outrosDefesa",
+            "operation": "add",
+            "value": 1
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Chifres: Arma natural de chifres (dano 1d6, crítico x2, perfuração). Ao atacar, pode gastar 1 PM para ataque extra com chifres."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Couro Rígido: +1 na Defesa."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Faro: Olfato apurado; contra inimigos em alcance curto que não possa ver, não fica desprevenido e camuflagem total vira camuflagem leve."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Medo de Altura: Fica abalado se estiver próximo a uma queda de 3m ou mais."
+          }
+        ]
+      },
+      {
+        "id": "qareen",
+        "name": "Qareen",
+        "tamanho": "Médio",
+        "deslocamento": 9,
+        "effects": [
+          {
+            "target": "headerFields.tamanho",
+            "operation": "set",
+            "value": "Médio"
+          },
+          {
+            "target": "combatStats.deslocamento",
+            "operation": "set",
+            "value": 9
+          },
+          {
+            "target": "attributes.car.value",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "attributes.int.value",
+            "operation": "add",
+            "value": 1
+          },
+          {
+            "target": "attributes.sab.value",
+            "operation": "add",
+            "value": -1
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Desejos: Se lançar uma magia que alguém tenha pedido desde seu último turno, o custo dela diminui em -1 PM."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Resistência Elemental: Redução de dano 10 a um tipo de dano conforme sua descendência (frio, eletricidade, fogo, ácido, luz ou trevas)."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Tatuagem Mística: Aprende e pode lançar uma magia de 1º círculo a sua escolha (atributo-chave Carisma)."
+          }
+        ]
+      },
+      {
+        "id": "golem",
+        "name": "Golem",
+        "tamanho": "Médio",
+        "deslocamento": 6,
+        "effects": [
+          {
+            "target": "headerFields.tamanho",
+            "operation": "set",
+            "value": "Médio"
+          },
+          {
+            "target": "combatStats.deslocamento",
+            "operation": "set",
+            "value": 6
+          },
+          {
+            "target": "attributes.for.value",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "attributes.con.value",
+            "operation": "add",
+            "value": 1
+          },
+          {
+            "target": "attributes.car.value",
+            "operation": "add",
+            "value": -1
+          },
+          {
+            "target": "combatStats.outrosDefesa",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Canalizar Reparos: Ação completa para gastar pontos de mana e recuperar 5 PV por PM gasto."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Chassi: +2 na Defesa, penalidade de armadura -2; não pode vestir armaduras, mas pode receber melhorias e encantos."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Criatura Artificial: Tipo construto; Visão no Escuro, imunidade a cansaço, efeitos metabólicos e veneno. Não respira, come ou dorme."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Espírito Elemental: Escolha água, ar, fogo ou terra (imunidade ao dano elemental correspondente; dano mágico desse elemento cura PV)."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Propósito de Criação: Não escolhe Origem; em vez disso, recebe um Poder Geral a sua escolha."
+          }
+        ]
+      },
+      {
+        "id": "hynne",
+        "name": "Hynne",
+        "tamanho": "Pequeno",
+        "deslocamento": 6,
+        "effects": [
+          {
+            "target": "headerFields.tamanho",
+            "operation": "set",
+            "value": "Pequeno"
+          },
+          {
+            "target": "combatStats.deslocamento",
+            "operation": "set",
+            "value": 6
+          },
+          {
+            "target": "attributes.des.value",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "attributes.car.value",
+            "operation": "add",
+            "value": 1
+          },
+          {
+            "target": "attributes.for.value",
+            "operation": "add",
+            "value": -1
+          },
+          {
+            "target": "skills.enganacao.others",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Arremessador: Dano de armas de arremesso e fundas aumenta em um passo."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Pequeno e Rechonchudo: Tamanho Pequeno, deslocamento 6m; +2 em Enganação e usa Destreza como atributo-chave de Atletismo."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Sorte Salvadora: Quando faz um teste de resistência, pode gastar 1 PM para rolar novamente."
+          }
+        ]
+      },
+      {
+        "id": "kliren",
+        "name": "Kliren",
+        "tamanho": "Médio",
+        "deslocamento": 9,
+        "effects": [
+          {
+            "target": "headerFields.tamanho",
+            "operation": "set",
+            "value": "Médio"
+          },
+          {
+            "target": "combatStats.deslocamento",
+            "operation": "set",
+            "value": 9
+          },
+          {
+            "target": "attributes.int.value",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "attributes.car.value",
+            "operation": "add",
+            "value": 1
+          },
+          {
+            "target": "attributes.for.value",
+            "operation": "add",
+            "value": -1
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Híbrido: Você se torna treinado em uma perícia a sua escolha."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Engenhosidade: Ao fazer um teste de perícia, pode gastar 2 PM para somar sua Inteligência no teste (não usa em ataques)."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Ossos Frágeis: Sofre 1 ponto de dano adicional por dado de dano de impacto."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Vanguardista: Proficiência com armas de fogo e +2 em um Ofício a sua escolha."
+          }
+        ]
+      },
+      {
+        "id": "medusa",
+        "name": "Medusa",
+        "tamanho": "Médio",
+        "deslocamento": 9,
+        "effects": [
+          {
+            "target": "headerFields.tamanho",
+            "operation": "set",
+            "value": "Médio"
+          },
+          {
+            "target": "combatStats.deslocamento",
+            "operation": "set",
+            "value": 9
+          },
+          {
+            "target": "attributes.des.value",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "attributes.car.value",
+            "operation": "add",
+            "value": 1
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Cria de Megalokk: Tipo monstro e Visão no Escuro."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Natureza Venenosa: RD 5 a veneno; pode gastar ação de movimento e 1 PM para envenenar uma arma (+1d12 veneno no próximo acerto)."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Olhar Atordoante: Ação de movimento e 1 PM para forçar criatura em alcance curto a fazer teste de Fortitude (CD Car) ou ficar atordoada por 1 rodada."
+          }
+        ]
+      },
+      {
+        "id": "osteon",
+        "name": "Osteon",
+        "tamanho": "Médio",
+        "deslocamento": 9,
+        "effects": [
+          {
+            "target": "headerFields.tamanho",
+            "operation": "set",
+            "value": "Médio"
+          },
+          {
+            "target": "combatStats.deslocamento",
+            "operation": "set",
+            "value": 9
+          },
+          {
+            "target": "attributes.con.value",
+            "operation": "add",
+            "value": -1
+          },
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "attributeBonus",
+            "count": 3,
+            "value": 1,
+            "options": [
+              "for",
+              "des",
+              "int",
+              "sab",
+              "car"
+            ],
+            "label": "+1 em 3 Atributos Diferentes (exceto Constituição)"
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Armadura Óssea: Redução de dano 5 contra corte, frio e perfuração."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Memória Póstuma: Recebe 1 perícia, 1 poder geral ou 1 habilidade racial de sua raça original em vida."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Natureza Esquelética: Morto-vivo; Visão no Escuro, imune a cansaço, doença, veneno, sono e paralisia. Cura mágica de luz causa dano; dano de trevas cura PV."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Preço da Não Vida: Precisa passar 8 horas em repouso sob escuridão ou silêncio para recuperar PV e PM."
+          }
+        ]
+      },
+      {
+        "id": "sereia_tritao",
+        "name": "Sereia / Tritão",
+        "tamanho": "Médio",
+        "deslocamento": 9,
+        "effects": [
+          {
+            "target": "headerFields.tamanho",
+            "operation": "set",
+            "value": "Médio"
+          },
+          {
+            "target": "combatStats.deslocamento",
+            "operation": "set",
+            "value": 9
+          },
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "attributeBonus",
+            "count": 3,
+            "value": 1,
+            "options": [
+              "for",
+              "des",
+              "con",
+              "int",
+              "sab",
+              "car"
+            ],
+            "label": "+1 em 3 Atributos Diferentes"
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Canção dos Mares: Pode lançar Amedrontar, Comando, Despedaçar, Enfeitiçar, Hipnotismo ou Sono (escolha 2; atributo-chave Carisma)."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Mestre do Tridente: Para você, o tridente é uma arma simples; +2 em rolagens de dano com azagaias, lanças e tridentes."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Transformação Anfíbia: Respira debaixo d'água e possui deslocamento de natação igual ao terrestre (ou 12m em forma aquática)."
+          }
+        ]
+      },
+      {
+        "id": "silfide",
+        "name": "Sílfide",
+        "tamanho": "Minúsculo",
+        "deslocamento": 6,
+        "effects": [
+          {
+            "target": "headerFields.tamanho",
+            "operation": "set",
+            "value": "Minúsculo"
+          },
+          {
+            "target": "combatStats.deslocamento",
+            "operation": "set",
+            "value": 6
+          },
+          {
+            "target": "attributes.car.value",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "attributes.des.value",
+            "operation": "add",
+            "value": 1
+          },
+          {
+            "target": "attributes.for.value",
+            "operation": "add",
+            "value": -1
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Asas de Borboleta: Tamanho Minúsculo; pode pairar a 1,5m do chão com deslocamento 9m (ou gastar 1 PM/rodada para voar 12m)."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Espírito da Natureza: Tipo espírito e Visão na Penumbra; pode falar com animais livremente."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Magia das Fadas: Pode lançar duas magias de 1º círculo (Ilusão ou Encantamento, atributo-chave Carisma)."
+          }
+        ]
+      },
+      {
+        "id": "suraggel_aggelus",
+        "name": "Suraggel (Aggelus)",
+        "tamanho": "Médio",
+        "deslocamento": 9,
+        "effects": [
+          {
+            "target": "headerFields.tamanho",
+            "operation": "set",
+            "value": "Médio"
+          },
+          {
+            "target": "combatStats.deslocamento",
+            "operation": "set",
+            "value": 9
+          },
+          {
+            "target": "attributes.sab.value",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "attributes.car.value",
+            "operation": "add",
+            "value": 1
+          },
+          {
+            "target": "skills.diplomacia.others",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "skills.intuicao.others",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Herança Divina: Tipo espírito e Visão no Escuro."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Luz Sagrada: +2 em Diplomacia e Intuição; pode lançar a magia Luz (atributo-chave Carisma)."
+          }
+        ]
+      },
+      {
+        "id": "suraggel_sulfure",
+        "name": "Suraggel (Sulfure)",
+        "tamanho": "Médio",
+        "deslocamento": 9,
+        "effects": [
+          {
+            "target": "headerFields.tamanho",
+            "operation": "set",
+            "value": "Médio"
+          },
+          {
+            "target": "combatStats.deslocamento",
+            "operation": "set",
+            "value": 9
+          },
+          {
+            "target": "attributes.des.value",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "attributes.int.value",
+            "operation": "add",
+            "value": 1
+          },
+          {
+            "target": "skills.enganacao.others",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "skills.furtividade.others",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Herança Divina: Tipo espírito e Visão no Escuro."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Sombras Profanas: +2 em Enganação e Furtividade; pode lançar a magia Escuridão (atributo-chave Inteligência)."
+          }
+        ]
+      },
+      {
+        "id": "trog",
+        "name": "Trog",
+        "tamanho": "Médio",
+        "deslocamento": 9,
+        "effects": [
+          {
+            "target": "headerFields.tamanho",
+            "operation": "set",
+            "value": "Médio"
+          },
+          {
+            "target": "combatStats.deslocamento",
+            "operation": "set",
+            "value": 9
+          },
+          {
+            "target": "attributes.con.value",
+            "operation": "add",
+            "value": 2
+          },
+          {
+            "target": "attributes.for.value",
+            "operation": "add",
+            "value": 1
+          },
+          {
+            "target": "attributes.int.value",
+            "operation": "add",
+            "value": -1
+          },
+          {
+            "target": "combatStats.outrosDefesa",
+            "operation": "add",
+            "value": 1
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Mau Cheiro: Ação padrão e 2 PM para expelir gás fétido em alcance curto (Fortitude CD Con ou fica enjoado por 1d6 rodadas)."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Mordida: Arma natural de mordida (1d6 perfuração, crítico x2). Pode gastar 1 PM para ataque extra de mordida."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Reptiliano: Tipo monstro, Visão no Escuro, +1 na Defesa e +5 em Furtividade se não estiver usando armadura."
+          },
+          {
+            "target": "habilidadesEPoderes.lista",
+            "operation": "addFeature",
+            "value": "Sangue Frio: Sofre 1 ponto de dano adicional por dado de dano de frio."
+          }
+        ]
+      }
+    ],
+    "origens": [
+      {
+        "id": "acolito",
+        "name": "Acólito",
+        "itensIniciais": [
+          "Símbolo sagrado",
+          "Traje de sacerdote"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "cura",
+            "religiao",
+            "vontade"
+          ],
+          "poderes": [
+            "Medicina",
+            "Membro da Igreja",
+            "Vontade de Ferro"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "cura",
+              "religiao",
+              "vontade"
+            ],
+            "powerOptions": [
+              "Medicina",
+              "Membro da Igreja",
+              "Vontade de Ferro"
+            ],
+            "label": "Escolha 2 benefícios da Origem Acólito (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Símbolo sagrado",
+              "Traje de sacerdote"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "amigo_animais",
+        "name": "Amigo dos Animais",
+        "itensIniciais": [
+          "Cão de caça, cavalo, pônei ou trobo"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "adestramento",
+            "cavalgar"
+          ],
+          "poderes": [
+            "Amigo Especial"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "adestramento",
+              "cavalgar"
+            ],
+            "powerOptions": [
+              "Amigo Especial"
+            ],
+            "label": "Escolha 2 benefícios da Origem Amigo dos Animais (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Cão de caça, cavalo, pônei ou trobo"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "amnesico",
+        "name": "Amnésico",
+        "itensIniciais": [
+          "Um ou mais itens misteriosos (a critério do mestre)"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [],
+          "poderes": [
+            "Lembranças Graduais (2 perícias e 1 poder escolhidos pelo mestre)"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [],
+            "powerOptions": [
+              "Lembranças Graduais (2 perícias e 1 poder escolhidos pelo mestre)"
+            ],
+            "label": "Escolha 2 benefícios da Origem Amnésico (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Um ou mais itens misteriosos (a critério do mestre)"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "aristocrata",
+        "name": "Aristocrata",
+        "itensIniciais": [
+          "Joia de 300 T$",
+          "Traje da corte"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "diplomacia",
+            "enganacao",
+            "nobreza"
+          ],
+          "poderes": [
+            "Comandar",
+            "Sangue Azul"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "diplomacia",
+              "enganacao",
+              "nobreza"
+            ],
+            "powerOptions": [
+              "Comandar",
+              "Sangue Azul"
+            ],
+            "label": "Escolha 2 benefícios da Origem Aristocrata (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Joia de 300 T$",
+              "Traje da corte"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "artesao",
+        "name": "Artesão",
+        "itensIniciais": [
+          "Instrumentos de ofício",
+          "Item de até 50 T$"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "oficio_1",
+            "vontade"
+          ],
+          "poderes": [
+            "Frutos do Trabalho",
+            "Sortudo"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "oficio_1",
+              "vontade"
+            ],
+            "powerOptions": [
+              "Frutos do Trabalho",
+              "Sortudo"
+            ],
+            "label": "Escolha 2 benefícios da Origem Artesão (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Instrumentos de ofício",
+              "Item de até 50 T$"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "artista",
+        "name": "Artista",
+        "itensIniciais": [
+          "Estojo de disfarces ou instrumento musical"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "atuacao",
+            "enganacao"
+          ],
+          "poderes": [
+            "Atraente",
+            "Dom Artístico",
+            "Sortudo",
+            "Torcida"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "atuacao",
+              "enganacao"
+            ],
+            "powerOptions": [
+              "Atraente",
+              "Dom Artístico",
+              "Sortudo",
+              "Torcida"
+            ],
+            "label": "Escolha 2 benefícios da Origem Artista (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Estojo de disfarces ou instrumento musical"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "assistente_lab",
+        "name": "Assistente de Laboratório",
+        "itensIniciais": [
+          "Instrumentos de Ofício (Alquimia)"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "oficio_1",
+            "misticismo"
+          ],
+          "poderes": [
+            "Esse Cheiro...",
+            "Venefício",
+            "Poder da Tormenta (1)"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "oficio_1",
+              "misticismo"
+            ],
+            "powerOptions": [
+              "Esse Cheiro...",
+              "Venefício",
+              "Poder da Tormenta (1)"
+            ],
+            "label": "Escolha 2 benefícios da Origem Assistente de Laboratório (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Instrumentos de Ofício (Alquimia)"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "batedor",
+        "name": "Batedor",
+        "itensIniciais": [
+          "Barraca",
+          "Equipamento de viagem",
+          "Arma simples ou marcial de ataque à distância"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "furtividade",
+            "percepcao",
+            "sobrevivencia"
+          ],
+          "poderes": [
+            "À Prova de Tudo",
+            "Estilo de Disparo",
+            "Sentidos Aguçados"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "furtividade",
+              "percepcao",
+              "sobrevivencia"
+            ],
+            "powerOptions": [
+              "À Prova de Tudo",
+              "Estilo de Disparo",
+              "Sentidos Aguçados"
+            ],
+            "label": "Escolha 2 benefícios da Origem Batedor (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Barraca",
+              "Equipamento de viagem",
+              "Arma simples ou marcial de ataque à distância"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "capanga",
+        "name": "Capanga",
+        "itensIniciais": [
+          "Tatuagem ou adereço de gangue",
+          "Arma simples corpo a corpo"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "intimidacao",
+            "luta"
+          ],
+          "poderes": [
+            "Confissão",
+            "Poder de Combate (1)"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "intimidacao",
+              "luta"
+            ],
+            "powerOptions": [
+              "Confissão",
+              "Poder de Combate (1)"
+            ],
+            "label": "Escolha 2 benefícios da Origem Capanga (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Tatuagem ou adereço de gangue",
+              "Arma simples corpo a corpo"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "charlatao",
+        "name": "Charlatão",
+        "itensIniciais": [
+          "Estojo de disfarces",
+          "Joia falsificada"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "enganacao",
+            "jogatina"
+          ],
+          "poderes": [
+            "Alpinista Social",
+            "Aparência Inofensiva",
+            "Sortudo"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "enganacao",
+              "jogatina"
+            ],
+            "powerOptions": [
+              "Alpinista Social",
+              "Aparência Inofensiva",
+              "Sortudo"
+            ],
+            "label": "Escolha 2 benefícios da Origem Charlatão (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Estojo de disfarces",
+              "Joia falsificada"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "circense",
+        "name": "Circense",
+        "itensIniciais": [
+          "3 bolas para malabarismo (+1 em Atuação)"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "acrobacia",
+            "atuacao",
+            "reflexos"
+          ],
+          "poderes": [
+            "Acrobático",
+            "Torcida",
+            "Truque de Mágica"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "acrobacia",
+              "atuacao",
+              "reflexos"
+            ],
+            "powerOptions": [
+              "Acrobático",
+              "Torcida",
+              "Truque de Mágica"
+            ],
+            "label": "Escolha 2 benefícios da Origem Circense (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "3 bolas para malabarismo (+1 em Atuação)"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "criminoso",
+        "name": "Criminoso",
+        "itensIniciais": [
+          "Estojo de disfarces ou gazua"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "enganacao",
+            "furtividade",
+            "ladinagem"
+          ],
+          "poderes": [
+            "Punguista",
+            "Venefício"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "enganacao",
+              "furtividade",
+              "ladinagem"
+            ],
+            "powerOptions": [
+              "Punguista",
+              "Venefício"
+            ],
+            "label": "Escolha 2 benefícios da Origem Criminoso (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Estojo de disfarces ou gazua"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "curandeiro",
+        "name": "Curandeiro",
+        "itensIniciais": [
+          "Bálsamo restaurador (2)",
+          "Maleta de medicamentos"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "cura",
+            "vontade"
+          ],
+          "poderes": [
+            "Medicina",
+            "Médico de Campo",
+            "Venefício"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "cura",
+              "vontade"
+            ],
+            "powerOptions": [
+              "Medicina",
+              "Médico de Campo",
+              "Venefício"
+            ],
+            "label": "Escolha 2 benefícios da Origem Curandeiro (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Bálsamo restaurador (2)",
+              "Maleta de medicamentos"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "eremita",
+        "name": "Eremita",
+        "itensIniciais": [
+          "Barraca",
+          "Equipamento de viagem"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "misticismo",
+            "religiao",
+            "sobrevivencia"
+          ],
+          "poderes": [
+            "Busca Interior",
+            "Lobo Solitário"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "misticismo",
+              "religiao",
+              "sobrevivencia"
+            ],
+            "powerOptions": [
+              "Busca Interior",
+              "Lobo Solitário"
+            ],
+            "label": "Escolha 2 benefícios da Origem Eremita (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Barraca",
+              "Equipamento de viagem"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "escravo",
+        "name": "Escravo",
+        "itensIniciais": [
+          "Algemas",
+          "Ferramenta pesada (como maça)"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "atletismo",
+            "fortitude",
+            "furtividade"
+          ],
+          "poderes": [
+            "Desejo de Liberdade",
+            "Vitalidade"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "atletismo",
+              "fortitude",
+              "furtividade"
+            ],
+            "powerOptions": [
+              "Desejo de Liberdade",
+              "Vitalidade"
+            ],
+            "label": "Escolha 2 benefícios da Origem Escravo (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Algemas",
+              "Ferramenta pesada (como maça)"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "estudioso",
+        "name": "Estudioso",
+        "itensIniciais": [
+          "Coleção de livros (+1 em Conhecimento)"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "conhecimento",
+            "guerra",
+            "misticismo"
+          ],
+          "poderes": [
+            "Aparência Inofensiva",
+            "Palpite Fundamentado"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "conhecimento",
+              "guerra",
+              "misticismo"
+            ],
+            "powerOptions": [
+              "Aparência Inofensiva",
+              "Palpite Fundamentado"
+            ],
+            "label": "Escolha 2 benefícios da Origem Estudioso (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Coleção de livros (+1 em Conhecimento)"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "fazendeiro",
+        "name": "Fazendeiro",
+        "itensIniciais": [
+          "Carroça",
+          "Ferramenta agrícola (como lança)",
+          "10 rações",
+          "Animal não combativo"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "adestramento",
+            "cavalgar",
+            "oficio_1",
+            "sobrevivencia"
+          ],
+          "poderes": [
+            "Água no Feijão",
+            "Ginete"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "adestramento",
+              "cavalgar",
+              "oficio_1",
+              "sobrevivencia"
+            ],
+            "powerOptions": [
+              "Água no Feijão",
+              "Ginete"
+            ],
+            "label": "Escolha 2 benefícios da Origem Fazendeiro (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Carroça",
+              "Ferramenta agrícola (como lança)",
+              "10 rações",
+              "Animal não combativo"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "forasteiro",
+        "name": "Forasteiro",
+        "itensIniciais": [
+          "Equipamento de viagem",
+          "Instrumento musical exótico",
+          "Traje estrangeiro"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "cavalgar",
+            "pilotagem",
+            "sobrevivencia"
+          ],
+          "poderes": [
+            "Cultura Exótica",
+            "Lobo Solitário"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "cavalgar",
+              "pilotagem",
+              "sobrevivencia"
+            ],
+            "powerOptions": [
+              "Cultura Exótica",
+              "Lobo Solitário"
+            ],
+            "label": "Escolha 2 benefícios da Origem Forasteiro (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Equipamento de viagem",
+              "Instrumento musical exótico",
+              "Traje estrangeiro"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "gladiador",
+        "name": "Gladiador",
+        "itensIniciais": [
+          "Arma marcial ou exótica",
+          "Item sem valor de um admirador"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "atuacao",
+            "luta"
+          ],
+          "poderes": [
+            "Atraente",
+            "Pão e Circo",
+            "Torcida",
+            "Poder de Combate (1)"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "atuacao",
+              "luta"
+            ],
+            "powerOptions": [
+              "Atraente",
+              "Pão e Circo",
+              "Torcida",
+              "Poder de Combate (1)"
+            ],
+            "label": "Escolha 2 benefícios da Origem Gladiador (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Arma marcial ou exótica",
+              "Item sem valor de um admirador"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "guarda",
+        "name": "Guarda",
+        "itensIniciais": [
+          "Apito",
+          "Insígnia da milícia",
+          "Arma marcial"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "investigacao",
+            "luta",
+            "percepcao"
+          ],
+          "poderes": [
+            "Detetive",
+            "Investigador",
+            "Poder de Combate (1)"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "investigacao",
+              "luta",
+              "percepcao"
+            ],
+            "powerOptions": [
+              "Detetive",
+              "Investigador",
+              "Poder de Combate (1)"
+            ],
+            "label": "Escolha 2 benefícios da Origem Guarda (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Apito",
+              "Insígnia da milícia",
+              "Arma marcial"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "herdeiro",
+        "name": "Herdeiro",
+        "itensIniciais": [
+          "Símbolo de herança (anel, brasão)"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "misticismo",
+            "nobreza",
+            "oficio_1"
+          ],
+          "poderes": [
+            "Comandar",
+            "Herança"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "misticismo",
+              "nobreza",
+              "oficio_1"
+            ],
+            "powerOptions": [
+              "Comandar",
+              "Herança"
+            ],
+            "label": "Escolha 2 benefícios da Origem Herdeiro (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Símbolo de herança (anel, brasão)"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "heroi_campones",
+        "name": "Herói Camponês",
+        "itensIniciais": [
+          "Instrumentos de ofício ou arma simples",
+          "Traje de plebeu"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "adestramento",
+            "oficio_1"
+          ],
+          "poderes": [
+            "Amigo dos Plebeus",
+            "Sortudo",
+            "Surto Heroico",
+            "Torcida"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "adestramento",
+              "oficio_1"
+            ],
+            "powerOptions": [
+              "Amigo dos Plebeus",
+              "Sortudo",
+              "Surto Heroico",
+              "Torcida"
+            ],
+            "label": "Escolha 2 benefícios da Origem Herói Camponês (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Instrumentos de ofício ou arma simples",
+              "Traje de plebeu"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "marujo",
+        "name": "Marujo",
+        "itensIniciais": [
+          "2d6 T$",
+          "Corda"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "atletismo",
+            "jogatina",
+            "pilotagem"
+          ],
+          "poderes": [
+            "Acrobático",
+            "Passagem de Navio"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "atletismo",
+              "jogatina",
+              "pilotagem"
+            ],
+            "powerOptions": [
+              "Acrobático",
+              "Passagem de Navio"
+            ],
+            "label": "Escolha 2 benefícios da Origem Marujo (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "2d6 T$",
+              "Corda"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "mateiro",
+        "name": "Mateiro",
+        "itensIniciais": [
+          "Arco curto",
+          "20 flechas",
+          "Equipamento de viagem"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "atletismo",
+            "furtividade",
+            "sobrevivencia"
+          ],
+          "poderes": [
+            "Lobo Solitário",
+            "Sentidos Aguçados",
+            "Vendedor de Carcaças"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "atletismo",
+              "furtividade",
+              "sobrevivencia"
+            ],
+            "powerOptions": [
+              "Lobo Solitário",
+              "Sentidos Aguçados",
+              "Vendedor de Carcaças"
+            ],
+            "label": "Escolha 2 benefícios da Origem Mateiro (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Arco curto",
+              "20 flechas",
+              "Equipamento de viagem"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "membro_guilda",
+        "name": "Membro de Guilda",
+        "itensIniciais": [
+          "Gazua ou instrumentos de ofício"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "diplomacia",
+            "enganacao",
+            "misticismo",
+            "oficio_1"
+          ],
+          "poderes": [
+            "Foco em Perícia",
+            "Rede de Contatos"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "diplomacia",
+              "enganacao",
+              "misticismo",
+              "oficio_1"
+            ],
+            "powerOptions": [
+              "Foco em Perícia",
+              "Rede de Contatos"
+            ],
+            "label": "Escolha 2 benefícios da Origem Membro de Guilda (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Gazua ou instrumentos de ofício"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "mercador",
+        "name": "Mercador",
+        "itensIniciais": [
+          "Carroça",
+          "Trobo",
+          "Mercadorias de 100 T$"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "diplomacia",
+            "intuicao",
+            "oficio_1"
+          ],
+          "poderes": [
+            "Negociação",
+            "Proficiência (Armas Exóticas)",
+            "Sortudo"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "diplomacia",
+              "intuicao",
+              "oficio_1"
+            ],
+            "powerOptions": [
+              "Negociação",
+              "Proficiência (Armas Exóticas)",
+              "Sortudo"
+            ],
+            "label": "Escolha 2 benefícios da Origem Mercador (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Carroça",
+              "Trobo",
+              "Mercadorias de 100 T$"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "minerador",
+        "name": "Minerador",
+        "itensIniciais": [
+          "Gemas preciosas no valor de 100 T$",
+          "Picareta"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "atletismo",
+            "fortitude",
+            "oficio_1"
+          ],
+          "poderes": [
+            "Ataque Poderoso",
+            "Escavador",
+            "Sentidos Aguçados"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "atletismo",
+              "fortitude",
+              "oficio_1"
+            ],
+            "powerOptions": [
+              "Ataque Poderoso",
+              "Escavador",
+              "Sentidos Aguçados"
+            ],
+            "label": "Escolha 2 benefícios da Origem Minerador (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Gemas preciosas no valor de 100 T$",
+              "Picareta"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "nomade",
+        "name": "Nômade",
+        "itensIniciais": [
+          "Bordão",
+          "Equipamento de viagem"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "cavalgar",
+            "pilotagem",
+            "sobrevivencia"
+          ],
+          "poderes": [
+            "Lobo Solitário",
+            "Mochileiro",
+            "Sentidos Aguçados"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "cavalgar",
+              "pilotagem",
+              "sobrevivencia"
+            ],
+            "powerOptions": [
+              "Lobo Solitário",
+              "Mochileiro",
+              "Sentidos Aguçados"
+            ],
+            "label": "Escolha 2 benefícios da Origem Nômade (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Bordão",
+              "Equipamento de viagem"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "pivete",
+        "name": "Pivete",
+        "itensIniciais": [
+          "Gazua",
+          "Traje esfarrapado",
+          "Animal urbano pequeno"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "furtividade",
+            "iniciativa",
+            "ladinagem"
+          ],
+          "poderes": [
+            "Acrobático",
+            "Aparência Inofensiva",
+            "Quebra-Galho"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "furtividade",
+              "iniciativa",
+              "ladinagem"
+            ],
+            "powerOptions": [
+              "Acrobático",
+              "Aparência Inofensiva",
+              "Quebra-Galho"
+            ],
+            "label": "Escolha 2 benefícios da Origem Pivete (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Gazua",
+              "Traje esfarrapado",
+              "Animal urbano pequeno"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "refugiado",
+        "name": "Refugiado",
+        "itensIniciais": [
+          "Item estrangeiro de até 100 T$"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "fortitude",
+            "reflexos",
+            "vontade"
+          ],
+          "poderes": [
+            "Estoico",
+            "Vontade de Ferro"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "fortitude",
+              "reflexos",
+              "vontade"
+            ],
+            "powerOptions": [
+              "Estoico",
+              "Vontade de Ferro"
+            ],
+            "label": "Escolha 2 benefícios da Origem Refugiado (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Item estrangeiro de até 100 T$"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "seguidor",
+        "name": "Seguidor",
+        "itensIniciais": [
+          "Item recebido de seu mestre de até 100 T$"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "adestramento",
+            "oficio_1"
+          ],
+          "poderes": [
+            "Antigo Mestre",
+            "Proficiência",
+            "Surto Heroico"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "adestramento",
+              "oficio_1"
+            ],
+            "powerOptions": [
+              "Antigo Mestre",
+              "Proficiência",
+              "Surto Heroico"
+            ],
+            "label": "Escolha 2 benefícios da Origem Seguidor (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Item recebido de seu mestre de até 100 T$"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "selvagem",
+        "name": "Selvagem",
+        "itensIniciais": [
+          "Arma simples",
+          "Pequeno animal de estimação"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "percepcao",
+            "reflexos",
+            "sobrevivencia"
+          ],
+          "poderes": [
+            "Lobo Solitário",
+            "Vida Rústica",
+            "Vitalidade"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "percepcao",
+              "reflexos",
+              "sobrevivencia"
+            ],
+            "powerOptions": [
+              "Lobo Solitário",
+              "Vida Rústica",
+              "Vitalidade"
+            ],
+            "label": "Escolha 2 benefícios da Origem Selvagem (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Arma simples",
+              "Pequeno animal de estimação"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "soldado",
+        "name": "Soldado",
+        "itensIniciais": [
+          "Arma marcial",
+          "Uniforme militar",
+          "Insígnia de exército"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "fortitude",
+            "guerra",
+            "luta",
+            "pontaria"
+          ],
+          "poderes": [
+            "Influência Militar",
+            "Poder de Combate (1)"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "fortitude",
+              "guerra",
+              "luta",
+              "pontaria"
+            ],
+            "powerOptions": [
+              "Influência Militar",
+              "Poder de Combate (1)"
+            ],
+            "label": "Escolha 2 benefícios da Origem Soldado (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Arma marcial",
+              "Uniforme militar",
+              "Insígnia de exército"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "taverneiro",
+        "name": "Taverneiro",
+        "itensIniciais": [
+          "Rolo de macarrão ou martelo de carne (como clava)",
+          "Panela",
+          "Avental",
+          "Caneca",
+          "Pano sujo"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "diplomacia",
+            "jogatina",
+            "oficio_1"
+          ],
+          "poderes": [
+            "Gororoba",
+            "Proficiência (Armas Improvisadas)",
+            "Vitalidade"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "diplomacia",
+              "jogatina",
+              "oficio_1"
+            ],
+            "powerOptions": [
+              "Gororoba",
+              "Proficiência (Armas Improvisadas)",
+              "Vitalidade"
+            ],
+            "label": "Escolha 2 benefícios da Origem Taverneiro (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Rolo de macarrão ou martelo de carne (como clava)",
+              "Panela",
+              "Avental",
+              "Caneca",
+              "Pano sujo"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "trabalhador",
+        "name": "Trabalhador",
+        "itensIniciais": [
+          "Ferramenta pesada (como maça ou lança)"
+        ],
+        "beneficiosDisponiveis": {
+          "pericias": [
+            "atletismo",
+            "fortitude"
+          ],
+          "poderes": [
+            "Atlético",
+            "Esforçado"
+          ]
+        },
+        "effects": [
+          {
+            "target": "origemBeneficios",
+            "operation": "choice",
+            "choiceType": "origemT20",
+            "count": 2,
+            "skillOptions": [
+              "atletismo",
+              "fortitude"
+            ],
+            "powerOptions": [
+              "Atlético",
+              "Esforçado"
+            ],
+            "label": "Escolha 2 benefícios da Origem Trabalhador (entre perícias e poderes)"
+          },
+          {
+            "target": "inventarioEEconomia.itens",
+            "operation": "addItems",
+            "value": [
+              "Ferramenta pesada (como maça ou lança)"
+            ]
+          }
+        ]
+      }
+    ],
+    "classes": [
+      {
+        "id": "arcanista",
+        "name": "Arcanista",
+        "pvInicial": 8,
+        "pvPorNivel": 2,
+        "pmPorNivel": 6,
+        "periciasFixas": [
+          "misticismo",
+          "vontade"
+        ],
+        "periciasEscolha": {
+          "count": 2,
+          "options": [
+            "conhecimento",
+            "diplomacia",
+            "enganacao",
+            "guerra",
+            "iniciativa",
+            "intimidacao",
+            "intuicao",
+            "investigacao",
+            "nobreza",
+            "oficio_1",
+            "percepcao"
+          ]
+        },
+        "proficiencias": "Nenhuma (apenas armas simples).",
+        "conjuracao": {
+          "tipo": "arcana",
+          "atributoChaveOpcoes": [
+            "int",
+            "car"
+          ],
+          "circuloPorNivel": {
+            "1": 1,
+            "5": 2,
+            "9": 3,
+            "13": 4,
+            "17": 5
+          }
+        },
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Caminho do Arcanista (Bruxo, Feiticeiro ou Mago)",
+              "Magias (1º Círculo)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "3": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "4": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "5": {
+            "features": [
+              "Poder de Classe",
+              "Magias (2º Círculo)"
+            ]
+          },
+          "6": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "7": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "8": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "9": {
+            "features": [
+              "Poder de Classe",
+              "Magias (3º Círculo)"
+            ]
+          },
+          "10": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "11": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "12": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "13": {
+            "features": [
+              "Poder de Classe",
+              "Magias (4º Círculo)"
+            ]
+          },
+          "14": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "15": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "16": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "17": {
+            "features": [
+              "Poder de Classe",
+              "Magias (5º Círculo)"
+            ]
+          },
+          "18": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "19": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "20": {
+            "features": [
+              "Poder de Classe",
+              "Alta Arcana (Reduz custo de todas as magias arcanas pela metade)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "vidaEMana.classeInicial",
+            "operation": "set",
+            "value": "Arcanista"
+          },
+          {
+            "target": "vidaEMana.vidaClasseInicial",
+            "operation": "set",
+            "value": 8
+          },
+          {
+            "target": "vidaEMana.vidaPorNivel",
+            "operation": "set",
+            "value": 2
+          },
+          {
+            "target": "vidaEMana.manaPorNivel",
+            "operation": "set",
+            "value": 6
+          },
+          {
+            "target": "habilidadesEPoderes.proficiencias",
+            "operation": "set",
+            "value": "Nenhuma (apenas armas simples)."
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 2,
+            "options": [
+              "conhecimento",
+              "diplomacia",
+              "enganacao",
+              "guerra",
+              "iniciativa",
+              "intimidacao",
+              "intuicao",
+              "investigacao",
+              "nobreza",
+              "oficio_1",
+              "percepcao"
+            ],
+            "label": "Perícias de Classe (Arcanista)"
+          },
+          {
+            "target": "skills.misticismo.trained",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "skills.vontade.trained",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "magias.atributoChave",
+            "operation": "set",
+            "value": "int"
+          }
+        ]
+      },
+      {
+        "id": "barbaro",
+        "name": "Bárbaro",
+        "pvInicial": 24,
+        "pvPorNivel": 6,
+        "pmPorNivel": 3,
+        "periciasFixas": [
+          "fortitude",
+          "luta"
+        ],
+        "periciasEscolha": {
+          "count": 4,
+          "options": [
+            "adestramento",
+            "atletismo",
+            "cavalgar",
+            "iniciativa",
+            "intimidacao",
+            "oficio_1",
+            "percepcao",
+            "pontaria",
+            "sobrevivencia",
+            "vontade"
+          ]
+        },
+        "proficiencias": "Armas marciais e escudos.",
+        "conjuracao": null,
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Fúria (+2 ataque e dano corpo a corpo, 2 PM)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "3": {
+            "features": [
+              "Poder de Classe",
+              "Instinto Selvagem (+1 Percepção e Reflexos)"
+            ]
+          },
+          "4": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "5": {
+            "features": [
+              "Poder de Classe",
+              "Redução de Dano 2"
+            ]
+          },
+          "6": {
+            "features": [
+              "Poder de Classe",
+              "Fúria (+3 ataque e dano)"
+            ]
+          },
+          "7": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "8": {
+            "features": [
+              "Poder de Classe",
+              "Redução de Dano 4"
+            ]
+          },
+          "9": {
+            "features": [
+              "Poder de Classe",
+              "Instinto Selvagem (+2)"
+            ]
+          },
+          "10": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "11": {
+            "features": [
+              "Poder de Classe",
+              "Fúria (+4 ataque e dano)",
+              "Redução de Dano 6"
+            ]
+          },
+          "12": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "13": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "14": {
+            "features": [
+              "Poder de Classe",
+              "Redução de Dano 8"
+            ]
+          },
+          "15": {
+            "features": [
+              "Poder de Classe",
+              "Instinto Selvagem (+3)"
+            ]
+          },
+          "16": {
+            "features": [
+              "Poder de Classe",
+              "Fúria (+5 ataque e dano)"
+            ]
+          },
+          "17": {
+            "features": [
+              "Poder de Classe",
+              "Redução de Dano 10"
+            ]
+          },
+          "18": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "19": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "20": {
+            "features": [
+              "Poder de Classe",
+              "Fúria Titânica (Dobra os bônus de ataque e dano da Fúria)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "vidaEMana.classeInicial",
+            "operation": "set",
+            "value": "Bárbaro"
+          },
+          {
+            "target": "vidaEMana.vidaClasseInicial",
+            "operation": "set",
+            "value": 24
+          },
+          {
+            "target": "vidaEMana.vidaPorNivel",
+            "operation": "set",
+            "value": 6
+          },
+          {
+            "target": "vidaEMana.manaPorNivel",
+            "operation": "set",
+            "value": 3
+          },
+          {
+            "target": "habilidadesEPoderes.proficiencias",
+            "operation": "set",
+            "value": "Armas marciais e escudos."
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 4,
+            "options": [
+              "adestramento",
+              "atletismo",
+              "cavalgar",
+              "iniciativa",
+              "intimidacao",
+              "oficio_1",
+              "percepcao",
+              "pontaria",
+              "sobrevivencia",
+              "vontade"
+            ],
+            "label": "Perícias de Classe (Bárbaro)"
+          },
+          {
+            "target": "skills.fortitude.trained",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "skills.luta.trained",
+            "operation": "set",
+            "value": true
+          }
+        ]
+      },
+      {
+        "id": "bardo",
+        "name": "Bardo",
+        "pvInicial": 12,
+        "pvPorNivel": 3,
+        "pmPorNivel": 4,
+        "periciasFixas": [
+          "atuacao",
+          "reflexos"
+        ],
+        "periciasEscolha": {
+          "count": 6,
+          "options": [
+            "acrobacia",
+            "cavalgar",
+            "conhecimento",
+            "diplomacia",
+            "enganacao",
+            "furtividade",
+            "iniciativa",
+            "intuicao",
+            "investigacao",
+            "jogatina",
+            "ladinagem",
+            "luta",
+            "misticismo",
+            "nobreza",
+            "percepcao",
+            "pontaria",
+            "vontade"
+          ]
+        },
+        "proficiencias": "Armas marciais.",
+        "conjuracao": {
+          "tipo": "arcana",
+          "atributoChaveOpcoes": [
+            "car"
+          ],
+          "circuloPorNivel": {
+            "1": 1,
+            "6": 2,
+            "10": 3,
+            "14": 4
+          }
+        },
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Inspiração (+1 em testes de perícia para aliados, 2 PM)",
+              "Magias (1º Círculo, 3 escolas)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Poder de Classe",
+              "Eclético (Gasta 1 PM para receber benefícios de treinado em perícia)"
+            ]
+          },
+          "3": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "4": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "5": {
+            "features": [
+              "Poder de Classe",
+              "Inspiração (+2)"
+            ]
+          },
+          "6": {
+            "features": [
+              "Poder de Classe",
+              "Magias (2º Círculo)"
+            ]
+          },
+          "7": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "8": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "9": {
+            "features": [
+              "Poder de Classe",
+              "Inspiração (+3)"
+            ]
+          },
+          "10": {
+            "features": [
+              "Poder de Classe",
+              "Magias (3º Círculo)"
+            ]
+          },
+          "11": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "12": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "13": {
+            "features": [
+              "Poder de Classe",
+              "Inspiração (+4)"
+            ]
+          },
+          "14": {
+            "features": [
+              "Poder de Classe",
+              "Magias (4º Círculo)"
+            ]
+          },
+          "15": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "16": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "17": {
+            "features": [
+              "Poder de Classe",
+              "Inspiração (+5)"
+            ]
+          },
+          "18": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "19": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "20": {
+            "features": [
+              "Poder de Classe",
+              "Artista Completo (Pode usar Inspiração como ação livre; custo de habilidades de Bardo diminui pela metade)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "vidaEMana.classeInicial",
+            "operation": "set",
+            "value": "Bardo"
+          },
+          {
+            "target": "vidaEMana.vidaClasseInicial",
+            "operation": "set",
+            "value": 12
+          },
+          {
+            "target": "vidaEMana.vidaPorNivel",
+            "operation": "set",
+            "value": 3
+          },
+          {
+            "target": "vidaEMana.manaPorNivel",
+            "operation": "set",
+            "value": 4
+          },
+          {
+            "target": "habilidadesEPoderes.proficiencias",
+            "operation": "set",
+            "value": "Armas marciais."
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 6,
+            "options": [
+              "acrobacia",
+              "cavalgar",
+              "conhecimento",
+              "diplomacia",
+              "enganacao",
+              "furtividade",
+              "iniciativa",
+              "intuicao",
+              "investigacao",
+              "jogatina",
+              "ladinagem",
+              "luta",
+              "misticismo",
+              "nobreza",
+              "percepcao",
+              "pontaria",
+              "vontade"
+            ],
+            "label": "Perícias de Classe (Bardo)"
+          },
+          {
+            "target": "skills.atuacao.trained",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "skills.reflexos.trained",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "magias.atributoChave",
+            "operation": "set",
+            "value": "car"
+          }
+        ]
+      },
+      {
+        "id": "bucaneiro",
+        "name": "Bucaneiro",
+        "pvInicial": 16,
+        "pvPorNivel": 4,
+        "pmPorNivel": 3,
+        "periciasFixas": [
+          "reflexos"
+        ],
+        "periciasEscolha": {
+          "count": 4,
+          "options": [
+            "acrobacia",
+            "atletismo",
+            "atuacao",
+            "enganacao",
+            "fortitude",
+            "furtividade",
+            "iniciativa",
+            "intimidacao",
+            "jogatina",
+            "ladinagem",
+            "luta",
+            "oficio_1",
+            "percepcao",
+            "pilotagem",
+            "pontaria"
+          ]
+        },
+        "proficiencias": "Armas marciais.",
+        "conjuracao": null,
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Audácia (+CAR em teste de perícia, 2 PM)",
+              "Insolência (+CAR na Defesa sem armadura pesada)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Poder de Classe",
+              "Evasão"
+            ]
+          },
+          "3": {
+            "features": [
+              "Poder de Classe",
+              "Esquiva Sagaz (+1 Defesa)"
+            ]
+          },
+          "4": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "5": {
+            "features": [
+              "Poder de Classe",
+              "Panache (Recupera 1 PM ao acertar crítico ou reduzir inimigo a 0 PV)"
+            ]
+          },
+          "6": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "7": {
+            "features": [
+              "Poder de Classe",
+              "Esquiva Sagaz (+2 Defesa)"
+            ]
+          },
+          "8": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "9": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "10": {
+            "features": [
+              "Poder de Classe",
+              "Evasão Aprimorada"
+            ]
+          },
+          "11": {
+            "features": [
+              "Poder de Classe",
+              "Esquiva Sagaz (+3 Defesa)"
+            ]
+          },
+          "12": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "13": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "14": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "15": {
+            "features": [
+              "Poder de Classe",
+              "Esquiva Sagaz (+4 Defesa)"
+            ]
+          },
+          "16": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "17": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "18": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "19": {
+            "features": [
+              "Poder de Classe",
+              "Esquiva Sagaz (+5 Defesa)"
+            ]
+          },
+          "20": {
+            "features": [
+              "Poder de Classe",
+              "Sorte de Nimb (Soma +2 na margem de ameaça e +1 no multiplicador de crítico; recupera 1 PM ao tirar 20 natural)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "vidaEMana.classeInicial",
+            "operation": "set",
+            "value": "Bucaneiro"
+          },
+          {
+            "target": "vidaEMana.vidaClasseInicial",
+            "operation": "set",
+            "value": 16
+          },
+          {
+            "target": "vidaEMana.vidaPorNivel",
+            "operation": "set",
+            "value": 4
+          },
+          {
+            "target": "vidaEMana.manaPorNivel",
+            "operation": "set",
+            "value": 3
+          },
+          {
+            "target": "habilidadesEPoderes.proficiencias",
+            "operation": "set",
+            "value": "Armas marciais."
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 4,
+            "options": [
+              "acrobacia",
+              "atletismo",
+              "atuacao",
+              "enganacao",
+              "fortitude",
+              "furtividade",
+              "iniciativa",
+              "intimidacao",
+              "jogatina",
+              "ladinagem",
+              "luta",
+              "oficio_1",
+              "percepcao",
+              "pilotagem",
+              "pontaria"
+            ],
+            "label": "Perícias de Classe (Bucaneiro)"
+          },
+          {
+            "target": "skills.reflexos.trained",
+            "operation": "set",
+            "value": true
+          }
+        ]
+      },
+      {
+        "id": "cacador",
+        "name": "Caçador",
+        "pvInicial": 16,
+        "pvPorNivel": 4,
+        "pmPorNivel": 4,
+        "periciasFixas": [
+          "sobrevivencia"
+        ],
+        "periciasEscolha": {
+          "count": 6,
+          "options": [
+            "adestramento",
+            "atletismo",
+            "cavalgar",
+            "cura",
+            "fortitude",
+            "furtividade",
+            "iniciativa",
+            "investigacao",
+            "luta",
+            "oficio_1",
+            "percepcao",
+            "pontaria",
+            "reflexos"
+          ]
+        },
+        "proficiencias": "Armas marciais e escudos.",
+        "conjuracao": null,
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Marca da Presa (+1d4 dano contra alvo marcado, 1 PM)",
+              "Rastreador (+2 Sobrevivência para rastrear)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "3": {
+            "features": [
+              "Poder de Classe",
+              "Explorador (+2 em perícias em terreno escolhido)"
+            ]
+          },
+          "4": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "5": {
+            "features": [
+              "Poder de Classe",
+              "Caminho do Explorador",
+              "Marca da Presa (+1d8)"
+            ]
+          },
+          "6": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "7": {
+            "features": [
+              "Poder de Classe",
+              "Explorador (2º terreno)"
+            ]
+          },
+          "8": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "9": {
+            "features": [
+              "Poder de Classe",
+              "Marca da Presa (+1d10)"
+            ]
+          },
+          "10": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "11": {
+            "features": [
+              "Poder de Classe",
+              "Explorador (3º terreno)"
+            ]
+          },
+          "12": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "13": {
+            "features": [
+              "Poder de Classe",
+              "Marca da Presa (+1d12)"
+            ]
+          },
+          "14": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "15": {
+            "features": [
+              "Poder de Classe",
+              "Explorador (4º terreno)"
+            ]
+          },
+          "16": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "17": {
+            "features": [
+              "Poder de Classe",
+              "Marca da Presa (+2d8)"
+            ]
+          },
+          "18": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "19": {
+            "features": [
+              "Poder de Classe",
+              "Explorador (5º terreno)"
+            ]
+          },
+          "20": {
+            "features": [
+              "Poder de Classe",
+              "Mestre Caçador (Pode usar Marca da Presa como ação livre; aumenta multiplicador de crítico em +1 contra presa)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "vidaEMana.classeInicial",
+            "operation": "set",
+            "value": "Caçador"
+          },
+          {
+            "target": "vidaEMana.vidaClasseInicial",
+            "operation": "set",
+            "value": 16
+          },
+          {
+            "target": "vidaEMana.vidaPorNivel",
+            "operation": "set",
+            "value": 4
+          },
+          {
+            "target": "vidaEMana.manaPorNivel",
+            "operation": "set",
+            "value": 4
+          },
+          {
+            "target": "habilidadesEPoderes.proficiencias",
+            "operation": "set",
+            "value": "Armas marciais e escudos."
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 6,
+            "options": [
+              "adestramento",
+              "atletismo",
+              "cavalgar",
+              "cura",
+              "fortitude",
+              "furtividade",
+              "iniciativa",
+              "investigacao",
+              "luta",
+              "oficio_1",
+              "percepcao",
+              "pontaria",
+              "reflexos"
+            ],
+            "label": "Perícias de Classe (Caçador)"
+          },
+          {
+            "target": "skills.sobrevivencia.trained",
+            "operation": "set",
+            "value": true
+          }
+        ]
+      },
+      {
+        "id": "cavaleiro",
+        "name": "Cavaleiro",
+        "pvInicial": 20,
+        "pvPorNivel": 5,
+        "pmPorNivel": 3,
+        "periciasFixas": [
+          "fortitude",
+          "luta"
+        ],
+        "periciasEscolha": {
+          "count": 2,
+          "options": [
+            "adestramento",
+            "atletismo",
+            "cavalgar",
+            "diplomacia",
+            "guerra",
+            "iniciativa",
+            "intimidacao",
+            "nobreza",
+            "percepcao",
+            "vontade"
+          ]
+        },
+        "proficiencias": "Armas marciais, armaduras pesadas e escudos.",
+        "conjuracao": null,
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Baluarte (+2 Defesa e Resistências, 1 PM)",
+              "Código de Honra"
+            ]
+          },
+          "2": {
+            "features": [
+              "Poder de Classe",
+              "Duelo (+2 ataque e dano contra alvo desafiado, 2 PM)"
+            ]
+          },
+          "3": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "4": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "5": {
+            "features": [
+              "Poder de Classe",
+              "Baluarte (+4)",
+              "Bastião (RD 5 com armadura pesada)",
+              "Caminho do Cavaleiro (Bastião ou Montaria)"
+            ]
+          },
+          "6": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "7": {
+            "features": [
+              "Poder de Classe",
+              "Duelo (+3)"
+            ]
+          },
+          "8": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "9": {
+            "features": [
+              "Poder de Classe",
+              "Baluarte (+6)"
+            ]
+          },
+          "10": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "11": {
+            "features": [
+              "Poder de Classe",
+              "Resoluto (Gasta 1 PM para rolar novamente teste de resistência)"
+            ]
+          },
+          "12": {
+            "features": [
+              "Poder de Classe",
+              "Duelo (+4)"
+            ]
+          },
+          "13": {
+            "features": [
+              "Poder de Classe",
+              "Baluarte (+8)"
+            ]
+          },
+          "14": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "15": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "16": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "17": {
+            "features": [
+              "Poder de Classe",
+              "Baluarte (+10)",
+              "Duelo (+5)"
+            ]
+          },
+          "18": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "19": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "20": {
+            "features": [
+              "Poder de Classe",
+              "Bravura Final (Cura todos os PV/PM e fica imune a condições mentais/medo ao cair a 0 PV uma vez por cena)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "vidaEMana.classeInicial",
+            "operation": "set",
+            "value": "Cavaleiro"
+          },
+          {
+            "target": "vidaEMana.vidaClasseInicial",
+            "operation": "set",
+            "value": 20
+          },
+          {
+            "target": "vidaEMana.vidaPorNivel",
+            "operation": "set",
+            "value": 5
+          },
+          {
+            "target": "vidaEMana.manaPorNivel",
+            "operation": "set",
+            "value": 3
+          },
+          {
+            "target": "habilidadesEPoderes.proficiencias",
+            "operation": "set",
+            "value": "Armas marciais, armaduras pesadas e escudos."
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 2,
+            "options": [
+              "adestramento",
+              "atletismo",
+              "cavalgar",
+              "diplomacia",
+              "guerra",
+              "iniciativa",
+              "intimidacao",
+              "nobreza",
+              "percepcao",
+              "vontade"
+            ],
+            "label": "Perícias de Classe (Cavaleiro)"
+          },
+          {
+            "target": "skills.fortitude.trained",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "skills.luta.trained",
+            "operation": "set",
+            "value": true
+          }
+        ]
+      },
+      {
+        "id": "clerigo",
+        "name": "Clérigo",
+        "pvInicial": 16,
+        "pvPorNivel": 4,
+        "pmPorNivel": 5,
+        "periciasFixas": [
+          "religiao",
+          "vontade"
+        ],
+        "periciasEscolha": {
+          "count": 2,
+          "options": [
+            "conhecimento",
+            "cura",
+            "diplomacia",
+            "fortitude",
+            "iniciativa",
+            "intuicao",
+            "luta",
+            "misticismo",
+            "nobreza",
+            "oficio_1",
+            "percepcao"
+          ]
+        },
+        "proficiencias": "Armaduras pesadas e escudos.",
+        "conjuracao": {
+          "tipo": "divina",
+          "atributoChaveOpcoes": [
+            "sab"
+          ],
+          "circuloPorNivel": {
+            "1": 1,
+            "5": 2,
+            "9": 3,
+            "13": 4,
+            "17": 5
+          }
+        },
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Devoto Fiel (2 poderes concedidos)",
+              "Magias (1º Círculo)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "3": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "4": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "5": {
+            "features": [
+              "Poder de Classe",
+              "Magias (2º Círculo)"
+            ]
+          },
+          "6": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "7": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "8": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "9": {
+            "features": [
+              "Poder de Classe",
+              "Magias (3º Círculo)"
+            ]
+          },
+          "10": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "11": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "12": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "13": {
+            "features": [
+              "Poder de Classe",
+              "Magias (4º Círculo)"
+            ]
+          },
+          "14": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "15": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "16": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "17": {
+            "features": [
+              "Poder de Classe",
+              "Magias (5º Círculo)"
+            ]
+          },
+          "18": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "19": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "20": {
+            "features": [
+              "Poder de Classe",
+              "Mão da Divindade (Ação completa e 15 PM para lançar 3 magias divinas sem pagar PM extra)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "vidaEMana.classeInicial",
+            "operation": "set",
+            "value": "Clérigo"
+          },
+          {
+            "target": "vidaEMana.vidaClasseInicial",
+            "operation": "set",
+            "value": 16
+          },
+          {
+            "target": "vidaEMana.vidaPorNivel",
+            "operation": "set",
+            "value": 4
+          },
+          {
+            "target": "vidaEMana.manaPorNivel",
+            "operation": "set",
+            "value": 5
+          },
+          {
+            "target": "habilidadesEPoderes.proficiencias",
+            "operation": "set",
+            "value": "Armaduras pesadas e escudos."
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 2,
+            "options": [
+              "conhecimento",
+              "cura",
+              "diplomacia",
+              "fortitude",
+              "iniciativa",
+              "intuicao",
+              "luta",
+              "misticismo",
+              "nobreza",
+              "oficio_1",
+              "percepcao"
+            ],
+            "label": "Perícias de Classe (Clérigo)"
+          },
+          {
+            "target": "skills.religiao.trained",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "skills.vontade.trained",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "magias.atributoChave",
+            "operation": "set",
+            "value": "sab"
+          }
+        ]
+      },
+      {
+        "id": "druida",
+        "name": "Druida",
+        "pvInicial": 16,
+        "pvPorNivel": 4,
+        "pmPorNivel": 4,
+        "periciasFixas": [
+          "sobrevivencia",
+          "vontade"
+        ],
+        "periciasEscolha": {
+          "count": 4,
+          "options": [
+            "adestramento",
+            "atletismo",
+            "cavalgar",
+            "conhecimento",
+            "cura",
+            "fortitude",
+            "iniciativa",
+            "intuicao",
+            "luta",
+            "misticismo",
+            "oficio_1",
+            "percepcao",
+            "religiao"
+          ]
+        },
+        "proficiencias": "Escudos.",
+        "conjuracao": {
+          "tipo": "divina",
+          "atributoChaveOpcoes": [
+            "sab"
+          ],
+          "circuloPorNivel": {
+            "1": 1,
+            "6": 2,
+            "10": 3,
+            "14": 4
+          }
+        },
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Devoto Fiel (Allihanna, Megalokk ou Oceano)",
+              "Empatia Selvagem",
+              "Magias (1º Círculo, 3 escolas)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Poder de Classe",
+              "Caminho dos Ermos (Ignora terreno difícil natural)"
+            ]
+          },
+          "3": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "4": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "5": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "6": {
+            "features": [
+              "Poder de Classe",
+              "Magias (2º Círculo)"
+            ]
+          },
+          "7": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "8": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "9": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "10": {
+            "features": [
+              "Poder de Classe",
+              "Magias (3º Círculo)"
+            ]
+          },
+          "11": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "12": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "13": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "14": {
+            "features": [
+              "Poder de Classe",
+              "Magias (4º Círculo)"
+            ]
+          },
+          "15": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "16": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "17": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "18": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "19": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "20": {
+            "features": [
+              "Poder de Classe",
+              "Força da Natureza (Reduz custo de todas as magias divinas pela metade e dobra bônus de Forma Selvagem)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "vidaEMana.classeInicial",
+            "operation": "set",
+            "value": "Druida"
+          },
+          {
+            "target": "vidaEMana.vidaClasseInicial",
+            "operation": "set",
+            "value": 16
+          },
+          {
+            "target": "vidaEMana.vidaPorNivel",
+            "operation": "set",
+            "value": 4
+          },
+          {
+            "target": "vidaEMana.manaPorNivel",
+            "operation": "set",
+            "value": 4
+          },
+          {
+            "target": "habilidadesEPoderes.proficiencias",
+            "operation": "set",
+            "value": "Escudos."
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 4,
+            "options": [
+              "adestramento",
+              "atletismo",
+              "cavalgar",
+              "conhecimento",
+              "cura",
+              "fortitude",
+              "iniciativa",
+              "intuicao",
+              "luta",
+              "misticismo",
+              "oficio_1",
+              "percepcao",
+              "religiao"
+            ],
+            "label": "Perícias de Classe (Druida)"
+          },
+          {
+            "target": "skills.sobrevivencia.trained",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "skills.vontade.trained",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "magias.atributoChave",
+            "operation": "set",
+            "value": "sab"
+          }
+        ]
+      },
+      {
+        "id": "guerreiro",
+        "name": "Guerreiro",
+        "pvInicial": 20,
+        "pvPorNivel": 5,
+        "pmPorNivel": 3,
+        "periciasFixas": [
+          "fortitude"
+        ],
+        "periciasEscolha": {
+          "count": 2,
+          "options": [
+            "adestramento",
+            "atletismo",
+            "cavalgar",
+            "guerra",
+            "iniciativa",
+            "intimidacao",
+            "luta",
+            "oficio_1",
+            "percepcao",
+            "pontaria",
+            "reflexos"
+          ]
+        },
+        "proficiencias": "Armas marciais, armaduras pesadas e escudos.",
+        "conjuracao": null,
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Ataque Especial (+4 ataque ou dano, 1 PM)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "3": {
+            "features": [
+              "Poder de Classe",
+              "Durão (Gasta 3 PM para reduzir dano sofrido pela metade)"
+            ]
+          },
+          "4": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "5": {
+            "features": [
+              "Poder de Classe",
+              "Ataque Especial (+8, 2 PM)"
+            ]
+          },
+          "6": {
+            "features": [
+              "Poder de Classe",
+              "Ataque Extra (Gasta 2 PM para ataque adicional)"
+            ]
+          },
+          "7": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "8": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "9": {
+            "features": [
+              "Poder de Classe",
+              "Ataque Especial (+12, 3 PM)"
+            ]
+          },
+          "10": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "11": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "12": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "13": {
+            "features": [
+              "Poder de Classe",
+              "Ataque Especial (+16, 4 PM)"
+            ]
+          },
+          "14": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "15": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "16": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "17": {
+            "features": [
+              "Poder de Classe",
+              "Ataque Especial (+20, 5 PM)"
+            ]
+          },
+          "18": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "19": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "20": {
+            "features": [
+              "Poder de Classe",
+              "Campeão (Dano de todos os ataques aumenta em dois passos; recupera 5 PM ao acertar crítico ou reduzir inimigo a 0 PV)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "vidaEMana.classeInicial",
+            "operation": "set",
+            "value": "Guerreiro"
+          },
+          {
+            "target": "vidaEMana.vidaClasseInicial",
+            "operation": "set",
+            "value": 20
+          },
+          {
+            "target": "vidaEMana.vidaPorNivel",
+            "operation": "set",
+            "value": 5
+          },
+          {
+            "target": "vidaEMana.manaPorNivel",
+            "operation": "set",
+            "value": 3
+          },
+          {
+            "target": "habilidadesEPoderes.proficiencias",
+            "operation": "set",
+            "value": "Armas marciais, armaduras pesadas e escudos."
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 2,
+            "options": [
+              "adestramento",
+              "atletismo",
+              "cavalgar",
+              "guerra",
+              "iniciativa",
+              "intimidacao",
+              "luta",
+              "oficio_1",
+              "percepcao",
+              "pontaria",
+              "reflexos"
+            ],
+            "label": "Perícias de Classe (Guerreiro)"
+          },
+          {
+            "target": "skills.fortitude.trained",
+            "operation": "set",
+            "value": true
+          }
+        ]
+      },
+      {
+        "id": "inventor",
+        "name": "Inventor",
+        "pvInicial": 12,
+        "pvPorNivel": 3,
+        "pmPorNivel": 4,
+        "periciasFixas": [
+          "oficio_1",
+          "vontade"
+        ],
+        "periciasEscolha": {
+          "count": 4,
+          "options": [
+            "conhecimento",
+            "cura",
+            "diplomacia",
+            "fortitude",
+            "iniciativa",
+            "investigacao",
+            "luta",
+            "misticismo",
+            "oficio_2",
+            "percepcao",
+            "pilotagem",
+            "pontaria"
+          ]
+        },
+        "proficiencias": "Nenhuma (apenas armas simples).",
+        "conjuracao": null,
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Engenhosidade (+INT em teste de perícia, 2 PM)",
+              "Protótipo (1 item superior de até 500 T$ ou 10 itens alquímicos)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Poder de Classe",
+              "Fabricar Item Superior (1 melhoria)"
+            ]
+          },
+          "3": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "4": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "5": {
+            "features": [
+              "Poder de Classe",
+              "Comerciante (+10% venda de itens)",
+              "Fabricar Item Superior (2 melhorias)"
+            ]
+          },
+          "6": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "7": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "8": {
+            "features": [
+              "Poder de Classe",
+              "Fabricar Item Superior (3 melhorias)"
+            ]
+          },
+          "9": {
+            "features": [
+              "Poder de Classe",
+              "Encontrar Fraqueza"
+            ]
+          },
+          "10": {
+            "features": [
+              "Poder de Classe",
+              "Fabricar Item Mágico (Menor)"
+            ]
+          },
+          "11": {
+            "features": [
+              "Poder de Classe",
+              "Fabricar Item Superior (4 melhorias)"
+            ]
+          },
+          "12": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "13": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "14": {
+            "features": [
+              "Poder de Classe",
+              "Fabricar Item Mágico (Médio)"
+            ]
+          },
+          "15": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "16": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "17": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "18": {
+            "features": [
+              "Poder de Classe",
+              "Fabricar Item Mágico (Maior)"
+            ]
+          },
+          "19": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "20": {
+            "features": [
+              "Poder de Classe",
+              "Obra-Prima (Pode fabricar um item obra-prima com 5 melhorias ou encantos extras)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "vidaEMana.classeInicial",
+            "operation": "set",
+            "value": "Inventor"
+          },
+          {
+            "target": "vidaEMana.vidaClasseInicial",
+            "operation": "set",
+            "value": 12
+          },
+          {
+            "target": "vidaEMana.vidaPorNivel",
+            "operation": "set",
+            "value": 3
+          },
+          {
+            "target": "vidaEMana.manaPorNivel",
+            "operation": "set",
+            "value": 4
+          },
+          {
+            "target": "habilidadesEPoderes.proficiencias",
+            "operation": "set",
+            "value": "Nenhuma (apenas armas simples)."
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 4,
+            "options": [
+              "conhecimento",
+              "cura",
+              "diplomacia",
+              "fortitude",
+              "iniciativa",
+              "investigacao",
+              "luta",
+              "misticismo",
+              "oficio_2",
+              "percepcao",
+              "pilotagem",
+              "pontaria"
+            ],
+            "label": "Perícias de Classe (Inventor)"
+          },
+          {
+            "target": "skills.oficio_1.trained",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "skills.vontade.trained",
+            "operation": "set",
+            "value": true
+          }
+        ]
+      },
+      {
+        "id": "ladino",
+        "name": "Ladino",
+        "pvInicial": 12,
+        "pvPorNivel": 3,
+        "pmPorNivel": 4,
+        "periciasFixas": [
+          "ladinagem",
+          "reflexos"
+        ],
+        "periciasEscolha": {
+          "count": 8,
+          "options": [
+            "acrobacia",
+            "atletismo",
+            "atuacao",
+            "cavalgar",
+            "conhecimento",
+            "diplomacia",
+            "enganacao",
+            "furtividade",
+            "iniciativa",
+            "intimidacao",
+            "intuicao",
+            "investigacao",
+            "jogatina",
+            "luta",
+            "oficio_1",
+            "percepcao",
+            "pilotagem",
+            "pontaria"
+          ]
+        },
+        "proficiencias": "Nenhuma (apenas armas simples).",
+        "conjuracao": null,
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Ataque Furtivo (+1d6)",
+              "Especialista (Gasta 1 PM para dobrar bônus de treinamento em perícias escolhidas)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Poder de Classe",
+              "Evasão"
+            ]
+          },
+          "3": {
+            "features": [
+              "Poder de Classe",
+              "Ataque Furtivo (+2d6)"
+            ]
+          },
+          "4": {
+            "features": [
+              "Poder de Classe",
+              "Esquiva Sobrenatural (Nunca fica surpreendido)"
+            ]
+          },
+          "5": {
+            "features": [
+              "Poder de Classe",
+              "Ataque Furtivo (+3d6)"
+            ]
+          },
+          "6": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "7": {
+            "features": [
+              "Poder de Classe",
+              "Ataque Furtivo (+4d6)"
+            ]
+          },
+          "8": {
+            "features": [
+              "Poder de Classe",
+              "Olhos nas Costas (Não pode ser flanqueado)"
+            ]
+          },
+          "9": {
+            "features": [
+              "Poder de Classe",
+              "Ataque Furtivo (+5d6)"
+            ]
+          },
+          "10": {
+            "features": [
+              "Poder de Classe",
+              "Evasão Aprimorada"
+            ]
+          },
+          "11": {
+            "features": [
+              "Poder de Classe",
+              "Ataque Furtivo (+6d6)"
+            ]
+          },
+          "12": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "13": {
+            "features": [
+              "Poder de Classe",
+              "Ataque Furtivo (+7d6)"
+            ]
+          },
+          "14": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "15": {
+            "features": [
+              "Poder de Classe",
+              "Ataque Furtivo (+8d6)"
+            ]
+          },
+          "16": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "17": {
+            "features": [
+              "Poder de Classe",
+              "Ataque Furtivo (+9d6)"
+            ]
+          },
+          "18": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "19": {
+            "features": [
+              "Poder de Classe",
+              "Ataque Furtivo (+10d6)"
+            ]
+          },
+          "20": {
+            "features": [
+              "Poder de Classe",
+              "A Pessoa Certa para o Trabalho (Recebe +10 em ataques furtivos e dobra os dados de Ataque Furtivo ao gastar 5 PM)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "vidaEMana.classeInicial",
+            "operation": "set",
+            "value": "Ladino"
+          },
+          {
+            "target": "vidaEMana.vidaClasseInicial",
+            "operation": "set",
+            "value": 12
+          },
+          {
+            "target": "vidaEMana.vidaPorNivel",
+            "operation": "set",
+            "value": 3
+          },
+          {
+            "target": "vidaEMana.manaPorNivel",
+            "operation": "set",
+            "value": 4
+          },
+          {
+            "target": "habilidadesEPoderes.proficiencias",
+            "operation": "set",
+            "value": "Nenhuma (apenas armas simples)."
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 8,
+            "options": [
+              "acrobacia",
+              "atletismo",
+              "atuacao",
+              "cavalgar",
+              "conhecimento",
+              "diplomacia",
+              "enganacao",
+              "furtividade",
+              "iniciativa",
+              "intimidacao",
+              "intuicao",
+              "investigacao",
+              "jogatina",
+              "luta",
+              "oficio_1",
+              "percepcao",
+              "pilotagem",
+              "pontaria"
+            ],
+            "label": "Perícias de Classe (Ladino)"
+          },
+          {
+            "target": "skills.ladinagem.trained",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "skills.reflexos.trained",
+            "operation": "set",
+            "value": true
+          }
+        ]
+      },
+      {
+        "id": "lutador",
+        "name": "Lutador",
+        "pvInicial": 20,
+        "pvPorNivel": 5,
+        "pmPorNivel": 3,
+        "periciasFixas": [
+          "fortitude",
+          "luta"
+        ],
+        "periciasEscolha": {
+          "count": 4,
+          "options": [
+            "acrobacia",
+            "adestramento",
+            "atletismo",
+            "enganacao",
+            "furtividade",
+            "iniciativa",
+            "intimidacao",
+            "oficio_1",
+            "percepcao",
+            "pontaria",
+            "reflexos"
+          ]
+        },
+        "proficiencias": "Nenhuma (foco em ataques desarmados).",
+        "conjuracao": null,
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Briga (Ataque desarmado 1d6 letal)",
+              "Golpe Relâmpago (Gasta 1 PM para ataque desarmado extra)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "3": {
+            "features": [
+              "Poder de Classe",
+              "Casca Grossa (+CON na Defesa sem armadura)"
+            ]
+          },
+          "4": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "5": {
+            "features": [
+              "Poder de Classe",
+              "Briga (1d8)",
+              "Golpe Cruel (+1 margem de ameaça)"
+            ]
+          },
+          "6": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "7": {
+            "features": [
+              "Poder de Classe",
+              "Casca Grossa (+1 Defesa extra)"
+            ]
+          },
+          "8": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "9": {
+            "features": [
+              "Poder de Classe",
+              "Briga (1d10)",
+              "Golpe Violento (+1 multiplicador de crítico)"
+            ]
+          },
+          "10": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "11": {
+            "features": [
+              "Poder de Classe",
+              "Casca Grossa (+2 Defesa extra)"
+            ]
+          },
+          "12": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "13": {
+            "features": [
+              "Poder de Classe",
+              "Briga (2d6)"
+            ]
+          },
+          "14": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "15": {
+            "features": [
+              "Poder de Classe",
+              "Casca Grossa (+3 Defesa extra)"
+            ]
+          },
+          "16": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "17": {
+            "features": [
+              "Poder de Classe",
+              "Briga (2d8)"
+            ]
+          },
+          "18": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "19": {
+            "features": [
+              "Poder de Classe",
+              "Casca Grossa (+4 Defesa extra)"
+            ]
+          },
+          "20": {
+            "features": [
+              "Poder de Classe",
+              "Dono da Rua (Dano desarmado vira 2d10; pode usar Golpe Relâmpago gratuitamente e recebe +2 ataques extras por 2 PM)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "vidaEMana.classeInicial",
+            "operation": "set",
+            "value": "Lutador"
+          },
+          {
+            "target": "vidaEMana.vidaClasseInicial",
+            "operation": "set",
+            "value": 20
+          },
+          {
+            "target": "vidaEMana.vidaPorNivel",
+            "operation": "set",
+            "value": 5
+          },
+          {
+            "target": "vidaEMana.manaPorNivel",
+            "operation": "set",
+            "value": 3
+          },
+          {
+            "target": "habilidadesEPoderes.proficiencias",
+            "operation": "set",
+            "value": "Nenhuma (foco em ataques desarmados)."
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 4,
+            "options": [
+              "acrobacia",
+              "adestramento",
+              "atletismo",
+              "enganacao",
+              "furtividade",
+              "iniciativa",
+              "intimidacao",
+              "oficio_1",
+              "percepcao",
+              "pontaria",
+              "reflexos"
+            ],
+            "label": "Perícias de Classe (Lutador)"
+          },
+          {
+            "target": "skills.fortitude.trained",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "skills.luta.trained",
+            "operation": "set",
+            "value": true
+          }
+        ]
+      },
+      {
+        "id": "nobre",
+        "name": "Nobre",
+        "pvInicial": 16,
+        "pvPorNivel": 4,
+        "pmPorNivel": 4,
+        "periciasFixas": [
+          "vontade"
+        ],
+        "periciasEscolha": {
+          "count": 4,
+          "options": [
+            "adestramento",
+            "atuacao",
+            "cavalgar",
+            "conhecimento",
+            "diplomacia",
+            "enganacao",
+            "fortitude",
+            "guerra",
+            "iniciativa",
+            "intimidacao",
+            "intuicao",
+            "investigacao",
+            "jogatina",
+            "luta",
+            "nobreza",
+            "oficio_1",
+            "percepcao",
+            "pontaria"
+          ]
+        },
+        "proficiencias": "Armas marciais, armaduras pesadas e escudos.",
+        "conjuracao": null,
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Autoconfiança (Usa Carisma em vez de Destreza na Defesa)",
+              "Espólio (Item de até 2.000 T$)",
+              "Orgulho (Gasta até CAR PM para +2/PM em perícia)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Poder de Classe",
+              "Riqueza (Recebe renda semanal de T$)"
+            ]
+          },
+          "3": {
+            "features": [
+              "Poder de Classe",
+              "Gritar Ordens (+1 em testes de aliados, 1 PM)"
+            ]
+          },
+          "4": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "5": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "6": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "7": {
+            "features": [
+              "Poder de Classe",
+              "Gritar Ordens (+2)"
+            ]
+          },
+          "8": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "9": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "10": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "11": {
+            "features": [
+              "Poder de Classe",
+              "Gritar Ordens (+3)"
+            ]
+          },
+          "12": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "13": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "14": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "15": {
+            "features": [
+              "Poder de Classe",
+              "Gritar Ordens (+4)"
+            ]
+          },
+          "16": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "17": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "18": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "19": {
+            "features": [
+              "Poder de Classe",
+              "Gritar Ordens (+5)"
+            ]
+          },
+          "20": {
+            "features": [
+              "Poder de Classe",
+              "Realeza (Gasta 5 PM para forçar criaturas a obedecerem ou ficarem pasmas; bônus de Gritar Ordens dobra)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "vidaEMana.classeInicial",
+            "operation": "set",
+            "value": "Nobre"
+          },
+          {
+            "target": "vidaEMana.vidaClasseInicial",
+            "operation": "set",
+            "value": 16
+          },
+          {
+            "target": "vidaEMana.vidaPorNivel",
+            "operation": "set",
+            "value": 4
+          },
+          {
+            "target": "vidaEMana.manaPorNivel",
+            "operation": "set",
+            "value": 4
+          },
+          {
+            "target": "habilidadesEPoderes.proficiencias",
+            "operation": "set",
+            "value": "Armas marciais, armaduras pesadas e escudos."
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 4,
+            "options": [
+              "adestramento",
+              "atuacao",
+              "cavalgar",
+              "conhecimento",
+              "diplomacia",
+              "enganacao",
+              "fortitude",
+              "guerra",
+              "iniciativa",
+              "intimidacao",
+              "intuicao",
+              "investigacao",
+              "jogatina",
+              "luta",
+              "nobreza",
+              "oficio_1",
+              "percepcao",
+              "pontaria"
+            ],
+            "label": "Perícias de Classe (Nobre)"
+          },
+          {
+            "target": "skills.vontade.trained",
+            "operation": "set",
+            "value": true
+          }
+        ]
+      },
+      {
+        "id": "paladino",
+        "name": "Paladino",
+        "pvInicial": 20,
+        "pvPorNivel": 5,
+        "pmPorNivel": 3,
+        "periciasFixas": [
+          "luta",
+          "vontade"
+        ],
+        "periciasEscolha": {
+          "count": 2,
+          "options": [
+            "adestramento",
+            "atletismo",
+            "cavalgar",
+            "cura",
+            "diplomacia",
+            "fortitude",
+            "guerra",
+            "iniciativa",
+            "intuicao",
+            "nobreza",
+            "percepcao",
+            "religiao"
+          ]
+        },
+        "proficiencias": "Armas marciais, armaduras pesadas e escudos.",
+        "conjuracao": null,
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Abençoado (+CAR nos PM máximos)",
+              "Código do Herói",
+              "Golpe Divino (+CAR ataque e +1d8 dano, 2 PM)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Poder de Classe",
+              "Cura pelas Mãos (1d8+1 PV, 1 PM)"
+            ]
+          },
+          "3": {
+            "features": [
+              "Poder de Classe",
+              "Aura Sagrada (+CAR nas resistências de aliados em 9m, 1 PM)"
+            ]
+          },
+          "4": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "5": {
+            "features": [
+              "Poder de Classe",
+              "Bênção da Justiça (Égide Sagrada ou Montaria Sagrada)",
+              "Golpe Divino (+2d8)"
+            ]
+          },
+          "6": {
+            "features": [
+              "Poder de Classe",
+              "Cura pelas Mãos (2d8+2)"
+            ]
+          },
+          "7": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "8": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "9": {
+            "features": [
+              "Poder de Classe",
+              "Golpe Divino (+3d8)"
+            ]
+          },
+          "10": {
+            "features": [
+              "Poder de Classe",
+              "Cura pelas Mãos (3d8+3)"
+            ]
+          },
+          "11": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "12": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "13": {
+            "features": [
+              "Poder de Classe",
+              "Golpe Divino (+4d8)"
+            ]
+          },
+          "14": {
+            "features": [
+              "Poder de Classe",
+              "Cura pelas Mãos (4d8+4)"
+            ]
+          },
+          "15": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "16": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "17": {
+            "features": [
+              "Poder de Classe",
+              "Golpe Divino (+5d8)"
+            ]
+          },
+          "18": {
+            "features": [
+              "Poder de Classe",
+              "Cura pelas Mãos (5d8+5)"
+            ]
+          },
+          "19": {
+            "features": [
+              "Poder de Classe"
+            ]
+          },
+          "20": {
+            "features": [
+              "Poder de Classe",
+              "Vingador Sagrado (Gasta 10 PM para virar avatar de luz: deslocamento de voo 18m, RD 20 e +4d8 dano de luz em ataques)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "vidaEMana.classeInicial",
+            "operation": "set",
+            "value": "Paladino"
+          },
+          {
+            "target": "vidaEMana.vidaClasseInicial",
+            "operation": "set",
+            "value": 20
+          },
+          {
+            "target": "vidaEMana.vidaPorNivel",
+            "operation": "set",
+            "value": 5
+          },
+          {
+            "target": "vidaEMana.manaPorNivel",
+            "operation": "set",
+            "value": 3
+          },
+          {
+            "target": "habilidadesEPoderes.proficiencias",
+            "operation": "set",
+            "value": "Armas marciais, armaduras pesadas e escudos."
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 2,
+            "options": [
+              "adestramento",
+              "atletismo",
+              "cavalgar",
+              "cura",
+              "diplomacia",
+              "fortitude",
+              "guerra",
+              "iniciativa",
+              "intuicao",
+              "nobreza",
+              "percepcao",
+              "religiao"
+            ],
+            "label": "Perícias de Classe (Paladino)"
+          },
+          {
+            "target": "skills.luta.trained",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "skills.vontade.trained",
+            "operation": "set",
+            "value": true
+          }
+        ]
+      }
+    ],
+    "divindades": [
+      "Aharadak",
+      "Allihanna",
+      "Arsenal",
+      "Azgher",
+      "Hyninn",
+      "Kallyadranoch",
+      "Khalmyr",
+      "Lena",
+      "Lin-Wu",
+      "Marah",
+      "Megalokk",
+      "Nimb",
+      "Oceano",
+      "Sszzaas",
+      "Tanna-Toh",
+      "Tenebra",
+      "Thwor",
+      "Thyatis",
+      "Valkaria",
+      "Wynna"
+    ]
+  }
+}

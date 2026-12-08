@@ -95,6 +95,9 @@ import { FormulaAutocompleteInput } from './FormulaAutocompleteInput';
 import { FormulaHelperPopover } from './FormulaHelperPopover';
 import { SystemQuickAddModal, getQuickAddButtonLabel } from './SystemQuickAddModal';
 import { DnD5eBuilderModal } from './DnD5eBuilderModal';
+import { Tormenta20BuilderModal } from './Tormenta20BuilderModal';
+import { CoC7eBuilderModal } from './CoC7eBuilderModal';
+import { CyberpunkRedBuilderModal } from './CyberpunkRedBuilderModal';
 import {
   deleteLocalDnD5eHomebrew,
   loadLocalDnD5eHomebrews,
@@ -108,12 +111,43 @@ import {
   type DnD5eSpeciesRule,
 } from '../lib/dnd5eRules';
 import {
+  deleteLocalT20Homebrew,
+  loadLocalT20Homebrews,
+  mergeT20Rulesets,
+  saveLocalT20Homebrew,
+  syncT20LevelChangeOnBlocks,
+  type T20ClassRule,
+  type T20HomebrewCategory,
+  type T20HomebrewDoc,
+  type T20OriginRule,
+  type T20RaceRule,
+} from '../lib/tormenta20Rules';
+import {
+  deleteLocalCoC7eHomebrew,
+  loadLocalCoC7eHomebrews,
+  mergeCoC7eOccupations,
+  saveLocalCoC7eHomebrew,
+  syncCoC7eDerivedFieldsOnBlocks,
+  type CoC7eHomebrewDoc,
+  type CoC7eOccupationRule,
+} from '../lib/coc7eRules';
+import {
+  deleteLocalCpRedHomebrew,
+  loadLocalCpRedHomebrews,
+  mergeCpRedRoles,
+  saveLocalCpRedHomebrew,
+  syncCpRedRankChangeOnBlocks,
+  type CpRedHomebrewDoc,
+  type CpRedRoleRule,
+} from '../lib/cyberpunkRedRules';
+import {
   deleteCampaignHomebrewRule,
   deletePersonalHomebrewRule,
   saveCampaignHomebrewRule,
   savePersonalHomebrewRule,
   subscribeCampaignHomebrewRules,
   subscribePersonalHomebrewRules,
+  type CloudHomebrewDoc,
 } from '../lib/vttService';
 
 export interface CreateSheetPayload {
@@ -465,13 +499,25 @@ export function CharacterSheetPanel({
   const [onlyTrainedSkills, setOnlyTrainedSkills] = useState(false);
   const [showSystemQuickAdd, setShowSystemQuickAdd] = useState(false);
   const [showDnD5eBuilder, setShowDnD5eBuilder] = useState(false);
+  const [showT20Builder, setShowT20Builder] = useState(false);
+  const [showCoC7eBuilder, setShowCoC7eBuilder] = useState(false);
+  const [showCpRedBuilder, setShowCpRedBuilder] = useState(false);
 
-  // D&D 5e (2024) Personal + Campaign Homebrew Rules (local cache + cloud sync)
+  // Multi-System Personal + Campaign Homebrew Rules (2 shared cloud listeners + per-system local cache)
   const [localDnDHomebrews, setLocalDnDHomebrews] = useState<DnD5eHomebrewDoc[]>(() =>
     loadLocalDnD5eHomebrews(currentUserUid)
   );
-  const [cloudPersonalHomebrews, setCloudPersonalHomebrews] = useState<DnD5eHomebrewDoc[]>([]);
-  const [cloudCampaignHomebrews, setCloudCampaignHomebrews] = useState<DnD5eHomebrewDoc[]>([]);
+  const [localT20Homebrews, setLocalT20Homebrews] = useState<T20HomebrewDoc[]>(() =>
+    loadLocalT20Homebrews(currentUserUid)
+  );
+  const [localCoC7eHomebrews, setLocalCoC7eHomebrews] = useState<CoC7eHomebrewDoc[]>(() =>
+    loadLocalCoC7eHomebrews(currentUserUid)
+  );
+  const [localCpRedHomebrews, setLocalCpRedHomebrews] = useState<CpRedHomebrewDoc[]>(() =>
+    loadLocalCpRedHomebrews(currentUserUid)
+  );
+  const [cloudPersonalHomebrews, setCloudPersonalHomebrews] = useState<CloudHomebrewDoc[]>([]);
+  const [cloudCampaignHomebrews, setCloudCampaignHomebrews] = useState<CloudHomebrewDoc[]>([]);
 
   const isRealCampaignContext = Boolean(
     !isOutOfSessionVault &&
@@ -482,6 +528,9 @@ export function CharacterSheetPanel({
 
   useEffect(() => {
     setLocalDnDHomebrews(loadLocalDnD5eHomebrews(currentUserUid));
+    setLocalT20Homebrews(loadLocalT20Homebrews(currentUserUid));
+    setLocalCoC7eHomebrews(loadLocalCoC7eHomebrews(currentUserUid));
+    setLocalCpRedHomebrews(loadLocalCpRedHomebrews(currentUserUid));
     if (!currentUserUid || currentUserUid === 'local_player') {
       setCloudPersonalHomebrews([]);
       return;
@@ -503,10 +552,13 @@ export function CharacterSheetPanel({
 
   const allDnD5eHomebrewDocs = useMemo(() => {
     const map = new Map<string, DnD5eHomebrewDoc>();
-    // Campaign shared homebrews first, then cloud personal, then local cache
-    for (const item of cloudCampaignHomebrews) map.set(item.id, item);
+    for (const item of cloudCampaignHomebrews) {
+      if (item.systemId === 'dnd5e_2024') map.set(item.id, item as DnD5eHomebrewDoc);
+    }
     for (const item of cloudPersonalHomebrews) {
-      if (!map.has(item.id)) map.set(item.id, item);
+      if (item.systemId === 'dnd5e_2024' && !map.has(item.id)) {
+        map.set(item.id, item as DnD5eHomebrewDoc);
+      }
     }
     for (const item of localDnDHomebrews) {
       if (!map.has(item.id)) map.set(item.id, item);
@@ -514,9 +566,72 @@ export function CharacterSheetPanel({
     return Array.from(map.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
   }, [cloudCampaignHomebrews, cloudPersonalHomebrews, localDnDHomebrews]);
 
+  const allT20HomebrewDocs = useMemo(() => {
+    const map = new Map<string, T20HomebrewDoc>();
+    for (const item of cloudCampaignHomebrews) {
+      if (item.systemId === 'tormenta20_jda') map.set(item.id, item as T20HomebrewDoc);
+    }
+    for (const item of cloudPersonalHomebrews) {
+      if (item.systemId === 'tormenta20_jda' && !map.has(item.id)) {
+        map.set(item.id, item as T20HomebrewDoc);
+      }
+    }
+    for (const item of localT20Homebrews) {
+      if (!map.has(item.id)) map.set(item.id, item);
+    }
+    return Array.from(map.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  }, [cloudCampaignHomebrews, cloudPersonalHomebrews, localT20Homebrews]);
+
+  const allCoC7eHomebrewDocs = useMemo(() => {
+    const map = new Map<string, CoC7eHomebrewDoc>();
+    for (const item of cloudCampaignHomebrews) {
+      if (item.systemId === 'coc_7e_ptbr') map.set(item.id, item as CoC7eHomebrewDoc);
+    }
+    for (const item of cloudPersonalHomebrews) {
+      if (item.systemId === 'coc_7e_ptbr' && !map.has(item.id)) {
+        map.set(item.id, item as CoC7eHomebrewDoc);
+      }
+    }
+    for (const item of localCoC7eHomebrews) {
+      if (!map.has(item.id)) map.set(item.id, item);
+    }
+    return Array.from(map.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  }, [cloudCampaignHomebrews, cloudPersonalHomebrews, localCoC7eHomebrews]);
+
+  const allCpRedHomebrewDocs = useMemo(() => {
+    const map = new Map<string, CpRedHomebrewDoc>();
+    for (const item of cloudCampaignHomebrews) {
+      if (item.systemId === 'cyberpunk_red') map.set(item.id, item as CpRedHomebrewDoc);
+    }
+    for (const item of cloudPersonalHomebrews) {
+      if (item.systemId === 'cyberpunk_red' && !map.has(item.id)) {
+        map.set(item.id, item as CpRedHomebrewDoc);
+      }
+    }
+    for (const item of localCpRedHomebrews) {
+      if (!map.has(item.id)) map.set(item.id, item);
+    }
+    return Array.from(map.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  }, [cloudCampaignHomebrews, cloudPersonalHomebrews, localCpRedHomebrews]);
+
   const dnd5eRuleset = useMemo(
     () => mergeDnD5eRulesets(allDnD5eHomebrewDocs),
     [allDnD5eHomebrewDocs]
+  );
+
+  const t20Ruleset = useMemo(
+    () => mergeT20Rulesets(allT20HomebrewDocs),
+    [allT20HomebrewDocs]
+  );
+
+  const coc7eOccupations = useMemo(
+    () => mergeCoC7eOccupations(allCoC7eHomebrewDocs),
+    [allCoC7eHomebrewDocs]
+  );
+
+  const cpRedRoles = useMemo(
+    () => mergeCpRedRoles(allCpRedHomebrewDocs),
+    [allCpRedHomebrewDocs]
   );
 
   async function handleSaveDnD5eHomebrew(params: {
@@ -532,16 +647,17 @@ export function CharacterSheetPanel({
 
     if (params.scope === 'campaign' && isRealCampaignContext && uploadContext.gmUid) {
       try {
-        const saved = await saveCampaignHomebrewRule({
+        const saved = (await saveCampaignHomebrewRule({
           campaignId: uploadContext.campaignId,
           gmUid: uploadContext.gmUid,
           creatorUid: uid,
           creatorName,
           id: params.id,
+          systemId: 'dnd5e_2024',
           category: params.category,
           name: params.name,
           payloadJson,
-        });
+        })) as DnD5eHomebrewDoc;
         onNotify(`Homebrew "${saved.name}" salvo e compartilhado com a campanha!`);
         return saved;
       } catch (err) {
@@ -550,7 +666,6 @@ export function CharacterSheetPanel({
       }
     }
 
-    // Personal scope: save to local cache immediately + sync to Firestore if signed in
     const localDoc: DnD5eHomebrewDoc = {
       id: params.id || `hb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       systemId: 'dnd5e_2024',
@@ -565,19 +680,19 @@ export function CharacterSheetPanel({
 
     if (currentUserUid && currentUserUid !== 'local_player') {
       try {
-        const saved = await savePersonalHomebrewRule({
+        const saved = (await savePersonalHomebrewRule({
           userId: currentUserUid,
           creatorName,
           id: localDoc.id,
+          systemId: 'dnd5e_2024',
           category: params.category,
           name: params.name,
           payloadJson,
-        });
+        })) as DnD5eHomebrewDoc;
         setLocalDnDHomebrews(saveLocalDnD5eHomebrew(saved, currentUserUid));
         onNotify(`Homebrew "${saved.name}" salvo na sua conta (nuvem)!`);
         return saved;
       } catch {
-        // Graceful fallback to local persistence if offline
         setLocalDnDHomebrews(saveLocalDnD5eHomebrew(localDoc, currentUserUid));
         onNotify(`Homebrew "${localDoc.name}" salvo localmente!`);
         return localDoc;
@@ -609,6 +724,280 @@ export function CharacterSheetPanel({
       }
     }
     onNotify(`Homebrew "${docItem.name}" excluído.`);
+  }
+
+  async function handleSaveT20Homebrew(params: {
+    id?: string;
+    category: T20HomebrewCategory;
+    name: string;
+    scope: 'personal' | 'campaign';
+    payload: T20ClassRule | T20RaceRule | T20OriginRule;
+  }): Promise<T20HomebrewDoc | null> {
+    const payloadJson = JSON.stringify(params.payload);
+    const uid = currentUserUid || 'local_player';
+    const creatorName = currentUserName || (isGM ? 'Mestre' : 'Jogador');
+
+    if (params.scope === 'campaign' && isRealCampaignContext && uploadContext.gmUid) {
+      try {
+        const saved = (await saveCampaignHomebrewRule({
+          campaignId: uploadContext.campaignId,
+          gmUid: uploadContext.gmUid,
+          creatorUid: uid,
+          creatorName,
+          id: params.id,
+          systemId: 'tormenta20_jda',
+          category: params.category,
+          name: params.name,
+          payloadJson,
+        })) as T20HomebrewDoc;
+        onNotify(`Homebrew T20 "${saved.name}" salvo na campanha!`);
+        return saved;
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Erro ao salvar Homebrew na campanha.');
+        return null;
+      }
+    }
+
+    const localDoc: T20HomebrewDoc = {
+      id: params.id || `hb_t20_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      systemId: 'tormenta20_jda',
+      category: params.category,
+      name: params.name,
+      scope: 'personal',
+      creatorUid: uid,
+      creatorName,
+      payloadJson,
+      updatedAtMs: Date.now(),
+    };
+
+    if (currentUserUid && currentUserUid !== 'local_player') {
+      try {
+        const saved = (await savePersonalHomebrewRule({
+          userId: currentUserUid,
+          creatorName,
+          id: localDoc.id,
+          systemId: 'tormenta20_jda',
+          category: params.category,
+          name: params.name,
+          payloadJson,
+        })) as T20HomebrewDoc;
+        setLocalT20Homebrews(saveLocalT20Homebrew(saved, currentUserUid));
+        onNotify(`Homebrew T20 "${saved.name}" salvo na sua conta (nuvem)!`);
+        return saved;
+      } catch {
+        setLocalT20Homebrews(saveLocalT20Homebrew(localDoc, currentUserUid));
+        onNotify(`Homebrew T20 "${localDoc.name}" salvo localmente!`);
+        return localDoc;
+      }
+    }
+
+    setLocalT20Homebrews(saveLocalT20Homebrew(localDoc, uid));
+    onNotify(`Homebrew T20 "${localDoc.name}" salvo!`);
+    return localDoc;
+  }
+
+  async function handleDeleteT20Homebrew(docItem: T20HomebrewDoc) {
+    if (docItem.scope === 'campaign' && isRealCampaignContext) {
+      try {
+        await deleteCampaignHomebrewRule(uploadContext.campaignId, docItem.id);
+        onNotify(`Homebrew "${docItem.name}" removido da campanha.`);
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Erro ao remover Homebrew.');
+      }
+      return;
+    }
+
+    setLocalT20Homebrews(deleteLocalT20Homebrew(docItem.id, currentUserUid || 'local_player'));
+    if (currentUserUid && currentUserUid !== 'local_player') {
+      try {
+        await deletePersonalHomebrewRule(currentUserUid, docItem.id);
+      } catch {
+        // Ignore if only local
+      }
+    }
+    onNotify(`Homebrew "${docItem.name}" excluído.`);
+  }
+
+  async function handleSaveCoC7eHomebrew(params: {
+    id?: string;
+    name: string;
+    scope: 'personal' | 'campaign';
+    payload: CoC7eOccupationRule;
+  }): Promise<CoC7eHomebrewDoc | null> {
+    const payloadJson = JSON.stringify(params.payload);
+    const uid = currentUserUid || 'local_player';
+    const creatorName = currentUserName || (isGM ? 'Mestre' : 'Jogador');
+
+    if (params.scope === 'campaign' && isRealCampaignContext && uploadContext.gmUid) {
+      try {
+        const saved = (await saveCampaignHomebrewRule({
+          campaignId: uploadContext.campaignId,
+          gmUid: uploadContext.gmUid,
+          creatorUid: uid,
+          creatorName,
+          id: params.id,
+          systemId: 'coc_7e_ptbr',
+          category: 'occupation',
+          name: params.name,
+          payloadJson,
+        })) as CoC7eHomebrewDoc;
+        onNotify(`Ocupação Homebrew "${saved.name}" salva na campanha!`);
+        return saved;
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Erro ao salvar Ocupação na campanha.');
+        return null;
+      }
+    }
+
+    const localDoc: CoC7eHomebrewDoc = {
+      id: params.id || `hb_coc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      systemId: 'coc_7e_ptbr',
+      category: 'occupation',
+      name: params.name,
+      scope: 'personal',
+      creatorUid: uid,
+      creatorName,
+      payloadJson,
+      updatedAtMs: Date.now(),
+    };
+
+    if (currentUserUid && currentUserUid !== 'local_player') {
+      try {
+        const saved = (await savePersonalHomebrewRule({
+          userId: currentUserUid,
+          creatorName,
+          id: localDoc.id,
+          systemId: 'coc_7e_ptbr',
+          category: 'occupation',
+          name: params.name,
+          payloadJson,
+        })) as CoC7eHomebrewDoc;
+        setLocalCoC7eHomebrews(saveLocalCoC7eHomebrew(saved, currentUserUid));
+        onNotify(`Ocupação Homebrew "${saved.name}" salva na sua conta (nuvem)!`);
+        return saved;
+      } catch {
+        setLocalCoC7eHomebrews(saveLocalCoC7eHomebrew(localDoc, currentUserUid));
+        onNotify(`Ocupação Homebrew "${localDoc.name}" salva localmente!`);
+        return localDoc;
+      }
+    }
+
+    setLocalCoC7eHomebrews(saveLocalCoC7eHomebrew(localDoc, uid));
+    onNotify(`Ocupação Homebrew "${localDoc.name}" salva!`);
+    return localDoc;
+  }
+
+  async function handleDeleteCoC7eHomebrew(docItem: CoC7eHomebrewDoc) {
+    if (docItem.scope === 'campaign' && isRealCampaignContext) {
+      try {
+        await deleteCampaignHomebrewRule(uploadContext.campaignId, docItem.id);
+        onNotify(`Ocupação "${docItem.name}" removida da campanha.`);
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Erro ao remover Ocupação.');
+      }
+      return;
+    }
+
+    setLocalCoC7eHomebrews(deleteLocalCoC7eHomebrew(docItem.id, currentUserUid || 'local_player'));
+    if (currentUserUid && currentUserUid !== 'local_player') {
+      try {
+        await deletePersonalHomebrewRule(currentUserUid, docItem.id);
+      } catch {
+        // Ignore if only local
+      }
+    }
+    onNotify(`Ocupação "${docItem.name}" excluída.`);
+  }
+
+  async function handleSaveCpRedHomebrew(params: {
+    id?: string;
+    name: string;
+    scope: 'personal' | 'campaign';
+    payload: CpRedRoleRule;
+  }): Promise<CpRedHomebrewDoc | null> {
+    const payloadJson = JSON.stringify(params.payload);
+    const uid = currentUserUid || 'local_player';
+    const creatorName = currentUserName || (isGM ? 'Mestre' : 'Jogador');
+
+    if (params.scope === 'campaign' && isRealCampaignContext && uploadContext.gmUid) {
+      try {
+        const saved = (await saveCampaignHomebrewRule({
+          campaignId: uploadContext.campaignId,
+          gmUid: uploadContext.gmUid,
+          creatorUid: uid,
+          creatorName,
+          id: params.id,
+          systemId: 'cyberpunk_red',
+          category: 'role',
+          name: params.name,
+          payloadJson,
+        })) as CpRedHomebrewDoc;
+        onNotify(`Role Homebrew "${saved.name}" salva na campanha!`);
+        return saved;
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Erro ao salvar Role na campanha.');
+        return null;
+      }
+    }
+
+    const localDoc: CpRedHomebrewDoc = {
+      id: params.id || `hb_cp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      systemId: 'cyberpunk_red',
+      category: 'role',
+      name: params.name,
+      scope: 'personal',
+      creatorUid: uid,
+      creatorName,
+      payloadJson,
+      updatedAtMs: Date.now(),
+    };
+
+    if (currentUserUid && currentUserUid !== 'local_player') {
+      try {
+        const saved = (await savePersonalHomebrewRule({
+          userId: currentUserUid,
+          creatorName,
+          id: localDoc.id,
+          systemId: 'cyberpunk_red',
+          category: 'role',
+          name: params.name,
+          payloadJson,
+        })) as CpRedHomebrewDoc;
+        setLocalCpRedHomebrews(saveLocalCpRedHomebrew(saved, currentUserUid));
+        onNotify(`Role Homebrew "${saved.name}" salva na sua conta (nuvem)!`);
+        return saved;
+      } catch {
+        setLocalCpRedHomebrews(saveLocalCpRedHomebrew(localDoc, currentUserUid));
+        onNotify(`Role Homebrew "${localDoc.name}" salva localmente!`);
+        return localDoc;
+      }
+    }
+
+    setLocalCpRedHomebrews(saveLocalCpRedHomebrew(localDoc, uid));
+    onNotify(`Role Homebrew "${localDoc.name}" salva!`);
+    return localDoc;
+  }
+
+  async function handleDeleteCpRedHomebrew(docItem: CpRedHomebrewDoc) {
+    if (docItem.scope === 'campaign' && isRealCampaignContext) {
+      try {
+        await deleteCampaignHomebrewRule(uploadContext.campaignId, docItem.id);
+        onNotify(`Role "${docItem.name}" removida da campanha.`);
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Erro ao remover Role.');
+      }
+      return;
+    }
+
+    setLocalCpRedHomebrews(deleteLocalCpRedHomebrew(docItem.id, currentUserUid || 'local_player'));
+    if (currentUserUid && currentUserUid !== 'local_player') {
+      try {
+        await deletePersonalHomebrewRule(currentUserUid, docItem.id);
+      } catch {
+        // Ignore if only local
+      }
+    }
+    onNotify(`Role "${docItem.name}" excluída.`);
   }
 
   const baseSheet = selectedId ? sheets.find((s) => s.id === selectedId) || null : null;
@@ -918,6 +1307,15 @@ export function CharacterSheetPanel({
         if (systemId === 'dnd5e_2024') {
           setShowDnD5eBuilder(true);
           onNotify(`Ficha D&D 5e (2024) criada! Escolha Classe, Espécie e Origem ou crie Homebrew.`);
+        } else if (systemId === 'tormenta20_jda') {
+          setShowT20Builder(true);
+          onNotify(`Ficha Tormenta 20 (JdA) criada! Configure Raça, Origem, Classe e Divindade ou crie Homebrew.`);
+        } else if (systemId === 'coc_7e_ptbr') {
+          setShowCoC7eBuilder(true);
+          onNotify(`Ficha Chamado de Cthulhu 7ª Ed. criada! Escolha Ocupação, Era e Idade ou crie Homebrew.`);
+        } else if (systemId === 'cyberpunk_red') {
+          setShowCpRedBuilder(true);
+          onNotify(`Ficha Cyberpunk RED criada! Escolha sua Role, Rank e Lifepath ou crie Homebrew.`);
         } else {
           onNotify(`Ficha criada no sistema ${meta.name}!`);
         }
@@ -1647,29 +2045,46 @@ export function CharacterSheetPanel({
         ? recalculateDerivedBars(mapped)
         : mapped;
 
-    // Auto-trigger D&D 5e (2024) Level Up automation whenever Nível changes on a D&D 5e sheet
-    if (detectedSystemId === 'dnd5e_2024' && 'value' in patch) {
-      const editedBlock = blocks.find((b) => b.id === blockId);
-      const normLabel = (editedBlock?.label || '')
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .trim();
-      if (normLabel === 'nivel') {
-        const synced = syncDnD5eLevelChangeOnBlocks({
-          blocks,
-          nextLevel: Number(patch.value ?? 1),
-          ruleset: dnd5eRuleset,
-        });
-        if (synced.applied) {
-          blocks = synced.blocks;
-          if (synced.newlyUnlocked.length > 0) {
-            onNotify(
-              `Nível ${synced.level}! Desbloqueado: ${synced.newlyUnlocked.slice(0, 3).join(' · ')}`
-            );
-          }
+    // Auto-trigger system-specific Level Up / Rank Up / Derived Stat sync without cross-system interference
+    const editedBlock = blocks.find((b) => b.id === blockId);
+    const editedNormLabel = (editedBlock?.label || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim();
+
+    if (detectedSystemId === 'dnd5e_2024' && 'value' in patch && editedNormLabel === 'nivel') {
+      const synced = syncDnD5eLevelChangeOnBlocks({
+        blocks,
+        nextLevel: Number(patch.value ?? 1),
+        ruleset: dnd5eRuleset,
+      });
+      if (synced.applied) {
+        blocks = synced.blocks;
+        if (synced.newlyUnlocked.length > 0) {
+          onNotify(
+            `Nível ${synced.level}! Desbloqueado: ${synced.newlyUnlocked.slice(0, 3).join(' · ')}`
+          );
         }
       }
+    } else if (detectedSystemId === 'tormenta20_jda' && 'value' in patch && editedNormLabel === 'nivel') {
+      blocks = syncT20LevelChangeOnBlocks(blocks, Number(patch.value ?? 1), t20Ruleset);
+    } else if (
+      detectedSystemId === 'coc_7e_ptbr' &&
+      ('value' in patch || 'text' in patch) &&
+      (editedNormLabel === 'idade' ||
+        editedNormLabel === 'era' ||
+        editedNormLabel === 'forca' ||
+        editedNormLabel === 'tamanho' ||
+        editedNormLabel === 'nivel de credito')
+    ) {
+      blocks = syncCoC7eDerivedFieldsOnBlocks(blocks);
+    } else if (
+      detectedSystemId === 'cyberpunk_red' &&
+      'value' in patch &&
+      editedNormLabel === 'role rank'
+    ) {
+      blocks = syncCpRedRankChangeOnBlocks(blocks, Number(patch.value ?? 4), cpRedRoles);
     }
 
     patchSheet({ ...activeSheet, blocks });
@@ -6548,6 +6963,39 @@ export function CharacterSheetPanel({
                     <span>Classe, Origem &amp; Homebrew</span>
                   </button>
                 )}
+                {detectedSystemId === 'tormenta20_jda' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowT20Builder(true)}
+                    className="text-xs font-semibold vtt-accent-text hover:underline inline-flex items-center gap-1"
+                    title="Configurar Raça, Origem, Classe, Divindade, Level Up 1–20 e criar Homebrew"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Raça, Classe &amp; Homebrew</span>
+                  </button>
+                )}
+                {detectedSystemId === 'coc_7e_ptbr' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowCoC7eBuilder(true)}
+                    className="text-xs font-semibold vtt-accent-text hover:underline inline-flex items-center gap-1"
+                    title="Configurar Ocupação, Idade, Fase de Desenvolvimento e criar Homebrew"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Construtor CoC 7e &amp; Homebrew</span>
+                  </button>
+                )}
+                {detectedSystemId === 'cyberpunk_red' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowCpRedBuilder(true)}
+                    className="text-xs font-semibold vtt-accent-text hover:underline inline-flex items-center gap-1"
+                    title="Configurar Role, Rank 1–10, Lifepath e criar Role Homebrew"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Role, Lifepath &amp; Homebrew</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setShowSystemQuickAdd(true)}
@@ -6975,6 +7423,39 @@ export function CharacterSheetPanel({
                     <span>Classe, Origem &amp; Homebrew</span>
                   </button>
                 )}
+                {detectedSystemId === 'tormenta20_jda' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowT20Builder(true)}
+                    className="px-3 py-2 text-xs font-semibold border vtt-border vtt-canvas hover:vtt-surface inline-flex items-center gap-1.5"
+                    title="Configurar Raça, Origem, Classe, Divindade, Level Up 1–20 e criar Homebrew"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 vtt-accent-text" />
+                    <span>Raça, Classe &amp; Homebrew</span>
+                  </button>
+                )}
+                {detectedSystemId === 'coc_7e_ptbr' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowCoC7eBuilder(true)}
+                    className="px-3 py-2 text-xs font-semibold border vtt-border vtt-canvas hover:vtt-surface inline-flex items-center gap-1.5"
+                    title="Configurar Ocupação, Idade, Fase de Desenvolvimento e criar Homebrew"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 vtt-accent-text" />
+                    <span>Construtor CoC 7e &amp; Homebrew</span>
+                  </button>
+                )}
+                {detectedSystemId === 'cyberpunk_red' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowCpRedBuilder(true)}
+                    className="px-3 py-2 text-xs font-semibold border vtt-border vtt-canvas hover:vtt-surface inline-flex items-center gap-1.5"
+                    title="Configurar Role, Rank 1–10, Lifepath e criar Role Homebrew"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 vtt-accent-text" />
+                    <span>Role, Lifepath &amp; Homebrew</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -7086,6 +7567,66 @@ export function CharacterSheetPanel({
           }}
           onSaveHomebrew={handleSaveDnD5eHomebrew}
           onDeleteHomebrew={handleDeleteDnD5eHomebrew}
+        />
+      )}
+
+      {/* Tormenta 20 (JdA) Race / Origin / Class / Deity / Level-Up & Homebrew Studio Modal */}
+      {activeSheet && detectedSystemId === 'tormenta20_jda' && (
+        <Tormenta20BuilderModal
+          open={showT20Builder}
+          onClose={() => setShowT20Builder(false)}
+          blocks={activeSheet.blocks}
+          ruleset={t20Ruleset}
+          homebrewDocs={allT20HomebrewDocs}
+          canSaveCampaignHomebrew={isRealCampaignContext && Boolean(uploadContext.gmUid)}
+          currentUserUid={currentUserUid || 'local_player'}
+          isGM={isGM}
+          onApplyBlocks={(nextBlocks, feedbackMsg) => {
+            patchSheet({ ...activeSheet, blocks: nextBlocks }, { forceHistory: true });
+            onNotify(feedbackMsg);
+          }}
+          onSaveHomebrew={handleSaveT20Homebrew}
+          onDeleteHomebrew={handleDeleteT20Homebrew}
+        />
+      )}
+
+      {/* Chamado de Cthulhu 7ª Ed. Investigator / Development Phase & Homebrew Studio Modal */}
+      {activeSheet && detectedSystemId === 'coc_7e_ptbr' && (
+        <CoC7eBuilderModal
+          open={showCoC7eBuilder}
+          onClose={() => setShowCoC7eBuilder(false)}
+          blocks={activeSheet.blocks}
+          occupations={coc7eOccupations}
+          homebrewDocs={allCoC7eHomebrewDocs}
+          canSaveCampaignHomebrew={isRealCampaignContext && Boolean(uploadContext.gmUid)}
+          currentUserUid={currentUserUid || 'local_player'}
+          isGM={isGM}
+          onApplyBlocks={(nextBlocks, feedbackMsg) => {
+            patchSheet({ ...activeSheet, blocks: nextBlocks }, { forceHistory: true });
+            onNotify(feedbackMsg);
+          }}
+          onSaveHomebrew={handleSaveCoC7eHomebrew}
+          onDeleteHomebrew={handleDeleteCoC7eHomebrew}
+        />
+      )}
+
+      {/* Cyberpunk RED Role / Rank 1-10 / Lifepath & Role Homebrew Studio Modal */}
+      {activeSheet && detectedSystemId === 'cyberpunk_red' && (
+        <CyberpunkRedBuilderModal
+          open={showCpRedBuilder}
+          onClose={() => setShowCpRedBuilder(false)}
+          blocks={activeSheet.blocks}
+          roles={cpRedRoles}
+          homebrewDocs={allCpRedHomebrewDocs}
+          canSaveCampaignHomebrew={isRealCampaignContext && Boolean(uploadContext.gmUid)}
+          currentUserUid={currentUserUid || 'local_player'}
+          isGM={isGM}
+          onApplyBlocks={(nextBlocks, feedbackMsg) => {
+            patchSheet({ ...activeSheet, blocks: nextBlocks }, { forceHistory: true });
+            onNotify(feedbackMsg);
+          }}
+          onSaveHomebrew={handleSaveCpRedHomebrew}
+          onDeleteHomebrew={handleDeleteCpRedHomebrew}
         />
       )}
     </div>

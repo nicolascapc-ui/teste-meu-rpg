@@ -55,6 +55,7 @@ export function getQuickAddButtonLabel(systemId: SystemMode): string {
       return '+ Arma / Magia';
     case 'tormenta20_jda':
       return '+ Arma / Proteção';
+    case 'coc_7e_ptbr':
     case 'coc_1920s_6e':
       return '+ Arma / Item';
     default:
@@ -120,6 +121,7 @@ export const SystemQuickAddModal: React.FC<SystemQuickAddModalProps> = ({
           { id: 'spell', label: 'Magia', icon: Sparkles },
           { id: 'gear', label: 'Item', icon: Package },
         ];
+      case 'coc_7e_ptbr':
       case 'coc_1920s_6e':
         return [
           { id: 'firearm', label: 'Arma de Fogo', icon: Crosshair },
@@ -518,7 +520,9 @@ export const SystemQuickAddModal: React.FC<SystemQuickAddModalProps> = ({
       };
     }
 
-    if (detectedSystem === 'coc_1920s_6e') {
+    if (detectedSystem === 'coc_1920s_6e' || detectedSystem === 'coc_7e_ptbr') {
+      const is7e = detectedSystem === 'coc_7e_ptbr';
+      const combatSec = is7e ? 'Combate & Equipamentos' : 'Combate';
       if (resolvedTab === 'firearm') {
         const name = cocFName.trim() || 'Arma de Fogo';
         const ammoClean = cocFAmmo.trim();
@@ -534,14 +538,14 @@ export const SystemQuickAddModal: React.FC<SystemQuickAddModalProps> = ({
           title: name,
           subtitle: ammoCol || undefined,
           statsSummary: `1d100 <= ${skillPct}% · Dano: ${dmg}`,
-          systemId: 'coc_1920s_6e',
+          systemId: detectedSystem,
           systemLabel: sysLabel,
           categoryLabel: 'Arma de Fogo',
           sourceSheetName,
           itemBlock: {
             id: makeBlockId('coc_gun'),
             type: 'item',
-            section: 'Combate',
+            section: combatSec,
             label: name,
             formula: `1d100 <= ${skillPct}`,
             damageFormula: dmg,
@@ -549,9 +553,11 @@ export const SystemQuickAddModal: React.FC<SystemQuickAddModalProps> = ({
             text: ammoCol,
           },
           tableInsert: {
-            tableLabel: 'Armas de Fogo',
-            fallbackSection: 'Combate',
-            headers: ['Arma', 'Perícia %', 'Ataque', 'Dano', 'Munição / Alcance'],
+            tableLabel: is7e ? 'Armas & Combate' : 'Armas de Fogo',
+            fallbackSection: combatSec,
+            headers: is7e
+              ? ['Arma', 'Perícia %', 'Ataque', 'Dano', 'Alcance / Mun.']
+              : ['Arma', 'Perícia %', 'Ataque', 'Dano', 'Munição / Alcance'],
             row: [name, skillPct, '1d100 <= {Perícia %}', dmg, ammoCol],
           },
         };
@@ -560,56 +566,67 @@ export const SystemQuickAddModal: React.FC<SystemQuickAddModalProps> = ({
         const name = cocMName.trim() || 'Arma Corpo a Corpo';
         const skillPct = cocMSkill.trim() || '25';
         const notes = cocMNotes.trim() || 'Toque · 1/rod.';
+        const dmgFormula = is7e
+          ? cocMeleeDamage.replace(/\{Bônus de Dano\}/g, '{Dano Extra (DX)}')
+          : cocMeleeDamage;
         return {
           kind: 'item',
           title: name,
           subtitle: notes,
-          statsSummary: `1d100 <= ${skillPct}% · Dano: ${cocMeleeDamage}`,
-          systemId: 'coc_1920s_6e',
+          statsSummary: `1d100 <= ${skillPct}% · Dano: ${dmgFormula}`,
+          systemId: detectedSystem,
           systemLabel: sysLabel,
           categoryLabel: 'Corpo a Corpo',
           sourceSheetName,
           itemBlock: {
             id: makeBlockId('coc_mel'),
             type: 'item',
-            section: 'Combate',
+            section: combatSec,
             label: name,
             formula: `1d100 <= ${skillPct}`,
-            damageFormula: cocMeleeDamage,
+            damageFormula: dmgFormula,
             damageLabel: 'Dano',
             text: notes,
           },
           tableInsert: {
-            tableLabel: 'Armas Corpo a Corpo',
-            fallbackSection: 'Combate',
-            headers: ['Arma', 'Perícia %', 'Ataque', 'Dano', 'Alcance / Atq'],
-            row: [name, skillPct, '1d100 <= {Perícia %}', cocMeleeDamage, notes],
+            tableLabel: is7e ? 'Armas & Combate' : 'Armas Corpo a Corpo',
+            fallbackSection: combatSec,
+            headers: is7e
+              ? ['Arma', 'Perícia %', 'Ataque', 'Dano', 'Alcance / Mun.']
+              : ['Arma', 'Perícia %', 'Ataque', 'Dano', 'Alcance / Atq'],
+            row: [name, skillPct, '1d100 <= {Perícia %}', dmgFormula, notes],
           },
         };
       }
       const name = cocGName.trim() || 'Item';
       const line = cocGDesc.trim() ? `${name} — ${cocGDesc.trim()}` : name;
-      const targetLabel =
-        cocGTarget === 'tomes' ? 'Tomos do Mythos, Artefatos & Magias' : 'Equipamento & Posses';
+      const targetLabel = is7e
+        ? cocGTarget === 'tomes'
+          ? 'Antecedentes & Mitologia'
+          : 'Equipamento & Posses'
+        : cocGTarget === 'tomes'
+          ? 'Tomos do Mythos, Artefatos & Magias'
+          : 'Equipamento & Posses';
+      const gearSec = is7e ? 'Combate & Equipamentos' : 'Finanças & Mythos';
       return {
         kind: 'item',
         title: name,
         subtitle: cocGDesc.trim() || undefined,
         statsSummary: targetLabel,
-        systemId: 'coc_1920s_6e',
+        systemId: detectedSystem,
         systemLabel: sysLabel,
         categoryLabel: cocGTarget === 'tomes' ? 'Tomo / Artefato' : 'Equipamento',
         sourceSheetName,
         itemBlock: {
           id: makeBlockId('coc_gear'),
           type: 'item',
-          section: 'Finanças & Mythos',
+          section: gearSec,
           label: name,
           text: cocGDesc.trim(),
         },
         textAppend: {
           blockLabel: targetLabel,
-          fallbackSection: 'Finanças & Mythos',
+          fallbackSection: gearSec,
           line,
         },
       };
@@ -923,7 +940,9 @@ export const SystemQuickAddModal: React.FC<SystemQuickAddModalProps> = ({
       return;
     }
 
-    if (detectedSystem === 'coc_1920s_6e') {
+    if (detectedSystem === 'coc_1920s_6e' || detectedSystem === 'coc_7e_ptbr') {
+      const is7e = detectedSystem === 'coc_7e_ptbr';
+      const combatSec = is7e ? 'Combate & Equipamentos' : 'Combate';
       if (resolvedTab === 'firearm') {
         const name = cocFName.trim() || 'Arma de Fogo';
         const ammoClean = cocFAmmo.trim();
@@ -934,35 +953,47 @@ export const SystemQuickAddModal: React.FC<SystemQuickAddModalProps> = ({
           : cocFRange.trim();
         const next = upsertTableRow(
           blocks,
-          'Armas de Fogo',
-          'Combate',
-          ['Arma', 'Perícia %', 'Ataque', 'Dano', 'Munição / Alcance'],
+          is7e ? 'Armas & Combate' : 'Armas de Fogo',
+          combatSec,
+          is7e
+            ? ['Arma', 'Perícia %', 'Ataque', 'Dano', 'Alcance / Mun.']
+            : ['Arma', 'Perícia %', 'Ataque', 'Dano', 'Munição / Alcance'],
           [name, cocFSkill.trim() || '20', '1d100 <= {Perícia %}', cocFDmg.trim() || '1d10', ammoCol]
         );
-        onApplyBlocks(next, `Arma "${name}" adicionada em Armas de Fogo.`);
+        onApplyBlocks(next, `Arma "${name}" adicionada em ${is7e ? 'Armas & Combate' : 'Armas de Fogo'}.`);
         onClose();
         return;
       }
 
       if (resolvedTab === 'melee') {
         const name = cocMName.trim() || 'Arma Corpo a Corpo';
+        const dmgFormula = is7e
+          ? cocMeleeDamage.replace(/\{Bônus de Dano\}/g, '{Dano Extra (DX)}')
+          : cocMeleeDamage;
         const next = upsertTableRow(
           blocks,
-          'Armas Corpo a Corpo',
-          'Combate',
-          ['Arma', 'Perícia %', 'Ataque', 'Dano', 'Alcance / Atq'],
-          [name, cocMSkill.trim() || '25', '1d100 <= {Perícia %}', cocMeleeDamage, cocMNotes.trim() || 'Toque · 1/rod.']
+          is7e ? 'Armas & Combate' : 'Armas Corpo a Corpo',
+          combatSec,
+          is7e
+            ? ['Arma', 'Perícia %', 'Ataque', 'Dano', 'Alcance / Mun.']
+            : ['Arma', 'Perícia %', 'Ataque', 'Dano', 'Alcance / Atq'],
+          [name, cocMSkill.trim() || '25', '1d100 <= {Perícia %}', dmgFormula, cocMNotes.trim() || 'Toque · 1/rod.']
         );
-        onApplyBlocks(next, `Arma "${name}" adicionada em Corpo a Corpo.`);
+        onApplyBlocks(next, `Arma "${name}" adicionada em ${is7e ? 'Armas & Combate' : 'Corpo a Corpo'}.`);
         onClose();
         return;
       }
 
       const name = cocGName.trim() || 'Item';
       const line = cocGDesc.trim() ? `${name} — ${cocGDesc.trim()}` : name;
-      const targetLabel =
-        cocGTarget === 'tomes' ? 'Tomos do Mythos, Artefatos & Magias' : 'Equipamento & Posses';
-      const next = appendToTextBlock(blocks, targetLabel, 'Finanças & Mythos', line);
+      const targetLabel = is7e
+        ? cocGTarget === 'tomes'
+          ? 'Antecedentes & Mitologia'
+          : 'Equipamento & Posses'
+        : cocGTarget === 'tomes'
+          ? 'Tomos do Mythos, Artefatos & Magias'
+          : 'Equipamento & Posses';
+      const next = appendToTextBlock(blocks, targetLabel, is7e ? 'Combate & Equipamentos' : 'Finanças & Mythos', line);
       onApplyBlocks(next, `"${name}" anotado em ${targetLabel}.`);
       onClose();
       return;
@@ -1935,8 +1966,8 @@ export const SystemQuickAddModal: React.FC<SystemQuickAddModalProps> = ({
             </div>
           )}
 
-          {/* ==================== CALL OF CTHULHU 6e ==================== */}
-          {detectedSystem === 'coc_1920s_6e' && resolvedTab === 'firearm' && (
+          {/* ==================== CALL OF CTHULHU 6e / 7e ==================== */}
+          {(detectedSystem === 'coc_1920s_6e' || detectedSystem === 'coc_7e_ptbr') && resolvedTab === 'firearm' && (
             <>
               {renderPresetBar([
                 {
@@ -2062,7 +2093,7 @@ export const SystemQuickAddModal: React.FC<SystemQuickAddModalProps> = ({
             </>
           )}
 
-          {detectedSystem === 'coc_1920s_6e' && resolvedTab === 'melee' && (
+          {(detectedSystem === 'coc_1920s_6e' || detectedSystem === 'coc_7e_ptbr') && resolvedTab === 'melee' && (
             <>
               {renderPresetBar([
                 {
@@ -2176,7 +2207,7 @@ export const SystemQuickAddModal: React.FC<SystemQuickAddModalProps> = ({
             </>
           )}
 
-          {detectedSystem === 'coc_1920s_6e' && resolvedTab === 'gear' && (
+          {(detectedSystem === 'coc_1920s_6e' || detectedSystem === 'coc_7e_ptbr') && resolvedTab === 'gear' && (
             <div className="grid grid-cols-1 gap-4">
               <label className="block">
                 <span className="text-[11px] font-medium block mb-1.5" style={{ color: theme.textMuted }}>

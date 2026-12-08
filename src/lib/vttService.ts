@@ -24,7 +24,24 @@ import {
 import { DEFAULT_THEME, sanitizeTheme } from './themes';
 import { createBlankSheetBlocks, DEFAULT_WIKI_FOLDERS, STARTER_ASSETS } from './templates';
 import { sanitizePublicInvestigation } from './investigationEngine';
-import type { DnD5eHomebrewCategory, DnD5eHomebrewDoc } from './dnd5eRules';
+import type { DnD5eHomebrewCategory } from './dnd5eRules';
+
+export type CloudHomebrewSystemId = 'dnd5e_2024' | 'tormenta20_jda' | 'coc_7e_ptbr' | 'cyberpunk_red';
+export type CloudHomebrewCategory = DnD5eHomebrewCategory | 'occupation' | 'role';
+
+export interface CloudHomebrewDoc {
+  id: string;
+  systemId: CloudHomebrewSystemId;
+  category: CloudHomebrewCategory;
+  name: string;
+  scope: 'personal' | 'campaign';
+  campaignId?: string;
+  gmUid?: string;
+  creatorUid: string;
+  creatorName: string;
+  payloadJson: string;
+  updatedAtMs: number;
+}
 import {
   FIELD_LIMITS,
   type ActiveDuelState,
@@ -2796,11 +2813,19 @@ export async function deleteCampaignSheetTemplate(campaignId: string, templateId
 }
 
 // -----------------------------------------------------------------------------
-// Cloud-Synced D&D 5e (2024) Homebrew Rules (Personal + Campaign)
+// Cloud-Synced Multi-System Homebrew Rules (Personal + Campaign)
+// Supports D&D 5e (2024), Tormenta 20 (JdA), and Call of Cthulhu 7e
 // -----------------------------------------------------------------------------
+function normalizeHomebrewSystemId(raw: unknown): CloudHomebrewSystemId {
+  if (raw === 'tormenta20_jda') return 'tormenta20_jda';
+  if (raw === 'coc_7e_ptbr') return 'coc_7e_ptbr';
+  if (raw === 'cyberpunk_red') return 'cyberpunk_red';
+  return 'dnd5e_2024';
+}
+
 export function subscribePersonalHomebrewRules(
   userId: string,
-  onData: (rules: DnD5eHomebrewDoc[]) => void
+  onData: (rules: CloudHomebrewDoc[]) => void
 ): Unsubscribe {
   if (!userId) {
     onData([]);
@@ -2815,12 +2840,12 @@ export function subscribePersonalHomebrewRules(
   return onSnapshot(
     q,
     (snap) => {
-      const items: DnD5eHomebrewDoc[] = snap.docs.map((d) => {
+      const items: CloudHomebrewDoc[] = snap.docs.map((d) => {
         const raw = d.data();
         return {
           id: d.id,
-          systemId: 'dnd5e_2024',
-          category: raw.category as DnD5eHomebrewCategory,
+          systemId: normalizeHomebrewSystemId(raw.systemId),
+          category: raw.category as CloudHomebrewCategory,
           name: String(raw.name || ''),
           scope: 'personal',
           creatorUid: String(raw.creatorUid || userId),
@@ -2840,7 +2865,7 @@ export function subscribePersonalHomebrewRules(
 
 export function subscribeCampaignHomebrewRules(
   campaignId: string,
-  onData: (rules: DnD5eHomebrewDoc[]) => void
+  onData: (rules: CloudHomebrewDoc[]) => void
 ): Unsubscribe {
   if (!campaignId || campaignId === 'personal_vault' || campaignId === 'personal_studio') {
     onData([]);
@@ -2855,12 +2880,12 @@ export function subscribeCampaignHomebrewRules(
   return onSnapshot(
     q,
     (snap) => {
-      const items: DnD5eHomebrewDoc[] = snap.docs.map((d) => {
+      const items: CloudHomebrewDoc[] = snap.docs.map((d) => {
         const raw = d.data();
         return {
           id: d.id,
-          systemId: 'dnd5e_2024',
-          category: raw.category as DnD5eHomebrewCategory,
+          systemId: normalizeHomebrewSystemId(raw.systemId),
+          category: raw.category as CloudHomebrewCategory,
           name: String(raw.name || ''),
           scope: 'campaign',
           campaignId,
@@ -2884,11 +2909,13 @@ export async function savePersonalHomebrewRule(params: {
   userId: string;
   creatorName: string;
   id?: string;
-  category: DnD5eHomebrewCategory;
+  systemId?: CloudHomebrewSystemId;
+  category: CloudHomebrewCategory;
   name: string;
   payloadJson: string;
-}): Promise<DnD5eHomebrewDoc> {
+}): Promise<CloudHomebrewDoc> {
   const ruleId = params.id?.trim() || makeId('hb');
+  const systemId: CloudHomebrewSystemId = params.systemId || 'dnd5e_2024';
   const cleanName = clampStr(params.name, 100) || 'Homebrew';
   const cleanCreator = clampStr(params.creatorName, FIELD_LIMITS.DISPLAY_NAME) || 'Jogador';
   const cleanPayload = String(params.payloadJson || '{}').slice(0, 24000);
@@ -2908,7 +2935,7 @@ export async function savePersonalHomebrewRule(params: {
       });
     } else {
       await setDoc(ref, {
-        systemId: 'dnd5e_2024',
+        systemId,
         category: params.category,
         name: cleanName,
         scope: 'personal',
@@ -2926,7 +2953,7 @@ export async function savePersonalHomebrewRule(params: {
 
   return {
     id: ruleId,
-    systemId: 'dnd5e_2024',
+    systemId,
     category: params.category,
     name: cleanName,
     scope: 'personal',
@@ -2952,11 +2979,13 @@ export async function saveCampaignHomebrewRule(params: {
   creatorUid: string;
   creatorName: string;
   id?: string;
-  category: DnD5eHomebrewCategory;
+  systemId?: CloudHomebrewSystemId;
+  category: CloudHomebrewCategory;
   name: string;
   payloadJson: string;
-}): Promise<DnD5eHomebrewDoc> {
+}): Promise<CloudHomebrewDoc> {
   const ruleId = params.id?.trim() || makeId('hb');
+  const systemId: CloudHomebrewSystemId = params.systemId || 'dnd5e_2024';
   const cleanName = clampStr(params.name, 100) || 'Homebrew';
   const cleanCreator = clampStr(params.creatorName, FIELD_LIMITS.DISPLAY_NAME) || 'Jogador';
   const cleanPayload = String(params.payloadJson || '{}').slice(0, 24000);
@@ -2976,7 +3005,7 @@ export async function saveCampaignHomebrewRule(params: {
       });
     } else {
       await setDoc(ref, {
-        systemId: 'dnd5e_2024',
+        systemId,
         category: params.category,
         name: cleanName,
         scope: 'campaign',
@@ -2996,7 +3025,7 @@ export async function saveCampaignHomebrewRule(params: {
 
   return {
     id: ruleId,
-    systemId: 'dnd5e_2024',
+    systemId,
     category: params.category,
     name: cleanName,
     scope: 'campaign',

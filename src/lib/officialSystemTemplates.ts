@@ -1,9 +1,12 @@
 import type { SheetBlock } from '../types/vtt';
 import { recalculateDerivedBars } from './sheetIntelligence';
 
+import { COC7E_ATTRS, COC7E_SKILLS } from './coc7eRules';
+
 export type OfficialSystemId =
   | 'dnd5e_2024'
   | 'tormenta20_jda'
+  | 'coc_7e_ptbr'
   | 'coc_1920s_6e'
   | 'cyberpunk_red';
 
@@ -38,33 +41,45 @@ export const OFFICIAL_SYSTEM_TEMPLATES: OfficialSystemTemplateMeta[] = [
     id: 'tormenta20_jda',
     name: 'Tormenta 20 (Jogo do Ano)',
     shortName: 'Tormenta 20 (JdA)',
-    editionLabel: 'd20 · Jogo do Ano',
+    editionLabel: 'd20 · Jogo do Ano v2',
     description:
-      'Atributos diretos, PV/PM com tabela de classe e multiclasse, Defesa ligada à tabela de Proteções com penalidade de armadura, 32 perícias e carga.',
+      'Automação completa JdA: 18 raças, 35 origens com escolha de 2 benefícios, 14 classes com level up 1–20, 20 divindades, PV/PM com multiclasse, 32 perícias e criador Homebrew.',
     baseDie: '1d20',
-    highlights: ['PV/PM com suporte a Multiclasse', 'Defesa e Penalidade via tabela Proteções', 'Todas as 32 Perícias + CD de Magia'],
+    highlights: [
+      '18 Raças, 35 Origens, 14 Classes & 20 Divindades',
+      'Level Up 1–20 automático (PV, PM, Poderes & Círculos)',
+      'Criador Homebrew integrado para Classe/Raça/Origem',
+    ],
     accentColor: '#d97706',
   },
   {
-    id: 'coc_1920s_6e',
-    name: 'Call of Cthulhu (6ª Edição — 1920s)',
-    shortName: 'Call of Cthulhu 6e',
-    editionLabel: 'd100 · Anos 1920',
+    id: 'coc_7e_ptbr',
+    name: 'Chamado de Cthulhu (7ª Edição)',
+    shortName: 'Cthulhu 7ª Ed.',
+    editionLabel: 'd100 · 7ª Ed. PT-BR v2',
     description:
-      'Características 3–18 com testes x5, Sorte/Ideia/Conhecimento, Bônus de Dano automático, Sanidade ligada a Cthulhu Mythos e todas as 59 perícias roláveis.',
+      'Automação completa 7e: 28 ocupações (1920s & Moderna), atributos 0–100, modificadores de idade, MOV/DX/Corpo automáticos, finanças por Nível de Crédito, 53 perícias com Fase de Desenvolvimento e criador Homebrew.',
     baseDie: '1d100',
-    highlights: ['Testes d100 com Crítico/Extremo/Bom', 'Bônus de Dano calculado por FOR+TAM', '59 Perícias + Armas corpo a corpo e fogo'],
+    highlights: [
+      '28 Ocupações oficiais (1920s & Moderna) + Homebrew',
+      'Idade, MOV, Dano Extra, Corpo & Finanças automáticos',
+      '53 Perícias marcáveis + Fase de Desenvolvimento 1d100',
+    ],
     accentColor: '#059669',
   },
   {
     id: 'cyberpunk_red',
     name: 'Cyberpunk RED',
     shortName: 'Cyberpunk RED',
-    editionLabel: 'd10 · Night City',
+    editionLabel: 'd10 · Night City v2',
     description:
-      '10 STATs (2–8), HP automático por WILL+BODY, Humanidade ligada à tabela de Cyberware com EMP atual dinâmico, Death Save, Armadura (SP) e todas as 74 perícias.',
+      'Automação completa RED: 10 Roles oficiais (Rank 1–10) com custo de IP, bônus automático de Moto (Nomad), gerador Lifepath (13 tabelas), Humanidade/EMP ligados a Cyberware, 74 perícias e criador Homebrew.',
     baseDie: '1d10',
-    highlights: ['HP, Ferido Gravemente & Death Save', 'Humanidade & EMP ligados a Cyberware', '74 Perícias em 9 categorias + Armaduras SP'],
+    highlights: [
+      '10 Roles oficiais (Rank 1–10) + Criador Homebrew',
+      'Custo IP automático, Gerador Lifepath & Moto (Nomad)',
+      'HP, Death Save, Humanidade/Cyberware & 74 Perícias',
+    ],
     accentColor: '#ef4444',
   },
 ];
@@ -656,7 +671,7 @@ function buildTormenta20JdABlocks(): SheetBlock[] {
       max: 10,
       barColor: '#dc2626',
       maxFormula:
-        '{Vida e Mana.PV Inicial Classe 1} + ({Vida e Mana.PV por Nível Classe 1} * max(0, {Vida e Mana.Nível Classe 1} - 1)) + {Vida e Mana.PV Extra} + ({Vida e Mana.PV por Nível Classe 2} * {Vida e Mana.Nível Classe 2}) + ({Vida e Mana.PV por Nível Classe 3} * {Vida e Mana.Nível Classe 3}) + ({Vida e Mana.PV por Nível Classe 4} * {Vida e Mana.Nível Classe 4}) + ({Constituição} * {Nível})',
+        '{Vida e Mana.PV Inicial Classe 1} + ({Vida e Mana.PV por Nível Classe 1} * max(0, {Vida e Mana.Nível Classe 1} - 1)) + {Vida e Mana.PV Extra} + ({Vida e Mana.PV Extra por Nível} * {Nível}) + ({Vida e Mana.PV por Nível Classe 2} * {Vida e Mana.Nível Classe 2}) + ({Vida e Mana.PV por Nível Classe 3} * {Vida e Mana.Nível Classe 3}) + ({Vida e Mana.PV por Nível Classe 4} * {Vida e Mana.Nível Classe 4}) + ({Constituição} * {Nível})',
       derivedHint: 'Calculado pela tabela Vida e Mana + Constituição × Nível',
     },
     {
@@ -669,7 +684,7 @@ function buildTormenta20JdABlocks(): SheetBlock[] {
       max: 3,
       barColor: '#2563eb',
       maxFormula:
-        '({Vida e Mana.PM por Nível Classe 1} * {Vida e Mana.Nível Classe 1}) + {Vida e Mana.PM Extra} + ({Vida e Mana.PM por Nível Classe 2} * {Vida e Mana.Nível Classe 2}) + ({Vida e Mana.PM por Nível Classe 3} * {Vida e Mana.Nível Classe 3}) + ({Vida e Mana.PM por Nível Classe 4} * {Vida e Mana.Nível Classe 4})',
+        '({Vida e Mana.PM por Nível Classe 1} * {Vida e Mana.Nível Classe 1}) + {Vida e Mana.PM Extra} + ({Vida e Mana.PM Extra por Nível} * {Nível}) + ({Vida e Mana.PM por Nível Classe 2} * {Vida e Mana.Nível Classe 2}) + ({Vida e Mana.PM por Nível Classe 3} * {Vida e Mana.Nível Classe 3}) + ({Vida e Mana.PM por Nível Classe 4} * {Vida e Mana.Nível Classe 4})',
       derivedHint: 'Calculado pela tabela Vida e Mana',
     },
     {
@@ -749,7 +764,9 @@ function buildTormenta20JdABlocks(): SheetBlock[] {
         ['PV por Nível Classe 4', '0'],
         ['PM por Nível Classe 4', '1'],
         ['PV Extra', '0'],
+        ['PV Extra por Nível', '0'],
         ['PM Extra', '0'],
+        ['PM Extra por Nível', '0'],
       ],
     },
   ];
@@ -937,8 +954,8 @@ function buildTormenta20JdABlocks(): SheetBlock[] {
       type: 'attribute',
       section: 'Inventário & História',
       label: 'Carga Máxima',
-      value: 5,
-      valueFormula: '5 + ({Força} * 5) + {Carga Extra}',
+      value: 10,
+      valueFormula: '10 + (if {Força} > 0 then ({Força} * 2) else {Força}) + {Carga Extra}',
       boxOnly: true,
       boxMode: 'number',
       boxCols: 3,
@@ -957,6 +974,301 @@ function buildTormenta20JdABlocks(): SheetBlock[] {
       section: 'Inventário & História',
       label: 'Antecedente & Anotações',
       text: 'Idade / Altura / Aparência:\n\nPersonalidade & Histórico:\n',
+    }
+  );
+
+  return recalculateDerivedBars(blocks);
+}
+
+function buildCoC7ePtBrBlocks(): SheetBlock[] {
+  let seq = 1;
+  const id = (p: string) => makeId(p, seq++);
+
+  const blocks: SheetBlock[] = [
+    // --- Investigador (6) ---
+    {
+      id: id('coc7_era'),
+      type: 'attribute',
+      section: 'Investigador',
+      label: 'Era',
+      text: '1920s',
+      boxOnly: true,
+      boxMode: 'text',
+      boxCols: 3,
+      boxBorderColor: '#059669',
+    },
+    {
+      id: id('coc7_occ'),
+      type: 'attribute',
+      section: 'Investigador',
+      label: 'Ocupação',
+      text: '',
+      boxOnly: true,
+      boxMode: 'text',
+      boxCols: 3,
+      boxBorderColor: '#059669',
+    },
+    {
+      id: id('coc7_age'),
+      type: 'attribute',
+      section: 'Investigador',
+      label: 'Idade',
+      value: 25,
+      boxOnly: true,
+      boxMode: 'number',
+      boxCols: 3,
+    },
+    {
+      id: id('coc7_res'),
+      type: 'attribute',
+      section: 'Investigador',
+      label: 'Residência',
+      text: '',
+      boxOnly: true,
+      boxMode: 'text',
+      boxCols: 3,
+    },
+    {
+      id: id('coc7_bp'),
+      type: 'attribute',
+      section: 'Investigador',
+      label: 'Local de Nascimento',
+      text: '',
+      boxOnly: true,
+      boxMode: 'text',
+      boxCols: 3,
+    },
+    {
+      id: id('coc7_sex'),
+      type: 'attribute',
+      section: 'Investigador',
+      label: 'Sexo / Pronomes',
+      text: '',
+      boxOnly: true,
+      boxMode: 'text',
+      boxCols: 3,
+    },
+
+    // --- Vitalidade & Derivados (10) ---
+    {
+      id: id('coc7_pv'),
+      type: 'bar',
+      section: 'Vitalidade & Derivados',
+      label: 'Pontos de Vida (PV)',
+      vttRole: 'hp',
+      current: 11,
+      max: 11,
+      barColor: '#dc2626',
+      maxFormula: 'floor(({Constituição} + {Tamanho}) / 10)',
+      derivedHint: 'floor((CON + TAM) / 10)',
+    },
+    {
+      id: id('coc7_san'),
+      type: 'bar',
+      section: 'Vitalidade & Derivados',
+      label: 'Sanidade (SAN)',
+      current: 50,
+      max: 99,
+      barColor: '#059669',
+      maxFormula: '99 - {Mythos de Cthulhu}',
+      derivedHint: 'Inicial igual a POD · Máximo 99 - Mythos de Cthulhu',
+    },
+    {
+      id: id('coc7_pm'),
+      type: 'bar',
+      section: 'Vitalidade & Derivados',
+      label: 'Pontos de Magia (PM)',
+      vttRole: 'mana',
+      current: 10,
+      max: 10,
+      barColor: '#2563eb',
+      maxFormula: 'floor({Poder} / 5)',
+      derivedHint: 'floor(POD / 5)',
+    },
+    {
+      id: id('coc7_luck'),
+      type: 'attribute',
+      section: 'Vitalidade & Derivados',
+      label: 'Sorte',
+      value: 50,
+      diceType: '1d100',
+      formula: '1d100 <= {Sorte}',
+      boxOnly: true,
+      boxMode: 'number',
+      boxCols: 4,
+      boxBorderColor: '#d97706',
+    },
+    {
+      id: id('coc7_sanroll'),
+      type: 'attribute',
+      section: 'Vitalidade & Derivados',
+      label: 'Teste de Sanidade',
+      value: 50,
+      valueFormula: '{Sanidade (SAN)}',
+      diceType: '1d100',
+      formula: '1d100 <= {Sanidade (SAN)}',
+      boxOnly: true,
+      boxMode: 'number',
+      boxCols: 4,
+      boxBorderColor: '#dc2626',
+    },
+    {
+      id: id('coc7_mov'),
+      type: 'attribute',
+      section: 'Vitalidade & Derivados',
+      label: 'Taxa de Movimento (MOV)',
+      value: 8,
+      valueFormula:
+        '(if {Força} < {Tamanho} and {Destreza} < {Tamanho} then 7 else if {Força} > {Tamanho} and {Destreza} > {Tamanho} then 9 else 8) - (if {Idade} >= 80 then 5 else if {Idade} >= 70 then 4 else if {Idade} >= 60 then 3 else if {Idade} >= 50 then 2 else if {Idade} >= 40 then 1 else 0)',
+      boxOnly: true,
+      boxMode: 'number',
+      boxCols: 4,
+      boxBorderColor: '#059669',
+    },
+    {
+      id: id('coc7_dx'),
+      type: 'attribute',
+      section: 'Vitalidade & Derivados',
+      label: 'Dano Extra (DX)',
+      text: '0',
+      valueFormula:
+        'if ({Força} + {Tamanho}) <= 64 then "-2" else if ({Força} + {Tamanho}) <= 84 then "-1" else if ({Força} + {Tamanho}) <= 124 then "0" else if ({Força} + {Tamanho}) <= 164 then "+1d4" else if ({Força} + {Tamanho}) <= 204 then "+1d6" else "+2d6"',
+      boxOnly: true,
+      boxMode: 'text',
+      boxCols: 4,
+      boxBorderColor: '#059669',
+    },
+    {
+      id: id('coc7_corpo'),
+      type: 'attribute',
+      section: 'Vitalidade & Derivados',
+      label: 'Corpo',
+      value: 0,
+      valueFormula:
+        'if ({Força} + {Tamanho}) <= 64 then -2 else if ({Força} + {Tamanho}) <= 84 then -1 else if ({Força} + {Tamanho}) <= 124 then 0 else if ({Força} + {Tamanho}) <= 164 then 1 else if ({Força} + {Tamanho}) <= 204 then 2 else 2 + ceil(({Força} + {Tamanho} - 204) / 80)',
+      boxOnly: true,
+      boxMode: 'number',
+      boxCols: 4,
+    },
+    {
+      id: id('coc7_occp'),
+      type: 'attribute',
+      section: 'Vitalidade & Derivados',
+      label: 'Pontos Ocupacionais',
+      value: 260,
+      valueFormula: '{Educação} * 4',
+      derivedHint: 'EDU × 4',
+      boxOnly: true,
+      boxMode: 'number',
+      boxCols: 4,
+    },
+    {
+      id: id('coc7_intp'),
+      type: 'attribute',
+      section: 'Vitalidade & Derivados',
+      label: 'Pontos Interesse Pessoal',
+      value: 130,
+      valueFormula: '{Inteligência} * 2',
+      derivedHint: 'INT × 2',
+      boxOnly: true,
+      boxMode: 'number',
+      boxCols: 4,
+    },
+  ];
+
+  // --- Atributos 0-100 (8) ---
+  for (const attr of COC7E_ATTRS) {
+    blocks.push({
+      id: id('coc7_attr'),
+      type: 'attribute',
+      section: 'Atributos',
+      label: attr.sheetLabel,
+      vttRole: attr.id === 'des' ? 'initiative' : undefined,
+      value: attr.defaultValue,
+      diceType: '1d100',
+      formula: `1d100 <= {${attr.sheetLabel}}`,
+      boxOnly: true,
+      boxMode: 'number',
+      boxCols: 4,
+      boxBorderColor: '#059669',
+    });
+  }
+
+  // --- 53 Perícias Oficiais 7ª Edição (marcáveis para Fase de Desenvolvimento) ---
+  for (const sk of COC7E_SKILLS) {
+    const tagParts: string[] = [];
+    if (sk.baseType === 'half_des') tagParts.push('DES/2');
+    else if (sk.baseType === 'edu') tagParts.push('EDU');
+    else tagParts.push(`Base ${sk.base}%`);
+    if (sk.era === 'moderna') tagParts.push('Moderna');
+    if (!sk.canDevelop) tagParts.push('Fixa');
+
+    blocks.push({
+      id: id('coc7_sk'),
+      type: 'attribute',
+      section: 'Perícias',
+      label: sk.name,
+      value: sk.base,
+      bonus: 0,
+      marked: false,
+      attrTag: tagParts.join(' · '),
+      diceType: '1d100',
+      valueFormula:
+        sk.baseType === 'half_des'
+          ? 'floor({Destreza} / 2) + {outros}'
+          : sk.baseType === 'edu'
+            ? '{Educação} + {outros}'
+            : undefined,
+      formula: `1d100 <= {${sk.name}}`,
+    });
+  }
+
+  // --- Combate, Finanças, Equipamento & Antecedentes (5) ---
+  blocks.push(
+    {
+      id: id('coc7_weapons'),
+      type: 'table',
+      section: 'Combate & Equipamentos',
+      label: 'Armas & Combate',
+      tableHeaders: ['Arma', 'Perícia %', 'Ataque', 'Dano', 'Alcance / Mun.'],
+      tableRows: [
+        ['Desarmado (Briga)', '25', '1d100 <= {Lutar (Briga)}', '1d3 + {Dano Extra (DX)}', 'Toque · 1/rod.'],
+        ['Revólver .38', '20', '1d100 <= {Armas de Fogo (Pistolas)}', '1d10', '15m · 6/6'],
+      ],
+    },
+    {
+      id: id('coc7_fin'),
+      type: 'table',
+      section: 'Combate & Equipamentos',
+      label: 'Finanças & Padrão de Vida',
+      tableHeaders: ['Categoria', 'Valor'],
+      tableRows: [
+        ['Padrão de Vida', 'Pobretão'],
+        ['Nível de Gastos Diários', '$0,50'],
+        ['Dinheiro Disponível', '$0,50'],
+        ['Patrimônio Total', '$0'],
+      ],
+    },
+    {
+      id: id('coc7_gear'),
+      type: 'text',
+      section: 'Combate & Equipamentos',
+      label: 'Equipamento & Posses',
+      text: '',
+    },
+    {
+      id: id('coc7_summary'),
+      type: 'text',
+      section: 'Combate & Equipamentos',
+      label: 'Ocupação, Idade & Desenvolvimento',
+      text: 'Clique em "Construtor CoC 7e" no topo para escolher Ocupação (1920s/Moderna), rolar atributos, aplicar modificadores de idade e executar a Fase de Desenvolvimento.',
+    },
+    {
+      id: id('coc7_bio'),
+      type: 'text',
+      section: 'Combate & Equipamentos',
+      label: 'Antecedentes & Mitologia',
+      text: 'Ideologia / Crenças:\nPessoas Significativas:\nLocais Importantes:\nPertences Queridos:\nCaracterísticas:\n\nTomos, Feitiços & Artefatos do Mythos:\n',
     }
   );
 
@@ -1435,18 +1747,42 @@ function buildCyberpunkRedBlocks(): SheetBlock[] {
       id: id('cp_role_ab'),
       type: 'attribute',
       section: 'Identidade',
-      label: 'Role Ability + Rank',
-      text: 'Combat Awareness 4',
+      label: 'Role Ability',
+      text: 'Combat Awareness',
       boxOnly: true,
       boxMode: 'text',
       boxCols: 3,
+    },
+    {
+      id: id('cp_role_rank'),
+      type: 'attribute',
+      section: 'Identidade',
+      label: 'Role Rank',
+      value: 4,
+      diceType: '1d10',
+      formula: '1d10 + {Role Rank}',
+      boxOnly: true,
+      boxMode: 'number',
+      boxCols: 4,
+      boxBorderColor: '#ef4444',
+    },
+    {
+      id: id('cp_next_ip'),
+      type: 'attribute',
+      section: 'Identidade',
+      label: 'Custo IP Próx. Rank',
+      value: 300,
+      valueFormula: 'if {Role Rank} < 10 then (60 * ({Role Rank} + 1)) else 0',
+      boxOnly: true,
+      boxMode: 'number',
+      boxCols: 4,
     },
     {
       id: id('cp_eb'),
       type: 'attribute',
       section: 'Identidade',
       label: 'Eurobucks (eb)',
-      value: 0,
+      value: 2550,
       boxOnly: true,
       boxMode: 'number',
       boxCols: 4,
@@ -1970,6 +2306,9 @@ export function buildOfficialSystemSheet(systemId: OfficialSystemId): {
     case 'tormenta20_jda':
       blocks = buildTormenta20JdABlocks();
       break;
+    case 'coc_7e_ptbr':
+      blocks = buildCoC7ePtBrBlocks();
+      break;
     case 'coc_1920s_6e':
       blocks = buildCoC6e1920sBlocks();
       break;
@@ -1985,7 +2324,7 @@ export function buildOfficialSystemSheet(systemId: OfficialSystemId): {
 
 /**
  * Detects which official RPG system template (or 'custom') an active sheet belongs to,
- * powering system-aware quick weapon/spell/cyberware/armor creators.
+ * powering system-aware quick weapon/spell/cyberware/armor creators and automated builders.
  */
 export function detectOfficialSystemId(
   templateId?: string,
@@ -1996,11 +2335,6 @@ export function detectOfficialSystemId(
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
 
-  if (key.includes('cyberpunk') || key.includes('cp red')) return 'cyberpunk_red';
-  if (key.includes('tormenta') || key.includes('t20')) return 'tormenta20_jda';
-  if (key.includes('cthulhu') || key.includes('coc')) return 'coc_1920s_6e';
-  if (key.includes('d&d') || key.includes('dnd') || key.includes('5e')) return 'dnd5e_2024';
-
   const labels = new Set(
     blocks.map((b) =>
       b.label
@@ -2009,8 +2343,39 @@ export function detectOfficialSystemId(
         .replace(/[\u0300-\u036f]/g, '')
     )
   );
+
+  if (key.includes('cyberpunk') || key.includes('cp red')) return 'cyberpunk_red';
+  if (key.includes('tormenta') || key.includes('t20')) return 'tormenta20_jda';
+  if (
+    key.includes('coc_7e') ||
+    key.includes('7a ed') ||
+    key.includes('7e') ||
+    key.includes('chamado de cthulhu')
+  ) {
+    return 'coc_7e_ptbr';
+  }
+  if (key.includes('cthulhu') || key.includes('coc')) {
+    if (
+      labels.has('taxa de movimento (mov)') ||
+      labels.has('pontos ocupacionais') ||
+      labels.has('dano extra (dx)')
+    ) {
+      return 'coc_7e_ptbr';
+    }
+    return 'coc_1920s_6e';
+  }
+  if (key.includes('d&d') || key.includes('dnd') || key.includes('5e')) return 'dnd5e_2024';
+
   if (labels.has('eurobucks (eb)') || labels.has('death save') || labels.has('emp atual')) {
     return 'cyberpunk_red';
+  }
+  if (
+    labels.has('taxa de movimento (mov)') ||
+    labels.has('pontos ocupacionais') ||
+    labels.has('dano extra (dx)') ||
+    labels.has('mythos de cthulhu')
+  ) {
+    return 'coc_7e_ptbr';
   }
   if (labels.has('cthulhu mythos (%)') || labels.has('sorte (luck)')) {
     return 'coc_1920s_6e';

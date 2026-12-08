@@ -338,11 +338,11 @@
     },
     "HomebrewRule": {
       "title": "HomebrewRule",
-      "description": "User-created or campaign-shared D&D 5e (2024) homebrew class, species, or background rule with level progression and bonuses.",
+      "description": "User-created or campaign-shared homebrew rules for D&D 5e (2024), Tormenta 20 (JdA), Call of Cthulhu 7e, and Cyberpunk RED.",
       "type": "object",
       "properties": {
-        "systemId": { "type": "string", "enum": ["dnd5e_2024"] },
-        "category": { "type": "string", "enum": ["class", "species", "background"] },
+        "systemId": { "type": "string", "enum": ["dnd5e_2024", "tormenta20_jda", "coc_7e_ptbr", "cyberpunk_red"] },
+        "category": { "type": "string", "enum": ["class", "species", "background", "occupation", "role"] },
         "name": { "type": "string", "minLength": 1, "maxLength": 100 },
         "scope": { "type": "string", "enum": ["personal", "campaign"] },
         "campaignId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },

@@ -86,6 +86,15 @@ function sanitizeTemplateBlock(raw: unknown, idx: number): SheetBlock | null {
     if (typeof b.dndBuildJson === 'string' && b.dndBuildJson.trim()) {
       clean.dndBuildJson = b.dndBuildJson.slice(0, 4000);
     }
+    if (typeof b.t20BuildJson === 'string' && b.t20BuildJson.trim()) {
+      clean.t20BuildJson = b.t20BuildJson.slice(0, 4000);
+    }
+    if (typeof b.coc7eBuildJson === 'string' && b.coc7eBuildJson.trim()) {
+      clean.coc7eBuildJson = b.coc7eBuildJson.slice(0, 4000);
+    }
+    if (typeof b.cpRedBuildJson === 'string' && b.cpRedBuildJson.trim()) {
+      clean.cpRedBuildJson = b.cpRedBuildJson.slice(0, 4000);
+    }
     if (typeof b.marked === 'boolean') clean.marked = b.marked;
     if (typeof b.attrTag === 'string' && b.attrTag.trim()) {
       clean.attrTag = b.attrTag.trim().slice(0, 32);

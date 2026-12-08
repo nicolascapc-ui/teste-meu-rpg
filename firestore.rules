@@ -295,8 +295,8 @@ service cloud.firestore {
     function isValidPersonalHomebrewRule(data, userId) {
       return data.keys().hasAll(['systemId', 'category', 'name', 'scope', 'creatorUid', 'creatorName', 'payloadJson', 'updatedAtMs', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['systemId', 'category', 'name', 'scope', 'creatorUid', 'creatorName', 'payloadJson', 'updatedAtMs', 'createdAt', 'updatedAt']) &&
-        data.systemId in ['dnd5e_2024'] &&
-        data.category in ['class', 'species', 'background'] &&
+        data.systemId in ['dnd5e_2024', 'tormenta20_jda', 'coc_7e_ptbr', 'cyberpunk_red'] &&
+        data.category in ['class', 'species', 'background', 'occupation', 'role'] &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
         data.scope == 'personal' &&
         isValidId(data.creatorUid) && data.creatorUid == userId &&
@@ -310,8 +310,8 @@ service cloud.firestore {
     function isValidCampaignHomebrewRule(data, campaignId) {
       return data.keys().hasAll(['systemId', 'category', 'name', 'scope', 'campaignId', 'gmUid', 'creatorUid', 'creatorName', 'payloadJson', 'updatedAtMs', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['systemId', 'category', 'name', 'scope', 'campaignId', 'gmUid', 'creatorUid', 'creatorName', 'payloadJson', 'updatedAtMs', 'createdAt', 'updatedAt']) &&
-        data.systemId in ['dnd5e_2024'] &&
-        data.category in ['class', 'species', 'background'] &&
+        data.systemId in ['dnd5e_2024', 'tormenta20_jda', 'coc_7e_ptbr', 'cyberpunk_red'] &&
+        data.category in ['class', 'species', 'background', 'occupation', 'role'] &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
         data.scope == 'campaign' &&
         isValidId(data.campaignId) && data.campaignId == campaignId &&

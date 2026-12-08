@@ -316,6 +316,12 @@ export interface SheetBlock {
   boxBorderColor?: string;
   /** Compact serialized D&D 5e (2024) build state for automatic level-ups and reversible origin bonuses */
   dndBuildJson?: string;
+  /** Compact serialized Tormenta 20 (JdA) build state for automatic level-ups and reversible race/origin/class bonuses */
+  t20BuildJson?: string;
+  /** Compact serialized Call of Cthulhu 7e build state for occupation, age modifiers, finances, and development phase */
+  coc7eBuildJson?: string;
+  /** Compact serialized Cyberpunk RED v2 build state for role, rank progression, Nomad Moto bonuses, and lifepath */
+  cpRedBuildJson?: string;
 }
 
 export type SheetVisibility = 'private' | 'public' | 'gm_hidden' | 'claimable';
