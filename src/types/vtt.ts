@@ -314,6 +314,8 @@ export interface SheetBlock {
   boxCols?: 1 | 2 | 3 | 4;
   /** Custom selectable border color for the minimalist variable box */
   boxBorderColor?: string;
+  /** Compact serialized D&D 5e (2024) build state for automatic level-ups and reversible origin bonuses */
+  dndBuildJson?: string;
 }
 
 export type SheetVisibility = 'private' | 'public' | 'gm_hidden' | 'claimable';

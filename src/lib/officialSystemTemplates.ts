@@ -23,11 +23,15 @@ export const OFFICIAL_SYSTEM_TEMPLATES: OfficialSystemTemplateMeta[] = [
     id: 'dnd5e_2024',
     name: 'D&D 5e (Regras 2024)',
     shortName: 'D&D 5e (2024)',
-    editionLabel: 'd20 · Regras 2024',
+    editionLabel: 'd20 · Regras 2024 v2',
     description:
-      'Atributos com modificadores automáticos, proficiência por nível, 6 salvaguardas, 18 perícias, conjuração, espaços de magia com contadores e moedas.',
+      'Automação completa 2024: 12 classes com level up 1–20, 10 espécies, 16 origens (+2/+1), espaços de magia automáticos, PV por dado de vida e criador Homebrew.',
     baseDie: '1d20',
-    highlights: ['Modificadores & Proficiência automáticos', '18 Perícias + Percepção Passiva', 'Magias 1º–9º círculo com contadores'],
+    highlights: [
+      '12 Classes, 10 Espécies & 16 Origens (2024)',
+      'Level Up 1–20 automático (PV, Magias & Traços)',
+      'Criador Homebrew integrado para Classe/Espécie/Origem',
+    ],
     accentColor: '#b91c1c',
   },
   {
@@ -191,6 +195,17 @@ function buildDnD5e2024Blocks(): SheetBlock[] {
       current: 10,
       max: 10,
       barColor: '#dc2626',
+    },
+    {
+      id: id('dnd_hp_bonus'),
+      type: 'attribute',
+      section: 'Vitalidade & Combate',
+      label: 'Bônus PV/Nível',
+      value: 0,
+      boxOnly: true,
+      boxMode: 'number',
+      boxCols: 4,
+      boxBorderColor: '#dc2626',
     },
     {
       id: id('dnd_thp'),

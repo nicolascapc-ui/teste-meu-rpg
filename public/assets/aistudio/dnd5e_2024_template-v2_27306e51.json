@@ -1,0 +1,4338 @@
+{
+  "systemId": "dnd5e_2024",
+  "systemName": "D&D 5e (2024 Rules - Complete Automation)",
+  "version": "2.0.0",
+  "headerFields": [
+    {
+      "id": "name",
+      "label": "Name",
+      "type": "text",
+      "value": ""
+    },
+    {
+      "id": "species",
+      "label": "Species",
+      "type": "ruleSelect",
+      "source": "rules.species",
+      "value": ""
+    },
+    {
+      "id": "background",
+      "label": "Background",
+      "type": "ruleSelect",
+      "source": "rules.backgrounds",
+      "value": ""
+    },
+    {
+      "id": "class",
+      "label": "Class",
+      "type": "ruleSelect",
+      "source": "rules.classes",
+      "value": ""
+    },
+    {
+      "id": "subclass",
+      "label": "Subclass",
+      "type": "dependentSelect",
+      "dependsOn": "class",
+      "value": ""
+    },
+    {
+      "id": "level",
+      "label": "Level",
+      "type": "number",
+      "min": 1,
+      "max": 20,
+      "value": 1,
+      "triggersLevelUp": true
+    },
+    {
+      "id": "xp",
+      "label": "XP",
+      "type": "number",
+      "value": 0
+    },
+    {
+      "id": "alignment",
+      "label": "Alignment",
+      "type": "select",
+      "options": [
+        "Lawful Good",
+        "Neutral Good",
+        "Chaotic Good",
+        "Lawful Neutral",
+        "Neutral",
+        "Chaotic Neutral",
+        "Lawful Evil",
+        "Neutral Evil",
+        "Chaotic Evil"
+      ],
+      "value": ""
+    },
+    {
+      "id": "size",
+      "label": "Size",
+      "type": "select",
+      "options": [
+        "Small",
+        "Medium",
+        "Large"
+      ],
+      "value": "Medium"
+    }
+  ],
+  "derivedStats": [
+    {
+      "id": "proficiencyBonus",
+      "label": "Proficiency Bonus",
+      "formula": "Math.ceil(@level / 4) + 1",
+      "displayFormat": "+{value}"
+    },
+    {
+      "id": "passivePerception",
+      "label": "Passive Perception",
+      "formula": "10 + @skills.perception.total"
+    }
+  ],
+  "combatStats": {
+    "ac": {
+      "id": "ac",
+      "label": "Armor Class (AC)",
+      "type": "number",
+      "value": 10
+    },
+    "shield": {
+      "id": "shield",
+      "label": "Shield Equipped",
+      "type": "boolean",
+      "value": false
+    },
+    "initiative": {
+      "id": "initiative",
+      "label": "Initiative",
+      "formula": "@attributes.dex.mod",
+      "rollFormula": "1d20 + @initiative"
+    },
+    "speed": {
+      "id": "speed",
+      "label": "Speed",
+      "type": "text",
+      "value": "30 ft."
+    },
+    "heroicInspiration": {
+      "id": "heroicInspiration",
+      "label": "Heroic Inspiration",
+      "type": "boolean",
+      "value": false
+    },
+    "hp": {
+      "current": 10,
+      "max": 10,
+      "temp": 0,
+      "bonusPerLevel": 0,
+      "autoMaxFormula": "(@class.hitDie + @attributes.con.mod + @combatStats.hp.bonusPerLevel) + ((@level - 1) * (@class.hpPerLevelAverage + @attributes.con.mod + @combatStats.hp.bonusPerLevel))"
+    },
+    "hitDice": {
+      "spent": 0,
+      "max": "1d8"
+    },
+    "deathSaves": {
+      "successes": [
+        false,
+        false,
+        false
+      ],
+      "failures": [
+        false,
+        false,
+        false
+      ]
+    }
+  },
+  "attributes": [
+    {
+      "id": "str",
+      "name": "Strength",
+      "score": 10,
+      "modFormula": "Math.floor((@score - 10) / 2)",
+      "rollFormula": "1d20 + @mod",
+      "savingThrow": {
+        "proficient": false,
+        "formula": "@mod + (@proficient ? @proficiencyBonus : 0)",
+        "rollFormula": "1d20 + @total"
+      }
+    },
+    {
+      "id": "dex",
+      "name": "Dexterity",
+      "score": 10,
+      "modFormula": "Math.floor((@score - 10) / 2)",
+      "rollFormula": "1d20 + @mod",
+      "savingThrow": {
+        "proficient": false,
+        "formula": "@mod + (@proficient ? @proficiencyBonus : 0)",
+        "rollFormula": "1d20 + @total"
+      }
+    },
+    {
+      "id": "con",
+      "name": "Constitution",
+      "score": 10,
+      "modFormula": "Math.floor((@score - 10) / 2)",
+      "rollFormula": "1d20 + @mod",
+      "savingThrow": {
+        "proficient": false,
+        "formula": "@mod + (@proficient ? @proficiencyBonus : 0)",
+        "rollFormula": "1d20 + @total"
+      }
+    },
+    {
+      "id": "int",
+      "name": "Intelligence",
+      "score": 10,
+      "modFormula": "Math.floor((@score - 10) / 2)",
+      "rollFormula": "1d20 + @mod",
+      "savingThrow": {
+        "proficient": false,
+        "formula": "@mod + (@proficient ? @proficiencyBonus : 0)",
+        "rollFormula": "1d20 + @total"
+      }
+    },
+    {
+      "id": "wis",
+      "name": "Wisdom",
+      "score": 10,
+      "modFormula": "Math.floor((@score - 10) / 2)",
+      "rollFormula": "1d20 + @mod",
+      "savingThrow": {
+        "proficient": false,
+        "formula": "@mod + (@proficient ? @proficiencyBonus : 0)",
+        "rollFormula": "1d20 + @total"
+      }
+    },
+    {
+      "id": "cha",
+      "name": "Charisma",
+      "score": 10,
+      "modFormula": "Math.floor((@score - 10) / 2)",
+      "rollFormula": "1d20 + @mod",
+      "savingThrow": {
+        "proficient": false,
+        "formula": "@mod + (@proficient ? @proficiencyBonus : 0)",
+        "rollFormula": "1d20 + @total"
+      }
+    }
+  ],
+  "skills": [
+    {
+      "id": "acrobatics",
+      "name": "Acrobatics",
+      "attribute": "dex",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.dex.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "animal_handling",
+      "name": "Animal Handling",
+      "attribute": "wis",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.wis.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "arcana",
+      "name": "Arcana",
+      "attribute": "int",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.int.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "athletics",
+      "name": "Athletics",
+      "attribute": "str",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.str.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "deception",
+      "name": "Deception",
+      "attribute": "cha",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.cha.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "history",
+      "name": "History",
+      "attribute": "int",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.int.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "insight",
+      "name": "Insight",
+      "attribute": "wis",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.wis.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "intimidation",
+      "name": "Intimidation",
+      "attribute": "cha",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.cha.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "investigation",
+      "name": "Investigation",
+      "attribute": "int",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.int.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "medicine",
+      "name": "Medicine",
+      "attribute": "wis",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.wis.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "nature",
+      "name": "Nature",
+      "attribute": "int",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.int.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "perception",
+      "name": "Perception",
+      "attribute": "wis",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.wis.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "performance",
+      "name": "Performance",
+      "attribute": "cha",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.cha.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "persuasion",
+      "name": "Persuasion",
+      "attribute": "cha",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.cha.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "religion",
+      "name": "Religion",
+      "attribute": "int",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.int.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "sleight_of_hand",
+      "name": "Sleight of Hand",
+      "attribute": "dex",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.dex.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "stealth",
+      "name": "Stealth",
+      "attribute": "dex",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.dex.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    },
+    {
+      "id": "survival",
+      "name": "Survival",
+      "attribute": "wis",
+      "proficiencyLevel": 0,
+      "formula": "@attributes.wis.mod + (@proficiencyLevel * @proficiencyBonus)",
+      "rollFormula": "1d20 + @total"
+    }
+  ],
+  "proficienciesAndTraining": {
+    "armorTraining": {
+      "light": false,
+      "medium": false,
+      "heavy": false,
+      "shields": false
+    },
+    "weapons": [],
+    "tools": [],
+    "languages": [
+      "Common"
+    ]
+  },
+  "attacks": [
+    {
+      "name": "Unarmed Strike",
+      "attackBonusFormula": "@attributes.str.mod + @proficiencyBonus",
+      "attackRollFormula": "1d20 + @attackBonus",
+      "damageFormula": "1 + @attributes.str.mod",
+      "notes": "Bludgeoning"
+    }
+  ],
+  "features": {
+    "classFeatures": [],
+    "speciesTraits": [],
+    "feats": []
+  },
+  "spellcasting": {
+    "ability": "",
+    "modifierFormula": "@ability == 'int' ? @attributes.int.mod : (@ability == 'wis' ? @attributes.wis.mod : (@ability == 'cha' ? @attributes.cha.mod : 0))",
+    "saveDCFormula": "8 + @proficiencyBonus + @modifier",
+    "attackBonusFormula": "@proficiencyBonus + @modifier",
+    "attackRollFormula": "1d20 + @attackBonus",
+    "spellSlots": {
+      "1": {
+        "total": 0,
+        "expended": 0
+      },
+      "2": {
+        "total": 0,
+        "expended": 0
+      },
+      "3": {
+        "total": 0,
+        "expended": 0
+      },
+      "4": {
+        "total": 0,
+        "expended": 0
+      },
+      "5": {
+        "total": 0,
+        "expended": 0
+      },
+      "6": {
+        "total": 0,
+        "expended": 0
+      },
+      "7": {
+        "total": 0,
+        "expended": 0
+      },
+      "8": {
+        "total": 0,
+        "expended": 0
+      },
+      "9": {
+        "total": 0,
+        "expended": 0
+      }
+    },
+    "spells": []
+  },
+  "inventory": {
+    "coins": {
+      "cp": 0,
+      "sp": 0,
+      "ep": 0,
+      "gp": 0,
+      "pp": 0
+    },
+    "attunement": [
+      "",
+      "",
+      ""
+    ],
+    "items": []
+  },
+  "bio": {
+    "appearance": "",
+    "backstoryAndPersonality": ""
+  },
+  "rules": {
+    "species": [
+      {
+        "id": "aasimar",
+        "name": "Aasimar",
+        "sizeOptions": [
+          "Medium",
+          "Small"
+        ],
+        "speed": "30 ft.",
+        "effects": [
+          {
+            "target": "combatStats.speed",
+            "operation": "set",
+            "value": "30 ft."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Celestial Resistance: Resistance to Necrotic and Radiant damage."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Darkvision (60 ft.)"
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Healing Hands: Magic action to touch a creature and roll d4s equal to PB to restore HP (1/Long Rest)."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Light Bearer: You know the Light cantrip (Charisma)."
+          }
+        ],
+        "levelFeatures": {
+          "3": [
+            {
+              "target": "features.speciesTraits",
+              "operation": "addFeature",
+              "value": "Celestial Revelation: Bonus Action to transform for 1 min (Heavenly Wings, Inner Radiance, or Necrotic Shroud; 1/Long Rest)."
+            }
+          ]
+        }
+      },
+      {
+        "id": "dragonborn",
+        "name": "Dragonborn",
+        "sizeOptions": [
+          "Medium"
+        ],
+        "speed": "30 ft.",
+        "effects": [
+          {
+            "target": "headerFields.size",
+            "operation": "set",
+            "value": "Medium"
+          },
+          {
+            "target": "combatStats.speed",
+            "operation": "set",
+            "value": "30 ft."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Draconic Ancestry: Choose a dragon type for Breath Weapon and Damage Resistance."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Breath Weapon: Replace one attack to exhale destructive energy in a 15-ft. cone or 30-ft. line (PB uses/Long Rest)."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Damage Resistance: Resistance to the damage type of your Draconic Ancestry."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Darkvision (60 ft.)"
+          }
+        ],
+        "levelFeatures": {
+          "5": [
+            {
+              "target": "features.speciesTraits",
+              "operation": "addFeature",
+              "value": "Draconic Flight: Bonus Action to sprout spectral wings (Fly Speed = Speed for 10 min, 1/Long Rest)."
+            }
+          ]
+        }
+      },
+      {
+        "id": "dwarf",
+        "name": "Dwarf",
+        "sizeOptions": [
+          "Medium"
+        ],
+        "speed": "30 ft.",
+        "effects": [
+          {
+            "target": "headerFields.size",
+            "operation": "set",
+            "value": "Medium"
+          },
+          {
+            "target": "combatStats.speed",
+            "operation": "set",
+            "value": "30 ft."
+          },
+          {
+            "target": "combatStats.hp.bonusPerLevel",
+            "operation": "add",
+            "value": 1
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Darkvision (120 ft.)"
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Dwarven Resilience: Resistance to Poison damage and Advantage on saves to avoid or end the Poisoned condition."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Dwarven Toughness: HP maximum increases by 1 per level."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Stonecunning: Bonus Action to gain Tremorsense (60 ft.) on stone for 10 min (PB uses/Long Rest)."
+          }
+        ],
+        "levelFeatures": {}
+      },
+      {
+        "id": "elf",
+        "name": "Elf",
+        "sizeOptions": [
+          "Medium"
+        ],
+        "speed": "30 ft.",
+        "effects": [
+          {
+            "target": "headerFields.size",
+            "operation": "set",
+            "value": "Medium"
+          },
+          {
+            "target": "combatStats.speed",
+            "operation": "set",
+            "value": "30 ft."
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 1,
+            "options": [
+              "insight",
+              "perception",
+              "survival"
+            ],
+            "label": "Keen Senses"
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Darkvision (60 ft.)"
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Elven Lineage: Choose Drow (120 ft. Darkvision + Dancing Lights/Faerie Fire/Darkness), High Elf (Prestidigitation/Detect Magic/Misty Step), or Wood Elf (35 ft. Speed + Druidcraft/Longstrider/Pass without Trace)."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Fey Ancestry: Advantage on saves to avoid or end the Charmed condition."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Trance: Magic cannot put you to sleep; Long Rest takes 4 hours of meditation."
+          }
+        ],
+        "levelFeatures": {}
+      },
+      {
+        "id": "gnome",
+        "name": "Gnome",
+        "sizeOptions": [
+          "Small"
+        ],
+        "speed": "30 ft.",
+        "effects": [
+          {
+            "target": "headerFields.size",
+            "operation": "set",
+            "value": "Small"
+          },
+          {
+            "target": "combatStats.speed",
+            "operation": "set",
+            "value": "30 ft."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Darkvision (60 ft.)"
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Gnomish Cunning: Advantage on Intelligence, Wisdom, and Charisma saving throws."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Gnomish Lineage: Choose Forest Gnome (Minor Illusion + Speak with Animals) or Rock Gnome (Mending, Prestidigitation + clockwork devices)."
+          }
+        ],
+        "levelFeatures": {}
+      },
+      {
+        "id": "goliath",
+        "name": "Goliath",
+        "sizeOptions": [
+          "Medium"
+        ],
+        "speed": "35 ft.",
+        "effects": [
+          {
+            "target": "headerFields.size",
+            "operation": "set",
+            "value": "Medium"
+          },
+          {
+            "target": "combatStats.speed",
+            "operation": "set",
+            "value": "35 ft."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Giant Ancestry: Choose Cloud, Fire, Frost, Hill, Stone, or Storm giant boon (PB uses/Long Rest)."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Powerful Build: Advantage on saves to end Grappled; count as one size larger for carrying capacity."
+          }
+        ],
+        "levelFeatures": {
+          "5": [
+            {
+              "target": "features.speciesTraits",
+              "operation": "addFeature",
+              "value": "Large Form: Bonus Action to become Large for 10 min (Adv on STR checks, +10 ft. Speed; 1/Long Rest)."
+            }
+          ]
+        }
+      },
+      {
+        "id": "halfling",
+        "name": "Halfling",
+        "sizeOptions": [
+          "Small"
+        ],
+        "speed": "30 ft.",
+        "effects": [
+          {
+            "target": "headerFields.size",
+            "operation": "set",
+            "value": "Small"
+          },
+          {
+            "target": "combatStats.speed",
+            "operation": "set",
+            "value": "30 ft."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Brave: Advantage on saves to avoid or end the Frightened condition."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Halfling Nimbleness: Move through the space of any creature one size larger than you."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Luck: Reroll a natural 1 on a D20 Test (must use new roll)."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Naturally Stealthy: Can take the Hide action even when obscured only by a creature at least one size larger."
+          }
+        ],
+        "levelFeatures": {}
+      },
+      {
+        "id": "human",
+        "name": "Human",
+        "sizeOptions": [
+          "Medium",
+          "Small"
+        ],
+        "speed": "30 ft.",
+        "effects": [
+          {
+            "target": "combatStats.speed",
+            "operation": "set",
+            "value": "30 ft."
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 1,
+            "options": "ANY",
+            "label": "Skillful (1 Skill of Choice)"
+          },
+          {
+            "target": "features.feats",
+            "operation": "choice",
+            "choiceType": "originFeat",
+            "count": 1,
+            "label": "Versatile (1 Origin Feat of Choice)"
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Resourceful: Gain Heroic Inspiration whenever you finish a Long Rest."
+          }
+        ],
+        "levelFeatures": {}
+      },
+      {
+        "id": "orc",
+        "name": "Orc",
+        "sizeOptions": [
+          "Medium"
+        ],
+        "speed": "30 ft.",
+        "effects": [
+          {
+            "target": "headerFields.size",
+            "operation": "set",
+            "value": "Medium"
+          },
+          {
+            "target": "combatStats.speed",
+            "operation": "set",
+            "value": "30 ft."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Adrenaline Rush: Bonus Action Dash + gain Temp HP equal to PB (PB uses/Short or Long Rest)."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Darkvision (120 ft.)"
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Powerful Build: Count as one size larger for carrying capacity."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Relentless Endurance: Drop to 1 HP instead of 0 HP (1/Long Rest)."
+          }
+        ],
+        "levelFeatures": {}
+      },
+      {
+        "id": "tiefling",
+        "name": "Tiefling",
+        "sizeOptions": [
+          "Medium",
+          "Small"
+        ],
+        "speed": "30 ft.",
+        "effects": [
+          {
+            "target": "combatStats.speed",
+            "operation": "set",
+            "value": "30 ft."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Darkvision (60 ft.)"
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Fiendish Legacy: Choose Abyssal (Poison res + Poison Spray/Ray of Sickness/Hold Person), Chthonic (Necrotic res + Chill Touch/False Life/Ray of Enfeeblement), or Infernal (Fire res + Fire Bolt/Hellish Rebuke/Darkness)."
+          },
+          {
+            "target": "features.speciesTraits",
+            "operation": "addFeature",
+            "value": "Otherworldly Presence: You know the Thaumaturgy cantrip."
+          }
+        ],
+        "levelFeatures": {}
+      }
+    ],
+    "backgrounds": [
+      {
+        "id": "acolyte",
+        "name": "Acolyte",
+        "abilityOptions": [
+          "int",
+          "wis",
+          "cha"
+        ],
+        "originFeat": "Magic Initiate (Cleric)",
+        "effects": [
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "abilityBonus2024",
+            "options": [
+              "int",
+              "wis",
+              "cha"
+            ],
+            "rules": "Distribute +2/+1 or +1/+1/+1 among the listed abilities."
+          },
+          {
+            "target": "skills.insight.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "skills.religion.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "proficienciesAndTraining.tools",
+            "operation": "addFeature",
+            "value": "Calligrapher's Supplies"
+          },
+          {
+            "target": "features.feats",
+            "operation": "addFeature",
+            "value": "Origin Feat: Magic Initiate (Cleric)"
+          }
+        ]
+      },
+      {
+        "id": "artisan",
+        "name": "Artisan",
+        "abilityOptions": [
+          "str",
+          "dex",
+          "int"
+        ],
+        "originFeat": "Crafter",
+        "effects": [
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "abilityBonus2024",
+            "options": [
+              "str",
+              "dex",
+              "int"
+            ],
+            "rules": "Distribute +2/+1 or +1/+1/+1 among the listed abilities."
+          },
+          {
+            "target": "skills.investigation.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "skills.persuasion.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "proficienciesAndTraining.tools",
+            "operation": "addFeature",
+            "value": "Artisan's Tools (1 of choice)"
+          },
+          {
+            "target": "features.feats",
+            "operation": "addFeature",
+            "value": "Origin Feat: Crafter"
+          }
+        ]
+      },
+      {
+        "id": "charlatan",
+        "name": "Charlatan",
+        "abilityOptions": [
+          "dex",
+          "con",
+          "cha"
+        ],
+        "originFeat": "Skilled",
+        "effects": [
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "abilityBonus2024",
+            "options": [
+              "dex",
+              "con",
+              "cha"
+            ],
+            "rules": "Distribute +2/+1 or +1/+1/+1 among the listed abilities."
+          },
+          {
+            "target": "skills.deception.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "skills.sleight_of_hand.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "proficienciesAndTraining.tools",
+            "operation": "addFeature",
+            "value": "Forgery Kit"
+          },
+          {
+            "target": "features.feats",
+            "operation": "addFeature",
+            "value": "Origin Feat: Skilled"
+          }
+        ]
+      },
+      {
+        "id": "criminal",
+        "name": "Criminal",
+        "abilityOptions": [
+          "dex",
+          "con",
+          "int"
+        ],
+        "originFeat": "Alert",
+        "effects": [
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "abilityBonus2024",
+            "options": [
+              "dex",
+              "con",
+              "int"
+            ],
+            "rules": "Distribute +2/+1 or +1/+1/+1 among the listed abilities."
+          },
+          {
+            "target": "skills.sleight_of_hand.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "skills.stealth.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "proficienciesAndTraining.tools",
+            "operation": "addFeature",
+            "value": "Thieves' Tools"
+          },
+          {
+            "target": "features.feats",
+            "operation": "addFeature",
+            "value": "Origin Feat: Alert"
+          }
+        ]
+      },
+      {
+        "id": "entertainer",
+        "name": "Entertainer",
+        "abilityOptions": [
+          "str",
+          "dex",
+          "cha"
+        ],
+        "originFeat": "Musician",
+        "effects": [
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "abilityBonus2024",
+            "options": [
+              "str",
+              "dex",
+              "cha"
+            ],
+            "rules": "Distribute +2/+1 or +1/+1/+1 among the listed abilities."
+          },
+          {
+            "target": "skills.acrobatics.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "skills.performance.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "proficienciesAndTraining.tools",
+            "operation": "addFeature",
+            "value": "Musical Instrument (1 of choice)"
+          },
+          {
+            "target": "features.feats",
+            "operation": "addFeature",
+            "value": "Origin Feat: Musician"
+          }
+        ]
+      },
+      {
+        "id": "farmer",
+        "name": "Farmer",
+        "abilityOptions": [
+          "str",
+          "con",
+          "wis"
+        ],
+        "originFeat": "Tough",
+        "effects": [
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "abilityBonus2024",
+            "options": [
+              "str",
+              "con",
+              "wis"
+            ],
+            "rules": "Distribute +2/+1 or +1/+1/+1 among the listed abilities."
+          },
+          {
+            "target": "skills.animal_handling.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "skills.nature.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "proficienciesAndTraining.tools",
+            "operation": "addFeature",
+            "value": "Carpenter's Tools"
+          },
+          {
+            "target": "features.feats",
+            "operation": "addFeature",
+            "value": "Origin Feat: Tough"
+          }
+        ]
+      },
+      {
+        "id": "guard",
+        "name": "Guard",
+        "abilityOptions": [
+          "str",
+          "int",
+          "wis"
+        ],
+        "originFeat": "Alert",
+        "effects": [
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "abilityBonus2024",
+            "options": [
+              "str",
+              "int",
+              "wis"
+            ],
+            "rules": "Distribute +2/+1 or +1/+1/+1 among the listed abilities."
+          },
+          {
+            "target": "skills.athletics.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "skills.perception.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "proficienciesAndTraining.tools",
+            "operation": "addFeature",
+            "value": "Gaming Set (1 of choice)"
+          },
+          {
+            "target": "features.feats",
+            "operation": "addFeature",
+            "value": "Origin Feat: Alert"
+          }
+        ]
+      },
+      {
+        "id": "guide",
+        "name": "Guide",
+        "abilityOptions": [
+          "dex",
+          "con",
+          "wis"
+        ],
+        "originFeat": "Magic Initiate (Druid)",
+        "effects": [
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "abilityBonus2024",
+            "options": [
+              "dex",
+              "con",
+              "wis"
+            ],
+            "rules": "Distribute +2/+1 or +1/+1/+1 among the listed abilities."
+          },
+          {
+            "target": "skills.stealth.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "skills.survival.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "proficienciesAndTraining.tools",
+            "operation": "addFeature",
+            "value": "Cartographer's Tools"
+          },
+          {
+            "target": "features.feats",
+            "operation": "addFeature",
+            "value": "Origin Feat: Magic Initiate (Druid)"
+          }
+        ]
+      },
+      {
+        "id": "hermit",
+        "name": "Hermit",
+        "abilityOptions": [
+          "con",
+          "wis",
+          "cha"
+        ],
+        "originFeat": "Healer",
+        "effects": [
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "abilityBonus2024",
+            "options": [
+              "con",
+              "wis",
+              "cha"
+            ],
+            "rules": "Distribute +2/+1 or +1/+1/+1 among the listed abilities."
+          },
+          {
+            "target": "skills.medicine.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "skills.religion.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "proficienciesAndTraining.tools",
+            "operation": "addFeature",
+            "value": "Herbalism Kit"
+          },
+          {
+            "target": "features.feats",
+            "operation": "addFeature",
+            "value": "Origin Feat: Healer"
+          }
+        ]
+      },
+      {
+        "id": "merchant",
+        "name": "Merchant",
+        "abilityOptions": [
+          "con",
+          "int",
+          "cha"
+        ],
+        "originFeat": "Lucky",
+        "effects": [
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "abilityBonus2024",
+            "options": [
+              "con",
+              "int",
+              "cha"
+            ],
+            "rules": "Distribute +2/+1 or +1/+1/+1 among the listed abilities."
+          },
+          {
+            "target": "skills.animal_handling.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "skills.persuasion.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "proficienciesAndTraining.tools",
+            "operation": "addFeature",
+            "value": "Navigator's Tools"
+          },
+          {
+            "target": "features.feats",
+            "operation": "addFeature",
+            "value": "Origin Feat: Lucky"
+          }
+        ]
+      },
+      {
+        "id": "noble",
+        "name": "Noble",
+        "abilityOptions": [
+          "str",
+          "int",
+          "cha"
+        ],
+        "originFeat": "Skilled",
+        "effects": [
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "abilityBonus2024",
+            "options": [
+              "str",
+              "int",
+              "cha"
+            ],
+            "rules": "Distribute +2/+1 or +1/+1/+1 among the listed abilities."
+          },
+          {
+            "target": "skills.history.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "skills.persuasion.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "proficienciesAndTraining.tools",
+            "operation": "addFeature",
+            "value": "Gaming Set (1 of choice)"
+          },
+          {
+            "target": "features.feats",
+            "operation": "addFeature",
+            "value": "Origin Feat: Skilled"
+          }
+        ]
+      },
+      {
+        "id": "sage",
+        "name": "Sage",
+        "abilityOptions": [
+          "con",
+          "int",
+          "wis"
+        ],
+        "originFeat": "Magic Initiate (Wizard)",
+        "effects": [
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "abilityBonus2024",
+            "options": [
+              "con",
+              "int",
+              "wis"
+            ],
+            "rules": "Distribute +2/+1 or +1/+1/+1 among the listed abilities."
+          },
+          {
+            "target": "skills.arcana.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "skills.history.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "proficienciesAndTraining.tools",
+            "operation": "addFeature",
+            "value": "Calligrapher's Supplies"
+          },
+          {
+            "target": "features.feats",
+            "operation": "addFeature",
+            "value": "Origin Feat: Magic Initiate (Wizard)"
+          }
+        ]
+      },
+      {
+        "id": "sailor",
+        "name": "Sailor",
+        "abilityOptions": [
+          "str",
+          "dex",
+          "wis"
+        ],
+        "originFeat": "Tavern Brawler",
+        "effects": [
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "abilityBonus2024",
+            "options": [
+              "str",
+              "dex",
+              "wis"
+            ],
+            "rules": "Distribute +2/+1 or +1/+1/+1 among the listed abilities."
+          },
+          {
+            "target": "skills.acrobatics.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "skills.perception.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "proficienciesAndTraining.tools",
+            "operation": "addFeature",
+            "value": "Navigator's Tools"
+          },
+          {
+            "target": "features.feats",
+            "operation": "addFeature",
+            "value": "Origin Feat: Tavern Brawler"
+          }
+        ]
+      },
+      {
+        "id": "scribe",
+        "name": "Scribe",
+        "abilityOptions": [
+          "dex",
+          "int",
+          "wis"
+        ],
+        "originFeat": "Skilled",
+        "effects": [
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "abilityBonus2024",
+            "options": [
+              "dex",
+              "int",
+              "wis"
+            ],
+            "rules": "Distribute +2/+1 or +1/+1/+1 among the listed abilities."
+          },
+          {
+            "target": "skills.investigation.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "skills.perception.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "proficienciesAndTraining.tools",
+            "operation": "addFeature",
+            "value": "Calligrapher's Supplies"
+          },
+          {
+            "target": "features.feats",
+            "operation": "addFeature",
+            "value": "Origin Feat: Skilled"
+          }
+        ]
+      },
+      {
+        "id": "soldier",
+        "name": "Soldier",
+        "abilityOptions": [
+          "str",
+          "dex",
+          "con"
+        ],
+        "originFeat": "Savage Attacker",
+        "effects": [
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "abilityBonus2024",
+            "options": [
+              "str",
+              "dex",
+              "con"
+            ],
+            "rules": "Distribute +2/+1 or +1/+1/+1 among the listed abilities."
+          },
+          {
+            "target": "skills.athletics.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "skills.intimidation.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "proficienciesAndTraining.tools",
+            "operation": "addFeature",
+            "value": "Gaming Set (1 of choice)"
+          },
+          {
+            "target": "features.feats",
+            "operation": "addFeature",
+            "value": "Origin Feat: Savage Attacker"
+          }
+        ]
+      },
+      {
+        "id": "wayfarer",
+        "name": "Wayfarer",
+        "abilityOptions": [
+          "dex",
+          "wis",
+          "cha"
+        ],
+        "originFeat": "Lucky",
+        "effects": [
+          {
+            "target": "attributes",
+            "operation": "choice",
+            "choiceType": "abilityBonus2024",
+            "options": [
+              "dex",
+              "wis",
+              "cha"
+            ],
+            "rules": "Distribute +2/+1 or +1/+1/+1 among the listed abilities."
+          },
+          {
+            "target": "skills.insight.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "skills.stealth.proficiencyLevel",
+            "operation": "set",
+            "value": 1
+          },
+          {
+            "target": "proficienciesAndTraining.tools",
+            "operation": "addFeature",
+            "value": "Thieves' Tools"
+          },
+          {
+            "target": "features.feats",
+            "operation": "addFeature",
+            "value": "Origin Feat: Lucky"
+          }
+        ]
+      }
+    ],
+    "classes": [
+      {
+        "id": "barbarian",
+        "name": "Barbarian",
+        "hitDie": 12,
+        "hpAtLevel1Formula": "12 + @attributes.con.mod",
+        "hpPerLevelAverage": 7,
+        "primaryAbility": [
+          "str"
+        ],
+        "savingThrows": [
+          "str",
+          "con"
+        ],
+        "armorTraining": {
+          "light": true,
+          "medium": true,
+          "heavy": false,
+          "shields": true
+        },
+        "weaponProficiencies": "Simple weapons, Martial weapons",
+        "skillChoices": {
+          "count": 2,
+          "options": [
+            "animal_handling",
+            "athletics",
+            "intimidation",
+            "nature",
+            "perception",
+            "survival"
+          ]
+        },
+        "spellcasting": null,
+        "subclasses": [
+          "Path of the Berserker",
+          "Path of the Wild Heart",
+          "Path of the World Tree",
+          "Path of the Zealot"
+        ],
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Rage (2/LR, +2 dmg)",
+              "Unarmored Defense (10 + DEX + CON)",
+              "Weapon Mastery (2)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Danger Sense",
+              "Reckless Attack"
+            ]
+          },
+          "3": {
+            "features": [
+              "Barbarian Subclass",
+              "Primal Knowledge",
+              "Rage (3/LR)"
+            ]
+          },
+          "4": {
+            "features": [
+              "Ability Score Improvement",
+              "Weapon Mastery (3)"
+            ]
+          },
+          "5": {
+            "features": [
+              "Extra Attack",
+              "Fast Movement (+10 ft.)"
+            ]
+          },
+          "6": {
+            "features": [
+              "Subclass Feature",
+              "Rage (4/LR)"
+            ]
+          },
+          "7": {
+            "features": [
+              "Feral Instinct",
+              "Instinctive Pounce"
+            ]
+          },
+          "8": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "9": {
+            "features": [
+              "Brutal Strike",
+              "Rage (+3 dmg)"
+            ]
+          },
+          "10": {
+            "features": [
+              "Subclass Feature",
+              "Weapon Mastery (4)"
+            ]
+          },
+          "11": {
+            "features": [
+              "Relentless Rage"
+            ]
+          },
+          "12": {
+            "features": [
+              "Ability Score Improvement",
+              "Rage (5/LR)"
+            ]
+          },
+          "13": {
+            "features": [
+              "Improved Brutal Strike"
+            ]
+          },
+          "14": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "15": {
+            "features": [
+              "Persistent Rage"
+            ]
+          },
+          "16": {
+            "features": [
+              "Ability Score Improvement",
+              "Rage (+4 dmg)"
+            ]
+          },
+          "17": {
+            "features": [
+              "Improved Brutal Strike",
+              "Rage (6/LR)"
+            ]
+          },
+          "18": {
+            "features": [
+              "Indomitable Might"
+            ]
+          },
+          "19": {
+            "features": [
+              "Epic Boon"
+            ]
+          },
+          "20": {
+            "features": [
+              "Primal Champion (+4 STR, +4 CON, max 25)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "combatStats.hitDice.max",
+            "operation": "set",
+            "value": "@level d12"
+          },
+          {
+            "target": "proficienciesAndTraining.weapons",
+            "operation": "addFeature",
+            "value": "Simple weapons, Martial weapons"
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 2,
+            "options": [
+              "animal_handling",
+              "athletics",
+              "intimidation",
+              "nature",
+              "perception",
+              "survival"
+            ],
+            "label": "Barbarian Starting Skills"
+          },
+          {
+            "target": "attributes.str.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "attributes.con.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.light",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.medium",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.shields",
+            "operation": "set",
+            "value": true
+          }
+        ]
+      },
+      {
+        "id": "bard",
+        "name": "Bard",
+        "hitDie": 8,
+        "hpAtLevel1Formula": "8 + @attributes.con.mod",
+        "hpPerLevelAverage": 5,
+        "primaryAbility": [
+          "cha"
+        ],
+        "savingThrows": [
+          "dex",
+          "cha"
+        ],
+        "armorTraining": {
+          "light": true,
+          "medium": false,
+          "heavy": false,
+          "shields": false
+        },
+        "weaponProficiencies": "Simple weapons",
+        "skillChoices": {
+          "count": 3,
+          "options": "ANY"
+        },
+        "spellcasting": {
+          "ability": "cha",
+          "type": "full",
+          "slotsTable": "full_caster"
+        },
+        "subclasses": [
+          "College of Dance",
+          "College of Glamour",
+          "College of Lore",
+          "College of Valor"
+        ],
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Bardic Inspiration (d6)",
+              "Spellcasting"
+            ]
+          },
+          "2": {
+            "features": [
+              "Expertise (2 skills)",
+              "Jack of All Trades"
+            ]
+          },
+          "3": {
+            "features": [
+              "Bard Subclass"
+            ]
+          },
+          "4": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "5": {
+            "features": [
+              "Font of Inspiration",
+              "Bardic Inspiration (d8)"
+            ]
+          },
+          "6": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "7": {
+            "features": [
+              "Countercharm"
+            ]
+          },
+          "8": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "9": {
+            "features": [
+              "Expertise (2 more skills)"
+            ]
+          },
+          "10": {
+            "features": [
+              "Magical Secrets",
+              "Bardic Inspiration (d10)"
+            ]
+          },
+          "11": {
+            "features": [
+              "6th-Level Spell Slot"
+            ]
+          },
+          "12": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "13": {
+            "features": [
+              "7th-Level Spell Slot"
+            ]
+          },
+          "14": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "15": {
+            "features": [
+              "Bardic Inspiration (d12)"
+            ]
+          },
+          "16": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "17": {
+            "features": [
+              "9th-Level Spell Slot"
+            ]
+          },
+          "18": {
+            "features": [
+              "Superior Inspiration"
+            ]
+          },
+          "19": {
+            "features": [
+              "Epic Boon"
+            ]
+          },
+          "20": {
+            "features": [
+              "Words of Creation (Power Word Heal & Power Word Kill)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "combatStats.hitDice.max",
+            "operation": "set",
+            "value": "@level d8"
+          },
+          {
+            "target": "proficienciesAndTraining.weapons",
+            "operation": "addFeature",
+            "value": "Simple weapons"
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 3,
+            "options": "ANY",
+            "label": "Bard Starting Skills"
+          },
+          {
+            "target": "attributes.dex.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "attributes.cha.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.light",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "spellcasting.ability",
+            "operation": "set",
+            "value": "cha"
+          }
+        ]
+      },
+      {
+        "id": "cleric",
+        "name": "Cleric",
+        "hitDie": 8,
+        "hpAtLevel1Formula": "8 + @attributes.con.mod",
+        "hpPerLevelAverage": 5,
+        "primaryAbility": [
+          "wis"
+        ],
+        "savingThrows": [
+          "wis",
+          "cha"
+        ],
+        "armorTraining": {
+          "light": true,
+          "medium": true,
+          "heavy": false,
+          "shields": true
+        },
+        "weaponProficiencies": "Simple weapons",
+        "skillChoices": {
+          "count": 2,
+          "options": [
+            "history",
+            "insight",
+            "medicine",
+            "persuasion",
+            "religion"
+          ]
+        },
+        "spellcasting": {
+          "ability": "wis",
+          "type": "full",
+          "slotsTable": "full_caster"
+        },
+        "subclasses": [
+          "Life Domain",
+          "Light Domain",
+          "Trickery Domain",
+          "War Domain"
+        ],
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Spellcasting",
+              "Divine Order (Protector or Thaumaturge)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Channel Divinity (2/Rest)",
+              "Turn Undead",
+              "Divine Spark"
+            ]
+          },
+          "3": {
+            "features": [
+              "Cleric Subclass"
+            ]
+          },
+          "4": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "5": {
+            "features": [
+              "Sear Undead"
+            ]
+          },
+          "6": {
+            "features": [
+              "Subclass Feature",
+              "Channel Divinity (3/Rest)"
+            ]
+          },
+          "7": {
+            "features": [
+              "Blessed Strikes (Divine Strike or Potent Spellcasting)"
+            ]
+          },
+          "8": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "9": {
+            "features": [
+              "5th-Level Spell Slot"
+            ]
+          },
+          "10": {
+            "features": [
+              "Divine Intervention"
+            ]
+          },
+          "11": {
+            "features": [
+              "6th-Level Spell Slot"
+            ]
+          },
+          "12": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "13": {
+            "features": [
+              "7th-Level Spell Slot"
+            ]
+          },
+          "14": {
+            "features": [
+              "Improved Blessed Strikes"
+            ]
+          },
+          "15": {
+            "features": [
+              "8th-Level Spell Slot"
+            ]
+          },
+          "16": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "17": {
+            "features": [
+              "Subclass Feature",
+              "9th-Level Spell Slot"
+            ]
+          },
+          "18": {
+            "features": [
+              "Channel Divinity (4/Rest)"
+            ]
+          },
+          "19": {
+            "features": [
+              "Epic Boon"
+            ]
+          },
+          "20": {
+            "features": [
+              "Greater Divine Intervention"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "combatStats.hitDice.max",
+            "operation": "set",
+            "value": "@level d8"
+          },
+          {
+            "target": "proficienciesAndTraining.weapons",
+            "operation": "addFeature",
+            "value": "Simple weapons"
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 2,
+            "options": [
+              "history",
+              "insight",
+              "medicine",
+              "persuasion",
+              "religion"
+            ],
+            "label": "Cleric Starting Skills"
+          },
+          {
+            "target": "attributes.wis.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "attributes.cha.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.light",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.medium",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.shields",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "spellcasting.ability",
+            "operation": "set",
+            "value": "wis"
+          }
+        ]
+      },
+      {
+        "id": "druid",
+        "name": "Druid",
+        "hitDie": 8,
+        "hpAtLevel1Formula": "8 + @attributes.con.mod",
+        "hpPerLevelAverage": 5,
+        "primaryAbility": [
+          "wis"
+        ],
+        "savingThrows": [
+          "int",
+          "wis"
+        ],
+        "armorTraining": {
+          "light": true,
+          "medium": false,
+          "heavy": false,
+          "shields": true
+        },
+        "weaponProficiencies": "Simple weapons",
+        "skillChoices": {
+          "count": 2,
+          "options": [
+            "arcana",
+            "animal_handling",
+            "insight",
+            "medicine",
+            "nature",
+            "perception",
+            "religion",
+            "survival"
+          ]
+        },
+        "spellcasting": {
+          "ability": "wis",
+          "type": "full",
+          "slotsTable": "full_caster"
+        },
+        "subclasses": [
+          "Circle of the Land",
+          "Circle of the Moon",
+          "Circle of the Sea",
+          "Circle of the Stars"
+        ],
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Spellcasting",
+              "Druidic",
+              "Primal Order (Magician or Warden)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Wild Shape (2/Rest)",
+              "Wild Companion"
+            ]
+          },
+          "3": {
+            "features": [
+              "Druid Subclass"
+            ]
+          },
+          "4": {
+            "features": [
+              "Ability Score Improvement",
+              "Wild Shape Improvement (CR 1/2)"
+            ]
+          },
+          "5": {
+            "features": [
+              "Wild Resurgence"
+            ]
+          },
+          "6": {
+            "features": [
+              "Subclass Feature",
+              "Wild Shape (3/Rest)"
+            ]
+          },
+          "7": {
+            "features": [
+              "Elemental Fury (Potent Spellcasting or Primal Strike)"
+            ]
+          },
+          "8": {
+            "features": [
+              "Ability Score Improvement",
+              "Wild Shape Improvement (CR 1, Fly Speed)"
+            ]
+          },
+          "9": {
+            "features": [
+              "5th-Level Spell Slot"
+            ]
+          },
+          "10": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "11": {
+            "features": [
+              "6th-Level Spell Slot"
+            ]
+          },
+          "12": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "13": {
+            "features": [
+              "7th-Level Spell Slot"
+            ]
+          },
+          "14": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "15": {
+            "features": [
+              "Improved Elemental Fury"
+            ]
+          },
+          "16": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "17": {
+            "features": [
+              "Wild Shape (4/Rest)",
+              "9th-Level Spell Slot"
+            ]
+          },
+          "18": {
+            "features": [
+              "Beast Spells"
+            ]
+          },
+          "19": {
+            "features": [
+              "Epic Boon"
+            ]
+          },
+          "20": {
+            "features": [
+              "Archdruid (Evergreen Wild Shape & Nature Magician)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "combatStats.hitDice.max",
+            "operation": "set",
+            "value": "@level d8"
+          },
+          {
+            "target": "proficienciesAndTraining.weapons",
+            "operation": "addFeature",
+            "value": "Simple weapons"
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 2,
+            "options": [
+              "arcana",
+              "animal_handling",
+              "insight",
+              "medicine",
+              "nature",
+              "perception",
+              "religion",
+              "survival"
+            ],
+            "label": "Druid Starting Skills"
+          },
+          {
+            "target": "attributes.int.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "attributes.wis.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.light",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.shields",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "spellcasting.ability",
+            "operation": "set",
+            "value": "wis"
+          }
+        ]
+      },
+      {
+        "id": "fighter",
+        "name": "Fighter",
+        "hitDie": 10,
+        "hpAtLevel1Formula": "10 + @attributes.con.mod",
+        "hpPerLevelAverage": 6,
+        "primaryAbility": [
+          "str",
+          "dex"
+        ],
+        "savingThrows": [
+          "str",
+          "con"
+        ],
+        "armorTraining": {
+          "light": true,
+          "medium": true,
+          "heavy": true,
+          "shields": true
+        },
+        "weaponProficiencies": "Simple weapons, Martial weapons",
+        "skillChoices": {
+          "count": 2,
+          "options": [
+            "acrobatics",
+            "animal_handling",
+            "athletics",
+            "history",
+            "insight",
+            "intimidation",
+            "perception",
+            "persuasion",
+            "survival"
+          ]
+        },
+        "spellcasting": null,
+        "subclasses": [
+          "Battle Master",
+          "Champion",
+          "Eldritch Knight",
+          "Psi Warrior"
+        ],
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Fighting Style",
+              "Second Wind (2/Rest)",
+              "Weapon Mastery (3)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Action Surge (1/Rest)",
+              "Tactical Mind"
+            ]
+          },
+          "3": {
+            "features": [
+              "Fighter Subclass"
+            ]
+          },
+          "4": {
+            "features": [
+              "Ability Score Improvement",
+              "Second Wind (3/Rest)",
+              "Weapon Mastery (4)"
+            ]
+          },
+          "5": {
+            "features": [
+              "Extra Attack (2 attacks)",
+              "Tactical Shift"
+            ]
+          },
+          "6": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "7": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "8": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "9": {
+            "features": [
+              "Indomitable (1/LR)",
+              "Tactical Master"
+            ]
+          },
+          "10": {
+            "features": [
+              "Subclass Feature",
+              "Second Wind (4/Rest)",
+              "Weapon Mastery (5)"
+            ]
+          },
+          "11": {
+            "features": [
+              "Two Extra Attacks (3 attacks)"
+            ]
+          },
+          "12": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "13": {
+            "features": [
+              "Indomitable (2/LR)",
+              "Studied Attacks"
+            ]
+          },
+          "14": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "15": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "16": {
+            "features": [
+              "Ability Score Improvement",
+              "Weapon Mastery (6)"
+            ]
+          },
+          "17": {
+            "features": [
+              "Action Surge (2/Rest)",
+              "Indomitable (3/LR)"
+            ]
+          },
+          "18": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "19": {
+            "features": [
+              "Epic Boon"
+            ]
+          },
+          "20": {
+            "features": [
+              "Three Extra Attacks (4 attacks)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "combatStats.hitDice.max",
+            "operation": "set",
+            "value": "@level d10"
+          },
+          {
+            "target": "proficienciesAndTraining.weapons",
+            "operation": "addFeature",
+            "value": "Simple weapons, Martial weapons"
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 2,
+            "options": [
+              "acrobatics",
+              "animal_handling",
+              "athletics",
+              "history",
+              "insight",
+              "intimidation",
+              "perception",
+              "persuasion",
+              "survival"
+            ],
+            "label": "Fighter Starting Skills"
+          },
+          {
+            "target": "attributes.str.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "attributes.con.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.light",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.medium",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.heavy",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.shields",
+            "operation": "set",
+            "value": true
+          }
+        ]
+      },
+      {
+        "id": "monk",
+        "name": "Monk",
+        "hitDie": 8,
+        "hpAtLevel1Formula": "8 + @attributes.con.mod",
+        "hpPerLevelAverage": 5,
+        "primaryAbility": [
+          "dex",
+          "wis"
+        ],
+        "savingThrows": [
+          "str",
+          "dex"
+        ],
+        "armorTraining": {
+          "light": false,
+          "medium": false,
+          "heavy": false,
+          "shields": false
+        },
+        "weaponProficiencies": "Simple weapons, Martial weapons with Light property",
+        "skillChoices": {
+          "count": 2,
+          "options": [
+            "acrobatics",
+            "athletics",
+            "history",
+            "insight",
+            "religion",
+            "stealth"
+          ]
+        },
+        "spellcasting": null,
+        "subclasses": [
+          "Warrior of Mercy",
+          "Warrior of Shadow",
+          "Warrior of the Elements",
+          "Warrior of the Open Hand"
+        ],
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Martial Arts (1d6)",
+              "Unarmored Defense (10 + DEX + WIS)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Monk's Focus (2 FP)",
+              "Unarmored Movement (+10 ft.)",
+              "Uncanny Metabolism"
+            ]
+          },
+          "3": {
+            "features": [
+              "Deflect Attacks",
+              "Monk Subclass"
+            ]
+          },
+          "4": {
+            "features": [
+              "Ability Score Improvement",
+              "Slow Fall"
+            ]
+          },
+          "5": {
+            "features": [
+              "Extra Attack",
+              "Stunning Strike",
+              "Martial Arts (1d8)"
+            ]
+          },
+          "6": {
+            "features": [
+              "Empowered Strikes",
+              "Subclass Feature",
+              "Unarmored Movement (+15 ft.)"
+            ]
+          },
+          "7": {
+            "features": [
+              "Evasion"
+            ]
+          },
+          "8": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "9": {
+            "features": [
+              "Acrobatic Movement"
+            ]
+          },
+          "10": {
+            "features": [
+              "Heightened Focus",
+              "Self-Restoration",
+              "Unarmored Movement (+20 ft.)"
+            ]
+          },
+          "11": {
+            "features": [
+              "Subclass Feature",
+              "Martial Arts (1d10)"
+            ]
+          },
+          "12": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "13": {
+            "features": [
+              "Deflect Energy"
+            ]
+          },
+          "14": {
+            "features": [
+              "Disciplined Survivor (Proficiency in all saves)",
+              "Unarmored Movement (+25 ft.)"
+            ]
+          },
+          "15": {
+            "features": [
+              "Perfect Focus"
+            ]
+          },
+          "16": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "17": {
+            "features": [
+              "Subclass Feature",
+              "Martial Arts (1d12)"
+            ]
+          },
+          "18": {
+            "features": [
+              "Superior Defense",
+              "Unarmored Movement (+30 ft.)"
+            ]
+          },
+          "19": {
+            "features": [
+              "Epic Boon"
+            ]
+          },
+          "20": {
+            "features": [
+              "Body and Mind (+4 DEX, +4 WIS, max 25)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "combatStats.hitDice.max",
+            "operation": "set",
+            "value": "@level d8"
+          },
+          {
+            "target": "proficienciesAndTraining.weapons",
+            "operation": "addFeature",
+            "value": "Simple weapons, Martial weapons with Light property"
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 2,
+            "options": [
+              "acrobatics",
+              "athletics",
+              "history",
+              "insight",
+              "religion",
+              "stealth"
+            ],
+            "label": "Monk Starting Skills"
+          },
+          {
+            "target": "attributes.str.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "attributes.dex.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          }
+        ]
+      },
+      {
+        "id": "paladin",
+        "name": "Paladin",
+        "hitDie": 10,
+        "hpAtLevel1Formula": "10 + @attributes.con.mod",
+        "hpPerLevelAverage": 6,
+        "primaryAbility": [
+          "str",
+          "cha"
+        ],
+        "savingThrows": [
+          "wis",
+          "cha"
+        ],
+        "armorTraining": {
+          "light": true,
+          "medium": true,
+          "heavy": true,
+          "shields": true
+        },
+        "weaponProficiencies": "Simple weapons, Martial weapons",
+        "skillChoices": {
+          "count": 2,
+          "options": [
+            "athletics",
+            "insight",
+            "intimidation",
+            "medicine",
+            "persuasion",
+            "religion"
+          ]
+        },
+        "spellcasting": {
+          "ability": "cha",
+          "type": "half",
+          "slotsTable": "half_caster_2024"
+        },
+        "subclasses": [
+          "Oath of Devotion",
+          "Oath of Glory",
+          "Oath of the Ancients",
+          "Oath of Vengeance"
+        ],
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Lay on Hands (5 x Level HP)",
+              "Spellcasting",
+              "Weapon Mastery (2)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Fighting Style",
+              "Paladin's Smite (Divine Smite prepared)"
+            ]
+          },
+          "3": {
+            "features": [
+              "Channel Divinity (2/Rest)",
+              "Paladin Subclass"
+            ]
+          },
+          "4": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "5": {
+            "features": [
+              "Extra Attack",
+              "Faithful Steed (Find Steed prepared)"
+            ]
+          },
+          "6": {
+            "features": [
+              "Aura of Protection (+CHA mod to saves, 10 ft.)"
+            ]
+          },
+          "7": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "8": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "9": {
+            "features": [
+              "Abjure Foes"
+            ]
+          },
+          "10": {
+            "features": [
+              "Aura of Courage"
+            ]
+          },
+          "11": {
+            "features": [
+              "Radiant Strikes (+1d8 Radiant on melee hits)",
+              "Channel Divinity (3/Rest)"
+            ]
+          },
+          "12": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "13": {
+            "features": [
+              "4th-Level Spell Slot"
+            ]
+          },
+          "14": {
+            "features": [
+              "Restoring Touch"
+            ]
+          },
+          "15": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "16": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "17": {
+            "features": [
+              "5th-Level Spell Slot"
+            ]
+          },
+          "18": {
+            "features": [
+              "Aura Expansion (30 ft.)"
+            ]
+          },
+          "19": {
+            "features": [
+              "Epic Boon"
+            ]
+          },
+          "20": {
+            "features": [
+              "Subclass Feature (Capstone)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "combatStats.hitDice.max",
+            "operation": "set",
+            "value": "@level d10"
+          },
+          {
+            "target": "proficienciesAndTraining.weapons",
+            "operation": "addFeature",
+            "value": "Simple weapons, Martial weapons"
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 2,
+            "options": [
+              "athletics",
+              "insight",
+              "intimidation",
+              "medicine",
+              "persuasion",
+              "religion"
+            ],
+            "label": "Paladin Starting Skills"
+          },
+          {
+            "target": "attributes.wis.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "attributes.cha.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.light",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.medium",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.heavy",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.shields",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "spellcasting.ability",
+            "operation": "set",
+            "value": "cha"
+          }
+        ]
+      },
+      {
+        "id": "ranger",
+        "name": "Ranger",
+        "hitDie": 10,
+        "hpAtLevel1Formula": "10 + @attributes.con.mod",
+        "hpPerLevelAverage": 6,
+        "primaryAbility": [
+          "dex",
+          "wis"
+        ],
+        "savingThrows": [
+          "str",
+          "dex"
+        ],
+        "armorTraining": {
+          "light": true,
+          "medium": true,
+          "heavy": false,
+          "shields": true
+        },
+        "weaponProficiencies": "Simple weapons, Martial weapons",
+        "skillChoices": {
+          "count": 3,
+          "options": [
+            "animal_handling",
+            "athletics",
+            "insight",
+            "investigation",
+            "nature",
+            "perception",
+            "stealth",
+            "survival"
+          ]
+        },
+        "spellcasting": {
+          "ability": "wis",
+          "type": "half",
+          "slotsTable": "half_caster_2024"
+        },
+        "subclasses": [
+          "Beast Master",
+          "Fey Wanderer",
+          "Gloom Stalker",
+          "Hunter"
+        ],
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Spellcasting",
+              "Favored Enemy (Hunter's Mark free casts)",
+              "Weapon Mastery (2)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Deft Explorer (1 Expertise + 2 Languages)",
+              "Fighting Style"
+            ]
+          },
+          "3": {
+            "features": [
+              "Ranger Subclass"
+            ]
+          },
+          "4": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "5": {
+            "features": [
+              "Extra Attack"
+            ]
+          },
+          "6": {
+            "features": [
+              "Roving (+10 ft. Speed, Climb & Swim Speed)"
+            ]
+          },
+          "7": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "8": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "9": {
+            "features": [
+              "Expertise (2 more skills)"
+            ]
+          },
+          "10": {
+            "features": [
+              "Tireless"
+            ]
+          },
+          "11": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "12": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "13": {
+            "features": [
+              "Relentless Hunter (Concentration on Hunter's Mark cannot be broken by damage)"
+            ]
+          },
+          "14": {
+            "features": [
+              "Nature's Veil"
+            ]
+          },
+          "15": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "16": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "17": {
+            "features": [
+              "Precise Hunter (Adv on attacks vs Hunter's Mark target)"
+            ]
+          },
+          "18": {
+            "features": [
+              "Feral Senses (Blindsight 30 ft.)"
+            ]
+          },
+          "19": {
+            "features": [
+              "Epic Boon"
+            ]
+          },
+          "20": {
+            "features": [
+              "Foe Slayer (Hunter's Mark damage die becomes d10)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "combatStats.hitDice.max",
+            "operation": "set",
+            "value": "@level d10"
+          },
+          {
+            "target": "proficienciesAndTraining.weapons",
+            "operation": "addFeature",
+            "value": "Simple weapons, Martial weapons"
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 3,
+            "options": [
+              "animal_handling",
+              "athletics",
+              "insight",
+              "investigation",
+              "nature",
+              "perception",
+              "stealth",
+              "survival"
+            ],
+            "label": "Ranger Starting Skills"
+          },
+          {
+            "target": "attributes.str.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "attributes.dex.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.light",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.medium",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.shields",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "spellcasting.ability",
+            "operation": "set",
+            "value": "wis"
+          }
+        ]
+      },
+      {
+        "id": "rogue",
+        "name": "Rogue",
+        "hitDie": 8,
+        "hpAtLevel1Formula": "8 + @attributes.con.mod",
+        "hpPerLevelAverage": 5,
+        "primaryAbility": [
+          "dex"
+        ],
+        "savingThrows": [
+          "dex",
+          "int"
+        ],
+        "armorTraining": {
+          "light": true,
+          "medium": false,
+          "heavy": false,
+          "shields": false
+        },
+        "weaponProficiencies": "Simple weapons, Martial weapons with Finesse or Light property",
+        "skillChoices": {
+          "count": 4,
+          "options": [
+            "acrobatics",
+            "athletics",
+            "deception",
+            "insight",
+            "intimidation",
+            "investigation",
+            "perception",
+            "persuasion",
+            "sleight_of_hand",
+            "stealth"
+          ]
+        },
+        "spellcasting": null,
+        "subclasses": [
+          "Arcane Trickster",
+          "Assassin",
+          "Soulknife",
+          "Thief"
+        ],
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Expertise (2 skills)",
+              "Sneak Attack (1d6)",
+              "Thieves' Cant",
+              "Weapon Mastery (2)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Cunning Action"
+            ]
+          },
+          "3": {
+            "features": [
+              "Rogue Subclass",
+              "Steady Aim",
+              "Sneak Attack (2d6)"
+            ]
+          },
+          "4": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "5": {
+            "features": [
+              "Cunning Strike",
+              "Uncanny Dodge",
+              "Sneak Attack (3d6)"
+            ]
+          },
+          "6": {
+            "features": [
+              "Expertise (2 more skills)"
+            ]
+          },
+          "7": {
+            "features": [
+              "Evasion",
+              "Reliable Talent",
+              "Sneak Attack (4d6)"
+            ]
+          },
+          "8": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "9": {
+            "features": [
+              "Subclass Feature",
+              "Sneak Attack (5d6)"
+            ]
+          },
+          "10": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "11": {
+            "features": [
+              "Improved Cunning Strike",
+              "Sneak Attack (6d6)"
+            ]
+          },
+          "12": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "13": {
+            "features": [
+              "Subclass Feature",
+              "Sneak Attack (7d6)"
+            ]
+          },
+          "14": {
+            "features": [
+              "Devious Strikes"
+            ]
+          },
+          "15": {
+            "features": [
+              "Slippery Mind (WIS & CHA save prof)",
+              "Sneak Attack (8d6)"
+            ]
+          },
+          "16": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "17": {
+            "features": [
+              "Subclass Feature",
+              "Sneak Attack (9d6)"
+            ]
+          },
+          "18": {
+            "features": [
+              "Elusive"
+            ]
+          },
+          "19": {
+            "features": [
+              "Epic Boon",
+              "Sneak Attack (10d6)"
+            ]
+          },
+          "20": {
+            "features": [
+              "Stroke of Luck"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "combatStats.hitDice.max",
+            "operation": "set",
+            "value": "@level d8"
+          },
+          {
+            "target": "proficienciesAndTraining.weapons",
+            "operation": "addFeature",
+            "value": "Simple weapons, Martial weapons with Finesse or Light property"
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 4,
+            "options": [
+              "acrobatics",
+              "athletics",
+              "deception",
+              "insight",
+              "intimidation",
+              "investigation",
+              "perception",
+              "persuasion",
+              "sleight_of_hand",
+              "stealth"
+            ],
+            "label": "Rogue Starting Skills"
+          },
+          {
+            "target": "attributes.dex.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "attributes.int.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.light",
+            "operation": "set",
+            "value": true
+          }
+        ]
+      },
+      {
+        "id": "sorcerer",
+        "name": "Sorcerer",
+        "hitDie": 6,
+        "hpAtLevel1Formula": "6 + @attributes.con.mod",
+        "hpPerLevelAverage": 4,
+        "primaryAbility": [
+          "cha"
+        ],
+        "savingThrows": [
+          "con",
+          "cha"
+        ],
+        "armorTraining": {
+          "light": false,
+          "medium": false,
+          "heavy": false,
+          "shields": false
+        },
+        "weaponProficiencies": "Simple weapons",
+        "skillChoices": {
+          "count": 2,
+          "options": [
+            "arcana",
+            "deception",
+            "insight",
+            "intimidation",
+            "persuasion",
+            "religion"
+          ]
+        },
+        "spellcasting": {
+          "ability": "cha",
+          "type": "full",
+          "slotsTable": "full_caster"
+        },
+        "subclasses": [
+          "Aberrant Sorcery",
+          "Clockwork Sorcery",
+          "Draconic Sorcery",
+          "Wild Magic Sorcery"
+        ],
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Spellcasting",
+              "Innate Sorcery (2/LR: +1 Spell DC, Adv on Sorcerer spell attacks)"
+            ]
+          },
+          "2": {
+            "features": [
+              "Font of Magic (Sorcery Points = Level)",
+              "Metamagic (2 options)"
+            ]
+          },
+          "3": {
+            "features": [
+              "Sorcerer Subclass"
+            ]
+          },
+          "4": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "5": {
+            "features": [
+              "Sorcerous Restoration"
+            ]
+          },
+          "6": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "7": {
+            "features": [
+              "Sorcery Incarnate"
+            ]
+          },
+          "8": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "9": {
+            "features": [
+              "5th-Level Spell Slot"
+            ]
+          },
+          "10": {
+            "features": [
+              "Metamagic (2 more options)"
+            ]
+          },
+          "11": {
+            "features": [
+              "6th-Level Spell Slot"
+            ]
+          },
+          "12": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "13": {
+            "features": [
+              "7th-Level Spell Slot"
+            ]
+          },
+          "14": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "15": {
+            "features": [
+              "8th-Level Spell Slot"
+            ]
+          },
+          "16": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "17": {
+            "features": [
+              "Metamagic (2 more options)",
+              "9th-Level Spell Slot"
+            ]
+          },
+          "18": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "19": {
+            "features": [
+              "Epic Boon"
+            ]
+          },
+          "20": {
+            "features": [
+              "Arcane Apotheosis (1 free Metamagic per turn during Innate Sorcery)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "combatStats.hitDice.max",
+            "operation": "set",
+            "value": "@level d6"
+          },
+          {
+            "target": "proficienciesAndTraining.weapons",
+            "operation": "addFeature",
+            "value": "Simple weapons"
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 2,
+            "options": [
+              "arcana",
+              "deception",
+              "insight",
+              "intimidation",
+              "persuasion",
+              "religion"
+            ],
+            "label": "Sorcerer Starting Skills"
+          },
+          {
+            "target": "attributes.con.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "attributes.cha.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "spellcasting.ability",
+            "operation": "set",
+            "value": "cha"
+          }
+        ]
+      },
+      {
+        "id": "warlock",
+        "name": "Warlock",
+        "hitDie": 8,
+        "hpAtLevel1Formula": "8 + @attributes.con.mod",
+        "hpPerLevelAverage": 5,
+        "primaryAbility": [
+          "cha"
+        ],
+        "savingThrows": [
+          "wis",
+          "cha"
+        ],
+        "armorTraining": {
+          "light": true,
+          "medium": false,
+          "heavy": false,
+          "shields": false
+        },
+        "weaponProficiencies": "Simple weapons",
+        "skillChoices": {
+          "count": 2,
+          "options": [
+            "arcana",
+            "deception",
+            "history",
+            "intimidation",
+            "investigation",
+            "nature",
+            "religion"
+          ]
+        },
+        "spellcasting": {
+          "ability": "cha",
+          "type": "pact",
+          "slotsTable": "pact_magic"
+        },
+        "subclasses": [
+          "Archfey Patron",
+          "Celestial Patron",
+          "Fiend Patron",
+          "Great Old One Patron"
+        ],
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Eldritch Invocations (1)",
+              "Pact Magic"
+            ]
+          },
+          "2": {
+            "features": [
+              "Magical Cunning",
+              "Eldritch Invocations (3)"
+            ]
+          },
+          "3": {
+            "features": [
+              "Warlock Subclass"
+            ]
+          },
+          "4": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "5": {
+            "features": [
+              "Eldritch Invocations (5)"
+            ]
+          },
+          "6": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "7": {
+            "features": [
+              "Eldritch Invocations (6)"
+            ]
+          },
+          "8": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "9": {
+            "features": [
+              "Contact Patron",
+              "Eldritch Invocations (7)"
+            ]
+          },
+          "10": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "11": {
+            "features": [
+              "Mystic Arcanum (6th-level spell)"
+            ]
+          },
+          "12": {
+            "features": [
+              "Ability Score Improvement",
+              "Eldritch Invocations (8)"
+            ]
+          },
+          "13": {
+            "features": [
+              "Mystic Arcanum (7th-level spell)"
+            ]
+          },
+          "14": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "15": {
+            "features": [
+              "Mystic Arcanum (8th-level spell)",
+              "Eldritch Invocations (9)"
+            ]
+          },
+          "16": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "17": {
+            "features": [
+              "Mystic Arcanum (9th-level spell)"
+            ]
+          },
+          "18": {
+            "features": [
+              "Eldritch Invocations (10)"
+            ]
+          },
+          "19": {
+            "features": [
+              "Epic Boon"
+            ]
+          },
+          "20": {
+            "features": [
+              "Eldritch Master (Magical Cunning restores all Pact Magic slots)"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "combatStats.hitDice.max",
+            "operation": "set",
+            "value": "@level d8"
+          },
+          {
+            "target": "proficienciesAndTraining.weapons",
+            "operation": "addFeature",
+            "value": "Simple weapons"
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 2,
+            "options": [
+              "arcana",
+              "deception",
+              "history",
+              "intimidation",
+              "investigation",
+              "nature",
+              "religion"
+            ],
+            "label": "Warlock Starting Skills"
+          },
+          {
+            "target": "attributes.wis.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "attributes.cha.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "proficienciesAndTraining.armorTraining.light",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "spellcasting.ability",
+            "operation": "set",
+            "value": "cha"
+          }
+        ]
+      },
+      {
+        "id": "wizard",
+        "name": "Wizard",
+        "hitDie": 6,
+        "hpAtLevel1Formula": "6 + @attributes.con.mod",
+        "hpPerLevelAverage": 4,
+        "primaryAbility": [
+          "int"
+        ],
+        "savingThrows": [
+          "int",
+          "wis"
+        ],
+        "armorTraining": {
+          "light": false,
+          "medium": false,
+          "heavy": false,
+          "shields": false
+        },
+        "weaponProficiencies": "Simple weapons",
+        "skillChoices": {
+          "count": 2,
+          "options": [
+            "arcana",
+            "history",
+            "insight",
+            "investigation",
+            "medicine",
+            "nature",
+            "religion"
+          ]
+        },
+        "spellcasting": {
+          "ability": "int",
+          "type": "full",
+          "slotsTable": "full_caster"
+        },
+        "subclasses": [
+          "Abjurer",
+          "Diviner",
+          "Evoker",
+          "Illusionist"
+        ],
+        "levelProgression": {
+          "1": {
+            "features": [
+              "Spellcasting",
+              "Ritual Adept",
+              "Arcane Recovery"
+            ]
+          },
+          "2": {
+            "features": [
+              "Scholar (Expertise in 1 Knowledge skill)"
+            ]
+          },
+          "3": {
+            "features": [
+              "Wizard Subclass"
+            ]
+          },
+          "4": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "5": {
+            "features": [
+              "Memorize Spell"
+            ]
+          },
+          "6": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "7": {
+            "features": [
+              "4th-Level Spell Slot"
+            ]
+          },
+          "8": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "9": {
+            "features": [
+              "5th-Level Spell Slot"
+            ]
+          },
+          "10": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "11": {
+            "features": [
+              "6th-Level Spell Slot"
+            ]
+          },
+          "12": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "13": {
+            "features": [
+              "7th-Level Spell Slot"
+            ]
+          },
+          "14": {
+            "features": [
+              "Subclass Feature"
+            ]
+          },
+          "15": {
+            "features": [
+              "8th-Level Spell Slot"
+            ]
+          },
+          "16": {
+            "features": [
+              "Ability Score Improvement"
+            ]
+          },
+          "17": {
+            "features": [
+              "9th-Level Spell Slot"
+            ]
+          },
+          "18": {
+            "features": [
+              "Spell Mastery"
+            ]
+          },
+          "19": {
+            "features": [
+              "Epic Boon"
+            ]
+          },
+          "20": {
+            "features": [
+              "Signature Spells"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "target": "combatStats.hitDice.max",
+            "operation": "set",
+            "value": "@level d6"
+          },
+          {
+            "target": "proficienciesAndTraining.weapons",
+            "operation": "addFeature",
+            "value": "Simple weapons"
+          },
+          {
+            "target": "skills",
+            "operation": "choice",
+            "choiceType": "proficiency",
+            "count": 2,
+            "options": [
+              "arcana",
+              "history",
+              "insight",
+              "investigation",
+              "medicine",
+              "nature",
+              "religion"
+            ],
+            "label": "Wizard Starting Skills"
+          },
+          {
+            "target": "attributes.int.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "attributes.wis.savingThrow.proficient",
+            "operation": "set",
+            "value": true
+          },
+          {
+            "target": "spellcasting.ability",
+            "operation": "set",
+            "value": "int"
+          }
+        ]
+      }
+    ],
+    "spellSlotTables": {
+      "full_caster": {
+        "1": {
+          "1": 2
+        },
+        "2": {
+          "1": 3
+        },
+        "3": {
+          "1": 4,
+          "2": 2
+        },
+        "4": {
+          "1": 4,
+          "2": 3
+        },
+        "5": {
+          "1": 4,
+          "2": 3,
+          "3": 2
+        },
+        "6": {
+          "1": 4,
+          "2": 3,
+          "3": 3
+        },
+        "7": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 1
+        },
+        "8": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 2
+        },
+        "9": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 3,
+          "5": 1
+        },
+        "10": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 3,
+          "5": 2
+        },
+        "11": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 3,
+          "5": 2,
+          "6": 1
+        },
+        "12": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 3,
+          "5": 2,
+          "6": 1
+        },
+        "13": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 3,
+          "5": 2,
+          "6": 1,
+          "7": 1
+        },
+        "14": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 3,
+          "5": 2,
+          "6": 1,
+          "7": 1
+        },
+        "15": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 3,
+          "5": 2,
+          "6": 1,
+          "7": 1,
+          "8": 1
+        },
+        "16": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 3,
+          "5": 2,
+          "6": 1,
+          "7": 1,
+          "8": 1
+        },
+        "17": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 3,
+          "5": 2,
+          "6": 1,
+          "7": 1,
+          "8": 1,
+          "9": 1
+        },
+        "18": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 3,
+          "5": 3,
+          "6": 1,
+          "7": 1,
+          "8": 1,
+          "9": 1
+        },
+        "19": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 3,
+          "5": 3,
+          "6": 2,
+          "7": 1,
+          "8": 1,
+          "9": 1
+        },
+        "20": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 3,
+          "5": 3,
+          "6": 2,
+          "7": 2,
+          "8": 1,
+          "9": 1
+        }
+      },
+      "half_caster_2024": {
+        "1": {
+          "1": 2
+        },
+        "2": {
+          "1": 2
+        },
+        "3": {
+          "1": 3
+        },
+        "4": {
+          "1": 3
+        },
+        "5": {
+          "1": 4,
+          "2": 2
+        },
+        "6": {
+          "1": 4,
+          "2": 2
+        },
+        "7": {
+          "1": 4,
+          "2": 3
+        },
+        "8": {
+          "1": 4,
+          "2": 3
+        },
+        "9": {
+          "1": 4,
+          "2": 3,
+          "3": 2
+        },
+        "10": {
+          "1": 4,
+          "2": 3,
+          "3": 2
+        },
+        "11": {
+          "1": 4,
+          "2": 3,
+          "3": 3
+        },
+        "12": {
+          "1": 4,
+          "2": 3,
+          "3": 3
+        },
+        "13": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 1
+        },
+        "14": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 1
+        },
+        "15": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 2
+        },
+        "16": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 2
+        },
+        "17": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 3,
+          "5": 1
+        },
+        "18": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 3,
+          "5": 1
+        },
+        "19": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 3,
+          "5": 2
+        },
+        "20": {
+          "1": 4,
+          "2": 3,
+          "3": 3,
+          "4": 3,
+          "5": 2
+        }
+      },
+      "pact_magic": {
+        "1": {
+          "slots": 1,
+          "slotLevel": 1
+        },
+        "2": {
+          "slots": 2,
+          "slotLevel": 1
+        },
+        "3": {
+          "slots": 2,
+          "slotLevel": 2
+        },
+        "4": {
+          "slots": 2,
+          "slotLevel": 2
+        },
+        "5": {
+          "slots": 2,
+          "slotLevel": 3
+        },
+        "6": {
+          "slots": 2,
+          "slotLevel": 3
+        },
+        "7": {
+          "slots": 2,
+          "slotLevel": 4
+        },
+        "8": {
+          "slots": 2,
+          "slotLevel": 4
+        },
+        "9": {
+          "slots": 2,
+          "slotLevel": 5
+        },
+        "10": {
+          "slots": 2,
+          "slotLevel": 5
+        },
+        "11": {
+          "slots": 3,
+          "slotLevel": 5
+        },
+        "12": {
+          "slots": 3,
+          "slotLevel": 5
+        },
+        "13": {
+          "slots": 3,
+          "slotLevel": 5
+        },
+        "14": {
+          "slots": 3,
+          "slotLevel": 5
+        },
+        "15": {
+          "slots": 3,
+          "slotLevel": 5
+        },
+        "16": {
+          "slots": 3,
+          "slotLevel": 5
+        },
+        "17": {
+          "slots": 4,
+          "slotLevel": 5
+        },
+        "18": {
+          "slots": 4,
+          "slotLevel": 5
+        },
+        "19": {
+          "slots": 4,
+          "slotLevel": 5
+        },
+        "20": {
+          "slots": 4,
+          "slotLevel": 5
+        }
+      }
+    }
+  }
+}

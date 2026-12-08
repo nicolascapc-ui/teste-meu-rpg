@@ -94,6 +94,27 @@ import {
 import { FormulaAutocompleteInput } from './FormulaAutocompleteInput';
 import { FormulaHelperPopover } from './FormulaHelperPopover';
 import { SystemQuickAddModal, getQuickAddButtonLabel } from './SystemQuickAddModal';
+import { DnD5eBuilderModal } from './DnD5eBuilderModal';
+import {
+  deleteLocalDnD5eHomebrew,
+  loadLocalDnD5eHomebrews,
+  mergeDnD5eRulesets,
+  saveLocalDnD5eHomebrew,
+  syncDnD5eLevelChangeOnBlocks,
+  type DnD5eBackgroundRule,
+  type DnD5eClassRule,
+  type DnD5eHomebrewCategory,
+  type DnD5eHomebrewDoc,
+  type DnD5eSpeciesRule,
+} from '../lib/dnd5eRules';
+import {
+  deleteCampaignHomebrewRule,
+  deletePersonalHomebrewRule,
+  saveCampaignHomebrewRule,
+  savePersonalHomebrewRule,
+  subscribeCampaignHomebrewRules,
+  subscribePersonalHomebrewRules,
+} from '../lib/vttService';
 
 export interface CreateSheetPayload {
   ownerUid?: string;
@@ -443,6 +464,152 @@ export function CharacterSheetPanel({
   const [sheetSearchQuery, setSheetSearchQuery] = useState('');
   const [onlyTrainedSkills, setOnlyTrainedSkills] = useState(false);
   const [showSystemQuickAdd, setShowSystemQuickAdd] = useState(false);
+  const [showDnD5eBuilder, setShowDnD5eBuilder] = useState(false);
+
+  // D&D 5e (2024) Personal + Campaign Homebrew Rules (local cache + cloud sync)
+  const [localDnDHomebrews, setLocalDnDHomebrews] = useState<DnD5eHomebrewDoc[]>(() =>
+    loadLocalDnD5eHomebrews(currentUserUid)
+  );
+  const [cloudPersonalHomebrews, setCloudPersonalHomebrews] = useState<DnD5eHomebrewDoc[]>([]);
+  const [cloudCampaignHomebrews, setCloudCampaignHomebrews] = useState<DnD5eHomebrewDoc[]>([]);
+
+  const isRealCampaignContext = Boolean(
+    !isOutOfSessionVault &&
+      uploadContext.campaignId &&
+      uploadContext.campaignId !== 'personal_vault' &&
+      uploadContext.campaignId !== 'personal_studio'
+  );
+
+  useEffect(() => {
+    setLocalDnDHomebrews(loadLocalDnD5eHomebrews(currentUserUid));
+    if (!currentUserUid || currentUserUid === 'local_player') {
+      setCloudPersonalHomebrews([]);
+      return;
+    }
+    return subscribePersonalHomebrewRules(currentUserUid, (items) => {
+      setCloudPersonalHomebrews(items);
+    });
+  }, [currentUserUid]);
+
+  useEffect(() => {
+    if (!isRealCampaignContext) {
+      setCloudCampaignHomebrews([]);
+      return;
+    }
+    return subscribeCampaignHomebrewRules(uploadContext.campaignId, (items) => {
+      setCloudCampaignHomebrews(items);
+    });
+  }, [isRealCampaignContext, uploadContext.campaignId]);
+
+  const allDnD5eHomebrewDocs = useMemo(() => {
+    const map = new Map<string, DnD5eHomebrewDoc>();
+    // Campaign shared homebrews first, then cloud personal, then local cache
+    for (const item of cloudCampaignHomebrews) map.set(item.id, item);
+    for (const item of cloudPersonalHomebrews) {
+      if (!map.has(item.id)) map.set(item.id, item);
+    }
+    for (const item of localDnDHomebrews) {
+      if (!map.has(item.id)) map.set(item.id, item);
+    }
+    return Array.from(map.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  }, [cloudCampaignHomebrews, cloudPersonalHomebrews, localDnDHomebrews]);
+
+  const dnd5eRuleset = useMemo(
+    () => mergeDnD5eRulesets(allDnD5eHomebrewDocs),
+    [allDnD5eHomebrewDocs]
+  );
+
+  async function handleSaveDnD5eHomebrew(params: {
+    id?: string;
+    category: DnD5eHomebrewCategory;
+    name: string;
+    scope: 'personal' | 'campaign';
+    payload: DnD5eClassRule | DnD5eSpeciesRule | DnD5eBackgroundRule;
+  }): Promise<DnD5eHomebrewDoc | null> {
+    const payloadJson = JSON.stringify(params.payload);
+    const uid = currentUserUid || 'local_player';
+    const creatorName = currentUserName || (isGM ? 'Mestre' : 'Jogador');
+
+    if (params.scope === 'campaign' && isRealCampaignContext && uploadContext.gmUid) {
+      try {
+        const saved = await saveCampaignHomebrewRule({
+          campaignId: uploadContext.campaignId,
+          gmUid: uploadContext.gmUid,
+          creatorUid: uid,
+          creatorName,
+          id: params.id,
+          category: params.category,
+          name: params.name,
+          payloadJson,
+        });
+        onNotify(`Homebrew "${saved.name}" salvo e compartilhado com a campanha!`);
+        return saved;
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Erro ao salvar Homebrew na campanha.');
+        return null;
+      }
+    }
+
+    // Personal scope: save to local cache immediately + sync to Firestore if signed in
+    const localDoc: DnD5eHomebrewDoc = {
+      id: params.id || `hb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      systemId: 'dnd5e_2024',
+      category: params.category,
+      name: params.name,
+      scope: 'personal',
+      creatorUid: uid,
+      creatorName,
+      payloadJson,
+      updatedAtMs: Date.now(),
+    };
+
+    if (currentUserUid && currentUserUid !== 'local_player') {
+      try {
+        const saved = await savePersonalHomebrewRule({
+          userId: currentUserUid,
+          creatorName,
+          id: localDoc.id,
+          category: params.category,
+          name: params.name,
+          payloadJson,
+        });
+        setLocalDnDHomebrews(saveLocalDnD5eHomebrew(saved, currentUserUid));
+        onNotify(`Homebrew "${saved.name}" salvo na sua conta (nuvem)!`);
+        return saved;
+      } catch {
+        // Graceful fallback to local persistence if offline
+        setLocalDnDHomebrews(saveLocalDnD5eHomebrew(localDoc, currentUserUid));
+        onNotify(`Homebrew "${localDoc.name}" salvo localmente!`);
+        return localDoc;
+      }
+    }
+
+    setLocalDnDHomebrews(saveLocalDnD5eHomebrew(localDoc, uid));
+    onNotify(`Homebrew "${localDoc.name}" salvo!`);
+    return localDoc;
+  }
+
+  async function handleDeleteDnD5eHomebrew(docItem: DnD5eHomebrewDoc) {
+    if (docItem.scope === 'campaign' && isRealCampaignContext) {
+      try {
+        await deleteCampaignHomebrewRule(uploadContext.campaignId, docItem.id);
+        onNotify(`Homebrew "${docItem.name}" removido da campanha.`);
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Erro ao remover Homebrew.');
+      }
+      return;
+    }
+
+    setLocalDnDHomebrews(deleteLocalDnD5eHomebrew(docItem.id, currentUserUid || 'local_player'));
+    if (currentUserUid && currentUserUid !== 'local_player') {
+      try {
+        await deletePersonalHomebrewRule(currentUserUid, docItem.id);
+      } catch {
+        // Ignore if only local
+      }
+    }
+    onNotify(`Homebrew "${docItem.name}" excluído.`);
+  }
 
   const baseSheet = selectedId ? sheets.find((s) => s.id === selectedId) || null : null;
   const activeSheet = baseSheet ? optimisticById[baseSheet.id] || baseSheet : null;
@@ -748,7 +915,12 @@ export function CharacterSheetPanel({
         setNewName('');
         setNewSystem('');
         setShowNewDrawer(false);
-        onNotify(`Ficha criada no sistema ${meta.name}!`);
+        if (systemId === 'dnd5e_2024') {
+          setShowDnD5eBuilder(true);
+          onNotify(`Ficha D&D 5e (2024) criada! Escolha Classe, Espécie e Origem ou crie Homebrew.`);
+        } else {
+          onNotify(`Ficha criada no sistema ${meta.name}!`);
+        }
       }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao criar ficha do sistema.');
@@ -1458,7 +1630,7 @@ export function CharacterSheetPanel({
       return merged;
     });
     // Auto-recalculate any dynamic modifier attributes (`valueFormula`), conditional rules, table vars, and resource bars (`maxFormula`)
-    const blocks =
+    let blocks =
       'value' in patch ||
       'text' in patch ||
       'valueFormula' in patch ||
@@ -1474,6 +1646,32 @@ export function CharacterSheetPanel({
       'checklistItems' in patch
         ? recalculateDerivedBars(mapped)
         : mapped;
+
+    // Auto-trigger D&D 5e (2024) Level Up automation whenever Nível changes on a D&D 5e sheet
+    if (detectedSystemId === 'dnd5e_2024' && 'value' in patch) {
+      const editedBlock = blocks.find((b) => b.id === blockId);
+      const normLabel = (editedBlock?.label || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim();
+      if (normLabel === 'nivel') {
+        const synced = syncDnD5eLevelChangeOnBlocks({
+          blocks,
+          nextLevel: Number(patch.value ?? 1),
+          ruleset: dnd5eRuleset,
+        });
+        if (synced.applied) {
+          blocks = synced.blocks;
+          if (synced.newlyUnlocked.length > 0) {
+            onNotify(
+              `Nível ${synced.level}! Desbloqueado: ${synced.newlyUnlocked.slice(0, 3).join(' · ')}`
+            );
+          }
+        }
+      }
+    }
+
     patchSheet({ ...activeSheet, blocks });
   }
 
@@ -6339,6 +6537,17 @@ export function CharacterSheetPanel({
             {/* ELEMENT 3: Max 2 Quiet Secondary Groups (Quick System Creator + "+ Adicionar" & "Preset / Opções") */}
             <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t vtt-border">
               <div className="flex flex-wrap items-center gap-4">
+                {detectedSystemId === 'dnd5e_2024' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowDnD5eBuilder(true)}
+                    className="text-xs font-semibold vtt-accent-text hover:underline inline-flex items-center gap-1"
+                    title="Configurar Classe, Espécie, Origem, Level Up 1–20 e criar Homebrew"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Classe, Origem &amp; Homebrew</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setShowSystemQuickAdd(true)}
@@ -6755,6 +6964,18 @@ export function CharacterSheetPanel({
                   </button>
                 </div>
 
+                {detectedSystemId === 'dnd5e_2024' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowDnD5eBuilder(true)}
+                    className="px-3 py-2 text-xs font-semibold border vtt-border vtt-canvas hover:vtt-surface inline-flex items-center gap-1.5"
+                    title="Configurar Classe, Espécie, Origem, Level Up 1–20 e criar Homebrew"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 vtt-accent-text" />
+                    <span>Classe, Origem &amp; Homebrew</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => setShowSystemQuickAdd(true)}
@@ -6845,6 +7066,26 @@ export function CharacterSheetPanel({
             patchSheet({ ...activeSheet, blocks: nextBlocks }, { forceHistory: true });
             onNotify(feedbackMsg);
           }}
+        />
+      )}
+
+      {/* D&D 5e (2024) Class / Species / Background / Level-Up & Homebrew Studio Modal */}
+      {activeSheet && detectedSystemId === 'dnd5e_2024' && (
+        <DnD5eBuilderModal
+          open={showDnD5eBuilder}
+          onClose={() => setShowDnD5eBuilder(false)}
+          blocks={activeSheet.blocks}
+          ruleset={dnd5eRuleset}
+          homebrewDocs={allDnD5eHomebrewDocs}
+          canSaveCampaignHomebrew={isRealCampaignContext && Boolean(uploadContext.gmUid)}
+          currentUserUid={currentUserUid || 'local_player'}
+          isGM={isGM}
+          onApplyBlocks={(nextBlocks, feedbackMsg) => {
+            patchSheet({ ...activeSheet, blocks: nextBlocks }, { forceHistory: true });
+            onNotify(feedbackMsg);
+          }}
+          onSaveHomebrew={handleSaveDnD5eHomebrew}
+          onDeleteHomebrew={handleDeleteDnD5eHomebrew}
         />
       )}
     </div>

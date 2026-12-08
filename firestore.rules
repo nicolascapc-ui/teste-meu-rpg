@@ -292,6 +292,38 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidPersonalHomebrewRule(data, userId) {
+      return data.keys().hasAll(['systemId', 'category', 'name', 'scope', 'creatorUid', 'creatorName', 'payloadJson', 'updatedAtMs', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['systemId', 'category', 'name', 'scope', 'creatorUid', 'creatorName', 'payloadJson', 'updatedAtMs', 'createdAt', 'updatedAt']) &&
+        data.systemId in ['dnd5e_2024'] &&
+        data.category in ['class', 'species', 'background'] &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.scope == 'personal' &&
+        isValidId(data.creatorUid) && data.creatorUid == userId &&
+        data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80 &&
+        data.payloadJson is string && data.payloadJson.size() >= 2 && data.payloadJson.size() <= 24000 &&
+        data.updatedAtMs is number &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCampaignHomebrewRule(data, campaignId) {
+      return data.keys().hasAll(['systemId', 'category', 'name', 'scope', 'campaignId', 'gmUid', 'creatorUid', 'creatorName', 'payloadJson', 'updatedAtMs', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['systemId', 'category', 'name', 'scope', 'campaignId', 'gmUid', 'creatorUid', 'creatorName', 'payloadJson', 'updatedAtMs', 'createdAt', 'updatedAt']) &&
+        data.systemId in ['dnd5e_2024'] &&
+        data.category in ['class', 'species', 'background'] &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.scope == 'campaign' &&
+        isValidId(data.campaignId) && data.campaignId == campaignId &&
+        isValidId(data.gmUid) &&
+        isValidId(data.creatorUid) &&
+        data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80 &&
+        data.payloadJson is string && data.payloadJson.size() >= 2 && data.payloadJson.size() <= 24000 &&
+        data.updatedAtMs is number &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidNote(data, campaignId) {
       return data.keys().hasAll(['campaignId', 'gmUid', 'folder', 'title', 'content', 'visibility', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['campaignId', 'gmUid', 'folder', 'title', 'content', 'visibility', 'createdAt', 'updatedAt']) &&
@@ -410,6 +442,34 @@ service cloud.firestore {
         existsAfter(/databases/$(database)/documents/campaigns/$(campaignId));
       allow update: if false;
       allow delete: if isVerified() && isValidId(userId) && isValidId(campaignId) && userId == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // User Personal Homebrew Rules (Cross-Device Cloud Sync)
+    // -------------------------------------------------------------------------
+    match /users/{userId}/homebrewRules/{ruleId} {
+      allow get: if isVerified() && isValidId(userId) && isValidId(ruleId) && userId == request.auth.uid;
+      allow list: if isVerified() && userId == request.auth.uid && resource.data.creatorUid == request.auth.uid;
+      allow create: if isVerified() &&
+        isValidId(userId) && isValidId(ruleId) &&
+        userId == request.auth.uid &&
+        isValidPersonalHomebrewRule(incoming(), userId) &&
+        incoming().creatorUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(userId) && isValidId(ruleId) &&
+        userId == request.auth.uid &&
+        isValidPersonalHomebrewRule(incoming(), userId) &&
+        existing().creatorUid == request.auth.uid &&
+        incoming().creatorUid == existing().creatorUid &&
+        incoming().systemId == existing().systemId &&
+        incoming().category == existing().category &&
+        incoming().scope == existing().scope &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'creatorName', 'payloadJson', 'updatedAtMs', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(userId) && isValidId(ruleId) && userId == request.auth.uid;
     }
 
     // -------------------------------------------------------------------------
@@ -761,6 +821,35 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['creatorName', 'name', 'systemName', 'description', 'defaultDiceType', 'defaultCritMin', 'defaultFumbleMax', 'blocks', 'sharedWithCampaign', 'updatedAt']);
         allow delete: if isVerified() && isValidId(campaignId) && isValidId(templateId) &&
+          (existing().creatorUid == request.auth.uid || isCampaignGM(campaignId));
+      }
+
+      // Shareable Campaign Homebrew Rules (Classes, Species, Backgrounds)
+      match /homebrewRules/{ruleId} {
+        allow get: if isVerified() && isValidId(campaignId) && isValidId(ruleId) && isCampaignMember(campaignId);
+        allow list: if isVerified() && isCampaignMember(campaignId) && resource.data.campaignId == campaignId;
+        allow create: if isVerified() &&
+          isValidId(campaignId) && isValidId(ruleId) &&
+          isValidCampaignHomebrewRule(incoming(), campaignId) &&
+          incoming().creatorUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isCampaignMember(campaignId) &&
+          incoming().gmUid == get(/databases/$(database)/documents/campaigns/$(campaignId)).data.gmUid;
+        allow update: if isVerified() &&
+          isValidId(campaignId) && isValidId(ruleId) &&
+          isValidCampaignHomebrewRule(incoming(), campaignId) &&
+          (existing().creatorUid == request.auth.uid || isCampaignGM(campaignId)) &&
+          incoming().campaignId == existing().campaignId &&
+          incoming().gmUid == existing().gmUid &&
+          incoming().creatorUid == existing().creatorUid &&
+          incoming().systemId == existing().systemId &&
+          incoming().category == existing().category &&
+          incoming().scope == existing().scope &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'creatorName', 'payloadJson', 'updatedAtMs', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(campaignId) && isValidId(ruleId) &&
           (existing().creatorUid == request.auth.uid || isCampaignGM(campaignId));
       }
 

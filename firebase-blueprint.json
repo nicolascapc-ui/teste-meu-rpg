@@ -335,6 +335,26 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["campaignId", "gmUid", "creatorUid", "creatorName", "name", "systemName", "description", "blocks", "createdAt", "updatedAt"]
+    },
+    "HomebrewRule": {
+      "title": "HomebrewRule",
+      "description": "User-created or campaign-shared D&D 5e (2024) homebrew class, species, or background rule with level progression and bonuses.",
+      "type": "object",
+      "properties": {
+        "systemId": { "type": "string", "enum": ["dnd5e_2024"] },
+        "category": { "type": "string", "enum": ["class", "species", "background"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "scope": { "type": "string", "enum": ["personal", "campaign"] },
+        "campaignId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "gmUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "creatorUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "payloadJson": { "type": "string", "minLength": 2, "maxLength": 24000 },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["systemId", "category", "name", "scope", "creatorUid", "creatorName", "payloadJson", "updatedAtMs", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -413,6 +433,14 @@
     "/campaigns/{campaignId}/sheetTemplates/{templateId}": {
       "schema": { "$ref": "#/entities/CustomSheetTemplate" },
       "description": "Shareable custom RPG system and character sheet templates available to all members of the campaign."
+    },
+    "/users/{userId}/homebrewRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/HomebrewRule" },
+      "description": "Personal cloud-synced homebrew classes, species, and backgrounds owned by the user."
+    },
+    "/campaigns/{campaignId}/homebrewRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/HomebrewRule" },
+      "description": "Campaign-shared homebrew classes, species, and backgrounds accessible to all campaign members."
     }
   }
 }

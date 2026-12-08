@@ -83,6 +83,9 @@ function sanitizeTemplateBlock(raw: unknown, idx: number): SheetBlock | null {
     if (typeof b.text === 'string' && b.text.trim()) {
       clean.text = b.text.trim().slice(0, 200);
     }
+    if (typeof b.dndBuildJson === 'string' && b.dndBuildJson.trim()) {
+      clean.dndBuildJson = b.dndBuildJson.slice(0, 4000);
+    }
     if (typeof b.marked === 'boolean') clean.marked = b.marked;
     if (typeof b.attrTag === 'string' && b.attrTag.trim()) {
       clean.attrTag = b.attrTag.trim().slice(0, 32);

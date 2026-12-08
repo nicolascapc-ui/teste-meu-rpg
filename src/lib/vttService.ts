@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -23,6 +24,7 @@ import {
 import { DEFAULT_THEME, sanitizeTheme } from './themes';
 import { createBlankSheetBlocks, DEFAULT_WIKI_FOLDERS, STARTER_ASSETS } from './templates';
 import { sanitizePublicInvestigation } from './investigationEngine';
+import type { DnD5eHomebrewCategory, DnD5eHomebrewDoc } from './dnd5eRules';
 import {
   FIELD_LIMITS,
   type ActiveDuelState,
@@ -2792,4 +2794,228 @@ export async function deleteCampaignSheetTemplate(campaignId: string, templateId
     );
   }
 }
+
+// -----------------------------------------------------------------------------
+// Cloud-Synced D&D 5e (2024) Homebrew Rules (Personal + Campaign)
+// -----------------------------------------------------------------------------
+export function subscribePersonalHomebrewRules(
+  userId: string,
+  onData: (rules: DnD5eHomebrewDoc[]) => void
+): Unsubscribe {
+  if (!userId) {
+    onData([]);
+    return () => {};
+  }
+  const path = `users/${userId}/homebrewRules`;
+  const q = query(
+    collection(db, 'users', userId, 'homebrewRules'),
+    where('creatorUid', '==', userId),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: DnD5eHomebrewDoc[] = snap.docs.map((d) => {
+        const raw = d.data();
+        return {
+          id: d.id,
+          systemId: 'dnd5e_2024',
+          category: raw.category as DnD5eHomebrewCategory,
+          name: String(raw.name || ''),
+          scope: 'personal',
+          creatorUid: String(raw.creatorUid || userId),
+          creatorName: String(raw.creatorName || 'Jogador'),
+          payloadJson: String(raw.payloadJson || '{}'),
+          updatedAtMs: Number(raw.updatedAtMs || Date.now()),
+        };
+      });
+      items.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      onData(items);
+    },
+    (err) => {
+      logFirestoreError(err, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeCampaignHomebrewRules(
+  campaignId: string,
+  onData: (rules: DnD5eHomebrewDoc[]) => void
+): Unsubscribe {
+  if (!campaignId || campaignId === 'personal_vault' || campaignId === 'personal_studio') {
+    onData([]);
+    return () => {};
+  }
+  const path = `campaigns/${campaignId}/homebrewRules`;
+  const q = query(
+    collection(db, 'campaigns', campaignId, 'homebrewRules'),
+    where('campaignId', '==', campaignId),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: DnD5eHomebrewDoc[] = snap.docs.map((d) => {
+        const raw = d.data();
+        return {
+          id: d.id,
+          systemId: 'dnd5e_2024',
+          category: raw.category as DnD5eHomebrewCategory,
+          name: String(raw.name || ''),
+          scope: 'campaign',
+          campaignId,
+          gmUid: String(raw.gmUid || ''),
+          creatorUid: String(raw.creatorUid || ''),
+          creatorName: String(raw.creatorName || 'Jogador'),
+          payloadJson: String(raw.payloadJson || '{}'),
+          updatedAtMs: Number(raw.updatedAtMs || Date.now()),
+        };
+      });
+      items.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      onData(items);
+    },
+    (err) => {
+      logFirestoreError(err, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function savePersonalHomebrewRule(params: {
+  userId: string;
+  creatorName: string;
+  id?: string;
+  category: DnD5eHomebrewCategory;
+  name: string;
+  payloadJson: string;
+}): Promise<DnD5eHomebrewDoc> {
+  const ruleId = params.id?.trim() || makeId('hb');
+  const cleanName = clampStr(params.name, 100) || 'Homebrew';
+  const cleanCreator = clampStr(params.creatorName, FIELD_LIMITS.DISPLAY_NAME) || 'Jogador';
+  const cleanPayload = String(params.payloadJson || '{}').slice(0, 24000);
+  const nowMs = Date.now();
+  const ref = doc(db, 'users', params.userId, 'homebrewRules', ruleId);
+  const path = `users/${params.userId}/homebrewRules/${ruleId}`;
+
+  try {
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      await updateDoc(ref, {
+        name: cleanName,
+        creatorName: cleanCreator,
+        payloadJson: cleanPayload,
+        updatedAtMs: nowMs,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        systemId: 'dnd5e_2024',
+        category: params.category,
+        name: cleanName,
+        scope: 'personal',
+        creatorUid: params.userId,
+        creatorName: cleanCreator,
+        payloadJson: cleanPayload,
+        updatedAtMs: nowMs,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+
+  return {
+    id: ruleId,
+    systemId: 'dnd5e_2024',
+    category: params.category,
+    name: cleanName,
+    scope: 'personal',
+    creatorUid: params.userId,
+    creatorName: cleanCreator,
+    payloadJson: cleanPayload,
+    updatedAtMs: nowMs,
+  };
+}
+
+export async function deletePersonalHomebrewRule(userId: string, ruleId: string) {
+  const path = `users/${userId}/homebrewRules/${ruleId}`;
+  try {
+    await deleteDoc(doc(db, 'users', userId, 'homebrewRules', ruleId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function saveCampaignHomebrewRule(params: {
+  campaignId: string;
+  gmUid: string;
+  creatorUid: string;
+  creatorName: string;
+  id?: string;
+  category: DnD5eHomebrewCategory;
+  name: string;
+  payloadJson: string;
+}): Promise<DnD5eHomebrewDoc> {
+  const ruleId = params.id?.trim() || makeId('hb');
+  const cleanName = clampStr(params.name, 100) || 'Homebrew';
+  const cleanCreator = clampStr(params.creatorName, FIELD_LIMITS.DISPLAY_NAME) || 'Jogador';
+  const cleanPayload = String(params.payloadJson || '{}').slice(0, 24000);
+  const nowMs = Date.now();
+  const ref = doc(db, 'campaigns', params.campaignId, 'homebrewRules', ruleId);
+  const path = `campaigns/${params.campaignId}/homebrewRules/${ruleId}`;
+
+  try {
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      await updateDoc(ref, {
+        name: cleanName,
+        creatorName: cleanCreator,
+        payloadJson: cleanPayload,
+        updatedAtMs: nowMs,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        systemId: 'dnd5e_2024',
+        category: params.category,
+        name: cleanName,
+        scope: 'campaign',
+        campaignId: params.campaignId,
+        gmUid: params.gmUid,
+        creatorUid: params.creatorUid,
+        creatorName: cleanCreator,
+        payloadJson: cleanPayload,
+        updatedAtMs: nowMs,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+
+  return {
+    id: ruleId,
+    systemId: 'dnd5e_2024',
+    category: params.category,
+    name: cleanName,
+    scope: 'campaign',
+    campaignId: params.campaignId,
+    gmUid: params.gmUid,
+    creatorUid: params.creatorUid,
+    creatorName: cleanCreator,
+    payloadJson: cleanPayload,
+    updatedAtMs: nowMs,
+  };
+}
+
+export async function deleteCampaignHomebrewRule(campaignId: string, ruleId: string) {
+  const path = `campaigns/${campaignId}/homebrewRules/${ruleId}`;
+  try {
+    await deleteDoc(doc(db, 'campaigns', campaignId, 'homebrewRules', ruleId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
 
