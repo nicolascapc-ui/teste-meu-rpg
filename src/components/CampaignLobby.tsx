@@ -809,7 +809,7 @@ export function CampaignLobby({
               </div>
             )}
 
-            <div className="vtt-canvas min-h-[560px] max-h-[80vh] flex flex-col overflow-hidden">
+            <div className="vtt-canvas h-[78vh] min-h-[540px] max-h-[880px] flex flex-col overflow-hidden border vtt-border">
               <CharacterSheetPanel
                 uploadContext={{
                   campaignId: `personal_vault_${user.uid}`,

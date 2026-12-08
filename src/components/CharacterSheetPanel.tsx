@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   BookmarkPlus,
   Camera,
@@ -329,7 +330,7 @@ export function CharacterSheetPanel({
   onShareToChat,
   onNotify,
 }: CharacterSheetPanelProps) {
-  const [selectedId, setSelectedId] = useState<string>(sheets[0]?.id || '');
+  const [selectedId, setSelectedId] = useState<string>('');
   const [showNewDrawer, setShowNewDrawer] = useState(false);
   const [newCreationTab, setNewCreationTab] = useState<
     'scratch' | 'systems' | 'personal' | 'templates' | 'pdf'
@@ -419,6 +420,7 @@ export function CharacterSheetPanel({
 
   const [pdfResolvedUrl, setPdfResolvedUrl] = useState('');
   const [avatarResolvedUrl, setAvatarResolvedUrl] = useState('');
+  const [avatarUrlsBySheetId, setAvatarUrlsBySheetId] = useState<Record<string, string>>({});
   const [optimisticById, setOptimisticById] = useState<Record<string, CharacterSheet>>({});
   const lastLocalEditAtRef = useRef<number>(0);
 
@@ -442,7 +444,7 @@ export function CharacterSheetPanel({
   const [onlyTrainedSkills, setOnlyTrainedSkills] = useState(false);
   const [showSystemQuickAdd, setShowSystemQuickAdd] = useState(false);
 
-  const baseSheet = sheets.find((s) => s.id === selectedId) || sheets[0] || null;
+  const baseSheet = selectedId ? sheets.find((s) => s.id === selectedId) || null : null;
   const activeSheet = baseSheet ? optimisticById[baseSheet.id] || baseSheet : null;
 
   useEffect(() => {
@@ -460,11 +462,45 @@ export function CharacterSheetPanel({
     return activeSheet.blocks.filter((b) => b.type === 'attribute');
   }, [activeSheet]);
 
+  // Reset selectedId cleanly if the open sheet was deleted; never auto-open a sheet on mount
   useEffect(() => {
-    if (!activeSheet && sheets.length > 0) {
-      setSelectedId(sheets[0].id);
+    if (selectedId && !sheets.some((s) => s.id === selectedId)) {
+      setSelectedId('');
     }
-  }, [sheets, activeSheet]);
+  }, [sheets, selectedId]);
+
+  // Resolve portrait URLs for all character icons in the gallery and session icon bar
+  const sheetAvatarSignature = useMemo(
+    () => sheets.map((s) => `${s.id}:${s.avatarMediaId || ''}:${s.avatarUrl || ''}`).join('|'),
+    [sheets]
+  );
+
+  useEffect(() => {
+    let alive = true;
+    const loadAllAvatars = async () => {
+      const next: Record<string, string> = {};
+      await Promise.all(
+        sheets.map(async (s) => {
+          if (!s.avatarMediaId && !s.avatarUrl) return;
+          try {
+            const url = await resolveMediaUrl(
+              s.avatarMediaId || '',
+              s.avatarUrl || '',
+              uploadContext.campaignId
+            );
+            if (url) next[s.id] = url;
+          } catch {
+            // ignore broken/unresolvable avatar
+          }
+        })
+      );
+      if (alive) setAvatarUrlsBySheetId(next);
+    };
+    void loadAllAvatars();
+    return () => {
+      alive = false;
+    };
+  }, [sheetAvatarSignature, uploadContext.campaignId]);
 
   useEffect(() => {
     if (sheetAttributes.length > 0 && !itemAttr1) {
@@ -5234,40 +5270,114 @@ export function CharacterSheetPanel({
     );
   }
 
-  return (
-    <div className="h-full flex flex-col">
-      {/* Minimalist Top Bar: Sheet Selector + Discrete Links */}
-      <div className="px-6 py-4 border-b vtt-border flex items-center justify-between gap-4 vtt-subtle">
-        <select
-          value={activeSheet?.id || ''}
-          onChange={(e) => setSelectedId(e.target.value)}
-          className="flex-1 px-3 py-2 text-xs font-semibold border vtt-border vtt-surface min-w-0"
-          aria-label="Selecionar ficha"
-        >
-          {sheets.length === 0 && <option value="">Nenhuma ficha</option>}
-          {sheets.map((s) => {
-            const visLabel =
-              s.visibility === 'claimable'
-                ? ' · Reivindicável'
-                : s.visibility === 'public'
-                  ? ' · Pública'
-                  : s.visibility === 'gm_hidden'
-                    ? ' · Oculta'
-                    : '';
-            const ownerSuffix =
-              s.ownerName && s.ownerUid !== currentUserUid ? ` (${s.ownerName})` : '';
-            return (
-              <option key={s.id} value={s.id}>
-                {s.name}
-                {s.templateId ? ` · ${s.templateId}` : ''}
-                {visLabel}
-                {ownerSuffix}
-              </option>
-            );
-          })}
-        </select>
+  function getSheetInitials(name: string): string {
+    const clean = (name || '').trim();
+    if (!clean) return '?';
+    const parts = clean.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    }
+    return clean.slice(0, 2).toUpperCase();
+  }
 
-        <div className="flex items-center gap-3 shrink-0">
+  return (
+    <div className="h-full min-h-0 flex flex-col">
+      {/* Top Bar: Clickable Portrait Icons Strip (in session) or Back-to-Icons Bar (in Lobby) */}
+      <div className="px-4 sm:px-5 py-3 border-b vtt-border flex items-center justify-between gap-3 vtt-subtle shrink-0">
+        {isOutOfSessionVault ? (
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            {activeSheet ? (
+              <button
+                type="button"
+                onClick={() => setSelectedId('')}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold border vtt-border vtt-surface hover:vtt-accent-text transition-colors shrink-0"
+                title="Voltar para ícones dos personagens"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Fichas</span>
+              </button>
+            ) : (
+              <span className="text-xs font-semibold vtt-muted truncate">
+                {sheets.length > 0
+                  ? `${sheets.length} ${sheets.length === 1 ? 'personagem' : 'personagens'}`
+                  : 'Nenhuma ficha'}
+              </span>
+            )}
+            {activeSheet && (
+              <span className="text-xs font-bold font-typewriter truncate">
+                {activeSheet.name}
+              </span>
+            )}
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 overflow-x-auto min-w-0 flex-1 py-0.5">
+            {sheets.length === 0 ? (
+              <span className="text-xs vtt-muted whitespace-nowrap">Nenhuma ficha</span>
+            ) : (
+              sheets.map((s) => {
+                const isOpen = activeSheet?.id === s.id;
+                const portraitUrl = avatarUrlsBySheetId[s.id];
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    draggable={canDragToCanvas}
+                    onDragStart={(e) => {
+                      if (!canDragToCanvas) return;
+                      e.dataTransfer.setData(
+                        'application/x-vtt-sheet',
+                        JSON.stringify({
+                          sheetId: s.id,
+                          name: s.name,
+                          imageUrl: s.avatarUrl || '',
+                          mediaId: s.avatarMediaId || '',
+                        })
+                      );
+                      e.dataTransfer.effectAllowed = 'copy';
+                    }}
+                    onClick={() => {
+                      setShowNewDrawer(false);
+                      setSelectedId((cur) => (cur === s.id ? '' : s.id));
+                    }}
+                    className={`group relative flex items-center gap-2 pr-2.5 pl-1 py-1 rounded-lg border transition-all shrink-0 cursor-pointer ${
+                      isOpen
+                        ? 'vtt-surface border-[var(--accent-primary)] ring-1 ring-[var(--accent-primary)]/40 shadow-sm'
+                        : 'vtt-canvas vtt-border opacity-80 hover:opacity-100 hover:vtt-surface'
+                    }`}
+                    title={
+                      isOpen
+                        ? `Clique para fechar a ficha de ${s.name}`
+                        : `Clique para abrir a ficha de ${s.name}`
+                    }
+                  >
+                    <span className="relative w-8 h-8 rounded-md overflow-hidden vtt-subtle border vtt-border flex items-center justify-center shrink-0">
+                      {portraitUrl ? (
+                        <img
+                          src={portraitUrl}
+                          alt={s.name}
+                          draggable={false}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span className="text-[11px] font-bold font-typewriter vtt-accent-text">
+                          {getSheetInitials(s.name)}
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-[11px] font-semibold max-w-[84px] truncate">
+                      {s.name}
+                    </span>
+                    {isOpen && (
+                      <X className="w-3 h-3 vtt-muted group-hover:vtt-accent-text shrink-0" />
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        )}
+
+        <div className="flex items-center gap-2.5 shrink-0">
           {activeSheet && (
             <div className="flex items-center gap-1 pr-2 border-r vtt-border">
               <button
@@ -5310,7 +5420,7 @@ export function CharacterSheetPanel({
               title="Abrir Ficha em Tela Cheia (Layout Bento RPG)"
             >
               <Maximize2 className="w-3 h-3" />
-              <span>Tela Cheia</span>
+              <span className="hidden sm:inline">Tela Cheia</span>
             </button>
           )}
           <button
@@ -5321,14 +5431,14 @@ export function CharacterSheetPanel({
             }}
             className="text-xs font-semibold vtt-accent-text hover:underline whitespace-nowrap"
           >
-            {showNewDrawer ? 'Fechar' : '+ Nova Ficha'}
+            {showNewDrawer ? 'Fechar' : '+ Nova'}
           </button>
         </div>
       </div>
 
       {/* Creation Drawer (Progressive Disclosure & -40% Text Cut) */}
       {showNewDrawer && (
-        <div className="p-6 border-b vtt-border vtt-canvas space-y-6 overflow-y-auto max-h-[82vh]">
+        <div className="p-6 border-b vtt-border vtt-canvas space-y-6 overflow-y-auto overscroll-contain max-h-[75vh] shrink-0">
           <div className="flex items-center justify-between gap-4 border-b vtt-border pb-3">
             <div className="flex items-center gap-5 overflow-x-auto">
               <button
@@ -5861,43 +5971,146 @@ export function CharacterSheetPanel({
         </div>
       )}
 
-      {/* Active Sheet Content */}
+      {/* Character Portrait Icons Gallery (when no sheet is open) OR Scrollable Active Sheet */}
       {!activeSheet ? (
-        <div className="flex-1 flex flex-col items-center justify-center p-10 text-center space-y-6">
-          <div className="space-y-2 max-w-xs">
-            <h2 className="text-base font-bold font-typewriter">Nenhuma Ficha Selecionada</h2>
-            <p className="text-xs vtt-muted leading-relaxed">
-              Crie uma ficha em branco, use um modelo do sistema ou importe um PDF.
-            </p>
-          </div>
-          <div className="flex flex-col items-center gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                setNewCreationTab('scratch');
-                setShowNewDrawer(true);
-              }}
-              className="px-6 py-3 text-xs font-semibold vtt-accent-btn"
+        sheets.length > 0 ? (
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-5">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-xs vtt-muted">
+                Clique em um personagem para abrir a ficha.
+              </p>
+            </div>
+
+            <div
+              className={`grid gap-4 sm:gap-5 ${
+                isOutOfSessionVault
+                  ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4'
+                  : 'grid-cols-2 sm:grid-cols-3'
+              }`}
             >
-              Criar Ficha
-            </button>
-            <label className="text-xs font-medium vtt-muted hover:opacity-100 cursor-pointer underline underline-offset-4">
-              {importingPdf ? importStatus || 'Lendo PDF...' : 'Importar PDF'}
-              <input
-                type="file"
-                accept="application/pdf"
-                className="hidden"
-                disabled={importingPdf}
-                onChange={(e) => {
-                  void handleSmartPdfImport(e.target.files?.[0]);
-                  e.target.value = '';
+              {sheets.map((s) => {
+                const portraitUrl = avatarUrlsBySheetId[s.id];
+                const visBadge =
+                  s.visibility === 'claimable'
+                    ? 'Disponível'
+                    : s.visibility === 'gm_hidden'
+                      ? 'Oculta'
+                      : null;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    draggable={canDragToCanvas}
+                    onDragStart={(e) => {
+                      if (!canDragToCanvas) return;
+                      e.dataTransfer.setData(
+                        'application/x-vtt-sheet',
+                        JSON.stringify({
+                          sheetId: s.id,
+                          name: s.name,
+                          imageUrl: s.avatarUrl || '',
+                          mediaId: s.avatarMediaId || '',
+                        })
+                      );
+                      e.dataTransfer.effectAllowed = 'copy';
+                    }}
+                    onClick={() => {
+                      setShowNewDrawer(false);
+                      setSelectedId(s.id);
+                    }}
+                    className="group text-left flex flex-col items-center p-3 rounded-xl vtt-surface border vtt-border hover:border-[var(--accent-primary)] transition-all cursor-pointer"
+                  >
+                    <div className="relative w-full aspect-square rounded-lg overflow-hidden vtt-canvas border vtt-border flex items-center justify-center">
+                      {portraitUrl ? (
+                        <img
+                          src={portraitUrl}
+                          alt={s.name}
+                          draggable={false}
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        />
+                      ) : (
+                        <span className="text-2xl sm:text-3xl font-bold font-typewriter vtt-accent-text opacity-85">
+                          {getSheetInitials(s.name)}
+                        </span>
+                      )}
+                      {visBadge && (
+                        <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider bg-black/75 text-white rounded">
+                          {visBadge}
+                        </span>
+                      )}
+                    </div>
+                    <div className="w-full pt-2.5 text-center space-y-0.5">
+                      <p className="text-xs sm:text-sm font-bold font-typewriter truncate group-hover:vtt-accent-text transition-colors">
+                        {s.name}
+                      </p>
+                      <p className="text-[10px] vtt-muted truncate">
+                        {s.templateId || s.subtitle || 'Ficha'}
+                        {!isOutOfSessionVault &&
+                        s.ownerName &&
+                        s.ownerUid !== currentUserUid
+                          ? ` · ${s.ownerName}`
+                          : ''}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+
+              {/* Quick Create Card */}
+              <button
+                type="button"
+                onClick={() => {
+                  setNewCreationTab('scratch');
+                  setShowNewDrawer(true);
                 }}
-              />
-            </label>
+                className="group flex flex-col items-center justify-center p-3 rounded-xl border border-dashed vtt-border hover:border-[var(--accent-primary)] vtt-canvas/50 hover:vtt-surface transition-all min-h-[140px] cursor-pointer"
+              >
+                <div className="w-11 h-11 rounded-full border vtt-border flex items-center justify-center vtt-muted group-hover:vtt-accent-text group-hover:border-[var(--accent-primary)] transition-colors">
+                  <Plus className="w-5 h-5" />
+                </div>
+                <span className="mt-2.5 text-xs font-semibold vtt-muted group-hover:vtt-text">
+                  Nova Ficha
+                </span>
+              </button>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col items-center justify-center p-10 text-center space-y-6">
+            <div className="space-y-2 max-w-xs">
+              <h2 className="text-base font-bold font-typewriter">Nenhuma Ficha Criada</h2>
+              <p className="text-xs vtt-muted leading-relaxed">
+                Crie uma ficha do zero, escolha um sistema pronto ou importe um PDF.
+              </p>
+            </div>
+            <div className="flex flex-col items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setNewCreationTab('scratch');
+                  setShowNewDrawer(true);
+                }}
+                className="px-6 py-3 text-xs font-semibold vtt-accent-btn"
+              >
+                Criar Ficha
+              </button>
+              <label className="text-xs font-medium vtt-muted hover:opacity-100 cursor-pointer underline underline-offset-4">
+                {importingPdf ? importStatus || 'Lendo PDF...' : 'Importar PDF'}
+                <input
+                  type="file"
+                  accept="application/pdf"
+                  className="hidden"
+                  disabled={importingPdf}
+                  onChange={(e) => {
+                    void handleSmartPdfImport(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+        )
       ) : (
-        <div className="flex-1 overflow-y-auto p-6 space-y-8">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-8">
           {/* Claimable Sheet Banner for Players */}
           {!isOutOfSessionVault &&
             activeSheet.visibility === 'claimable' &&

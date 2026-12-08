@@ -116,6 +116,79 @@ function stripUndefinedDeep<T>(value: T): T {
   return value;
 }
 
+/**
+ * Firestore forbids nested arrays (Array<Array<T>>), such as SheetBlock.tableRows (string[][]).
+ * We encode each row as `{ cells: string[] }` on write and decode transparently back to `string[][]` on read.
+ */
+function serializeSheetBlockForFirestore(block: SheetBlock): Record<string, unknown> {
+  const { tableRows, ...rest } = block;
+  const serialized: Record<string, unknown> = { ...rest };
+  if (Array.isArray(tableRows)) {
+    serialized.tableRows = tableRows.map((row) => {
+      if (Array.isArray(row)) {
+        return { cells: row.map((cell) => String(cell ?? '')) };
+      }
+      if (row && typeof row === 'object' && Array.isArray((row as { cells?: unknown }).cells)) {
+        return {
+          cells: ((row as { cells: unknown[] }).cells || []).map((cell) => String(cell ?? '')),
+        };
+      }
+      return { cells: [] };
+    });
+  }
+  return stripUndefinedDeep(serialized);
+}
+
+function serializeBlocksForFirestore(blocks: SheetBlock[]): Record<string, unknown>[] {
+  return blocks.map((b) => serializeSheetBlockForFirestore(b));
+}
+
+function deserializeSheetBlockFromFirestore(raw: unknown): SheetBlock {
+  const b = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  if (Array.isArray(b.tableRows)) {
+    const decodedRows: string[][] = b.tableRows.map((row) => {
+      if (Array.isArray(row)) {
+        return row.map((cell) => String(cell ?? ''));
+      }
+      if (row && typeof row === 'object' && Array.isArray((row as { cells?: unknown }).cells)) {
+        return ((row as { cells: unknown[] }).cells || []).map((cell) => String(cell ?? ''));
+      }
+      return [];
+    });
+    return { ...(b as unknown as SheetBlock), tableRows: decodedRows };
+  }
+  return b as unknown as SheetBlock;
+}
+
+function deserializeBlocksFromFirestore(rawBlocks: unknown): SheetBlock[] {
+  if (!Array.isArray(rawBlocks)) return [];
+  return rawBlocks.map((b) => deserializeSheetBlockFromFirestore(b));
+}
+
+function serializeChatAttachmentForFirestore(
+  attachment: ChatAttachment | null | undefined
+): Record<string, unknown> | null {
+  if (!attachment) return null;
+  const out: Record<string, unknown> = { ...attachment };
+  if (attachment.itemBlock) {
+    out.itemBlock = serializeSheetBlockForFirestore(attachment.itemBlock);
+  }
+  return stripUndefinedDeep(out);
+}
+
+function deserializeChatMessageFromFirestore(msg: ChatMessage): ChatMessage {
+  if (msg?.attachment?.itemBlock) {
+    return {
+      ...msg,
+      attachment: {
+        ...msg.attachment,
+        itemBlock: deserializeSheetBlockFromFirestore(msg.attachment.itemBlock),
+      },
+    };
+  }
+  return msg;
+}
+
 function sanitizeGridConfig(grid: GridConfig): GridConfig {
   const num = (v: unknown, fallback: number, min: number, max: number) => {
     const n = Number(v);
@@ -691,10 +764,14 @@ export function subscribeSheets(
           qPrimary,
           (snap) => {
             reset();
-            const list = snap.docs.map((d) => ({
-              id: d.id,
-              ...(d.data() as Omit<CharacterSheet, 'id'>),
-            }));
+            const list = snap.docs.map((d) => {
+              const data = d.data() as Omit<CharacterSheet, 'id'>;
+              return {
+                id: d.id,
+                ...data,
+                blocks: deserializeBlocksFromFirestore(data.blocks),
+              };
+            });
             onData(list);
           },
           fail
@@ -731,10 +808,14 @@ export function subscribeSheets(
         qPrimary,
         (snap) => {
           reset();
-          ownSheets = snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<CharacterSheet, 'id'>),
-          }));
+          ownSheets = snap.docs.map((d) => {
+            const data = d.data() as Omit<CharacterSheet, 'id'>;
+            return {
+              id: d.id,
+              ...data,
+              blocks: deserializeBlocksFromFirestore(data.blocks),
+            };
+          });
           emitMerged();
         },
         fail
@@ -753,10 +834,14 @@ export function subscribeSheets(
         qShared,
         (snap) => {
           reset();
-          sharedSheets = snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<CharacterSheet, 'id'>),
-          }));
+          sharedSheets = snap.docs.map((d) => {
+            const data = d.data() as Omit<CharacterSheet, 'id'>;
+            return {
+              id: d.id,
+              ...data,
+              blocks: deserializeBlocksFromFirestore(data.blocks),
+            };
+          });
           emitMerged();
         },
         fail
@@ -897,7 +982,14 @@ export function subscribeCampaignSheetTemplates(
         (snap) => {
           reset();
           const list = snap.docs
-            .map((d) => ({ id: d.id, ...(d.data() as Omit<CustomSheetTemplate, 'id'>) }))
+            .map((d) => {
+              const data = d.data() as Omit<CustomSheetTemplate, 'id'>;
+              return {
+                id: d.id,
+                ...data,
+                blocks: deserializeBlocksFromFirestore(data.blocks),
+              };
+            })
             .sort((a, b) => {
               const ta =
                 typeof a.updatedAt === 'number' ? a.updatedAt : a.updatedAt?.toMillis?.() || 0;
@@ -1855,11 +1947,11 @@ export async function createCharacterSheet(params: {
   blocks?: SheetBlock[];
 }): Promise<string> {
   const id = makeId('sht');
-  const blocks = stripUndefinedDeep(
+  const rawBlocks =
     params.blocks && params.blocks.length > 0
       ? params.blocks.slice(0, FIELD_LIMITS.MAX_BLOCKS)
-      : createBlankSheetBlocks()
-  );
+      : createBlankSheetBlocks();
+  const blocks = serializeBlocksForFirestore(rawBlocks);
   const validVis: SheetVisibility =
     params.visibility === 'public' ||
     params.visibility === 'gm_hidden' ||
@@ -1926,7 +2018,7 @@ export async function updateCharacterSheet(
       pdfUrl: clampStr(updates.pdfUrl, FIELD_LIMITS.URL_MAX),
       pdfMediaId: clampStr(updates.pdfMediaId, FIELD_LIMITS.MEDIA_ID),
       pdfFileName: clampStr(updates.pdfFileName, 200),
-      blocks: stripUndefinedDeep(updates.blocks.slice(0, FIELD_LIMITS.MAX_BLOCKS)),
+      blocks: serializeBlocksForFirestore(updates.blocks.slice(0, FIELD_LIMITS.MAX_BLOCKS)),
       updatedAt: serverTimestamp(),
     };
     if (updates.ownerUid && updates.ownerUid.trim()) {
@@ -2213,7 +2305,17 @@ export function subscribeLiveGeneralChat(
   return onSnapshot(
     doc(db, 'campaigns', campaignId, 'live', 'chat'),
     (snap) => {
-      onData(snap.exists() ? (snap.data() as LiveCampaignChat) : null);
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snap.data() as LiveCampaignChat;
+      onData({
+        ...data,
+        messages: Array.isArray(data.messages)
+          ? data.messages.map((m) => deserializeChatMessageFromFirestore(m))
+          : [],
+      });
     },
     (err) => {
       // Gracefully ignore missing permission or non-existent doc on brand-new legacy campaigns
@@ -2274,7 +2376,7 @@ export async function sendGeneralChatMessage(params: {
   currentMessages?: ChatMessage[];
   currentRoster?: ChatRosterEntry[];
 }) {
-  const msg: ChatMessage = stripUndefinedDeep({
+  const msg = stripUndefinedDeep({
     id: makeId('cmsg'),
     campaignId: params.campaignId,
     gmUid: params.gmUid,
@@ -2284,7 +2386,7 @@ export async function sendGeneralChatMessage(params: {
     senderRole: params.senderRole,
     text: clampStr(params.text, 4000),
     replyTo: params.replyTo || null,
-    attachment: params.attachment || null,
+    attachment: serializeChatAttachmentForFirestore(params.attachment),
     timestampMs: Date.now(),
   });
 
@@ -2297,7 +2399,12 @@ export async function sendGeneralChatMessage(params: {
 
     const baseMessages =
       params.currentMessages && params.currentMessages.length > 0
-        ? params.currentMessages
+        ? params.currentMessages.map((m) =>
+            stripUndefinedDeep({
+              ...m,
+              attachment: serializeChatAttachmentForFirestore(m.attachment),
+            })
+          )
         : Array.isArray(existingData?.messages)
         ? existingData.messages
         : [];
@@ -2342,7 +2449,14 @@ export async function deleteGeneralChatMessage(params: {
   messageId: string;
   currentMessages: ChatMessage[];
 }) {
-  const nextMessages = params.currentMessages.filter((m) => m.id !== params.messageId);
+  const nextMessages = params.currentMessages
+    .filter((m) => m.id !== params.messageId)
+    .map((m) =>
+      stripUndefinedDeep({
+        ...m,
+        attachment: serializeChatAttachmentForFirestore(m.attachment),
+      })
+    );
   const ref = doc(db, 'campaigns', params.campaignId, 'live', 'chat');
   try {
     await updateDoc(ref, {
@@ -2372,7 +2486,12 @@ export function subscribePrivateChatMessages(
           (snap) => {
             reset();
             const list = snap.docs
-              .map((d) => ({ id: d.id, ...(d.data() as Omit<ChatMessage, 'id'>) }))
+              .map((d) =>
+                deserializeChatMessageFromFirestore({
+                  id: d.id,
+                  ...(d.data() as Omit<ChatMessage, 'id'>),
+                })
+              )
               .sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0));
             onData(list);
           },
@@ -2402,7 +2521,12 @@ export function subscribePrivateChatMessages(
         query(colRef, where('senderUid', '==', currentUid)),
         (snap) => {
           reset();
-          sentList = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ChatMessage, 'id'>) }));
+          sentList = snap.docs.map((d) =>
+            deserializeChatMessageFromFirestore({
+              id: d.id,
+              ...(d.data() as Omit<ChatMessage, 'id'>),
+            })
+          );
           emitMerged();
         },
         fail
@@ -2417,7 +2541,12 @@ export function subscribePrivateChatMessages(
         query(colRef, where('recipientUid', '==', currentUid)),
         (snap) => {
           reset();
-          recvList = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ChatMessage, 'id'>) }));
+          recvList = snap.docs.map((d) =>
+            deserializeChatMessageFromFirestore({
+              id: d.id,
+              ...(d.data() as Omit<ChatMessage, 'id'>),
+            })
+          );
           emitMerged();
         },
         fail
@@ -2457,7 +2586,7 @@ export async function sendPrivateChatMessage(params: {
     recipientName: clampStr(params.recipientName, FIELD_LIMITS.DISPLAY_NAME) || 'Participante',
     text: clampStr(params.text, 4000),
     replyTo: params.replyTo || null,
-    attachment: params.attachment || null,
+    attachment: serializeChatAttachmentForFirestore(params.attachment),
     timestampMs: Date.now(),
   });
   try {
@@ -2615,7 +2744,9 @@ export async function saveCampaignSheetTemplate(params: {
   blocks: SheetBlock[];
 }): Promise<string> {
   const templateId = params.id?.trim() || makeId('tpl');
-  const boundedBlocks = stripUndefinedDeep(params.blocks.slice(0, FIELD_LIMITS.MAX_BLOCKS));
+  const boundedBlocks = serializeBlocksForFirestore(
+    params.blocks.slice(0, FIELD_LIMITS.MAX_BLOCKS)
+  );
   const payload = stripUndefinedDeep({
     campaignId: params.campaignId,
     gmUid: params.gmUid,
