@@ -135,6 +135,7 @@ import {
   removePlayerMapMarker,
   saveCampaignSheetTemplate,
   saveInvestigationJournalEntry,
+  sendGeneralChatMessage,
   sendHandoutToPlayer,
   subscribeCampaignDoc,
   subscribeCampaignMembers,
@@ -170,6 +171,7 @@ import {
 import { TabletopCanvas, type CanvasTool } from '../components/TabletopCanvas';
 import { SceneEffectsStage } from '../components/SceneEffectsOverlay';
 import { DiceRollOverlay, type ActiveDiceAnimation } from '../components/DiceRollOverlay';
+import { applyChatAttachmentToSheet } from '../lib/sheetChatShare';
 import { HandoutOverlay } from '../components/HandoutOverlay';
 import { DuelArena3DOverlay, DuelSetupModal } from '../components/DuelArena3DOverlay';
 import { InvestigationSceneOverlay } from '../components/InvestigationSceneOverlay';
@@ -262,6 +264,7 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
   const [detectingWalls, setDetectingWalls] = useState(false);
   const [toast, setToast] = useState('');
   const [activeRollAnim, setActiveRollAnim] = useState<ActiveDiceAnimation | null>(null);
+  const lastRollParamsRef = useRef<Parameters<typeof handleDiceOrChat>[0] | null>(null);
 
   // Real-Time Scene Switch ("Troca em Tempo Real"):
   // OFF by default -> clicking another scene only switches the GM's canvas while players' live gameplay keeps running uninterrupted!
@@ -1914,8 +1917,9 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
     const rollerDisplay = params.rollerName || `${user.displayName || 'Mestre'} (Mestre)`;
 
     if (evalResult.outcome !== 'chat') {
+      lastRollParamsRef.current = params;
       setActiveRollAnim({
-        id: `anim_${Date.now()}`,
+        id: `anim_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         rollerName: rollerDisplay,
         label: params.label || 'Rolagem de Dados',
         formula: evalResult.formula,
@@ -3960,6 +3964,18 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
                     fumbleMax,
                   });
                 }}
+                onShareToChat={async (attachment, introText) => {
+                  await sendGeneralChatMessage({
+                    campaignId: campaign.id,
+                    gmUid: campaign.gmUid,
+                    senderUid: user.uid,
+                    senderName: user.displayName || 'Mestre',
+                    senderRole: 'gm',
+                    text: introText || '',
+                    attachment,
+                  });
+                  notify(`"${attachment.title}" compartilhado no chat da mesa.`);
+                }}
                 onNotify={notify}
               />
             )}
@@ -3982,14 +3998,19 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
                 currentUid={user.uid}
                 currentName={user.displayName || 'Mestre'}
                 isGM
+                campaignSystem={campaign.system}
                 uploadContext={uploadContext}
                 members={members}
                 sheets={sheets}
                 scenes={scenes}
                 activeScene={activeScene}
-                onAddItemToSheet={async (sheetId, itemBlock) => {
+                onAddItemToSheet={async (sheetId, attachment) => {
                   const target = sheets.find((s) => s.id === sheetId);
                   if (!target) return;
+                  const { blocks: nextBlocks, feedback } = applyChatAttachmentToSheet(
+                    target,
+                    attachment
+                  );
                   await updateCharacterSheet(campaign.id, target.id, {
                     name: target.name,
                     subtitle: target.subtitle,
@@ -4001,7 +4022,19 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
                     pdfUrl: target.pdfUrl,
                     pdfMediaId: target.pdfMediaId,
                     pdfFileName: target.pdfFileName,
-                    blocks: [...target.blocks, itemBlock],
+                    blocks: nextBlocks,
+                  });
+                  notify(feedback);
+                }}
+                onRollFormula={async ({ label, formula, rollerName, blocks }) => {
+                  await handleDiceOrChat({
+                    input: formula,
+                    label,
+                    mode: 'normal',
+                    explode: false,
+                    visibility: 'public',
+                    blocks,
+                    rollerName,
                   });
                 }}
                 onSelectSceneById={(sceneId) => {
@@ -4222,8 +4255,17 @@ export function GMWorkspace({ user, campaignId, onExit }: GMWorkspaceProps) {
         onNotify={notify}
       />
 
-      {/* Dynamic Tumbling Dice Roll Animation */}
-      <DiceRollOverlay roll={activeRollAnim} onComplete={clearRollAnim} position="bottom-right" />
+      {/* Dynamic Tumbling Dice Roll Animation (renders above Fullscreen Sheets at z-[120]) */}
+      <DiceRollOverlay
+        roll={activeRollAnim}
+        onComplete={clearRollAnim}
+        onReroll={() => {
+          if (lastRollParamsRef.current) {
+            void handleDiceOrChat(lastRollParamsRef.current);
+          }
+        }}
+        position="bottom-right"
+      />
     </div>
   );
 }

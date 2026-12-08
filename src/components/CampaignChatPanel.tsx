@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  Dices,
   Download,
   FileText,
   Image as ImageIcon,
@@ -12,6 +13,7 @@ import {
   Reply,
   Send,
   Shield,
+  Sparkles,
   Sword,
   Trash2,
   Upload,
@@ -45,6 +47,9 @@ import {
   subscribePrivateChatMessages,
   syncChatRoster,
 } from '../lib/vttService';
+import { detectOfficialSystemId } from '../lib/officialSystemTemplates';
+import { extractShareableEntriesFromSheet } from '../lib/sheetChatShare';
+import { SystemQuickAddModal, type SystemMode } from './SystemQuickAddModal';
 
 interface CampaignChatPanelProps {
   campaignId: string;
@@ -53,19 +58,24 @@ interface CampaignChatPanelProps {
   currentUid: string;
   currentName: string;
   isGM: boolean;
+  campaignSystem?: string;
   uploadContext: CampaignUploadContext;
   members?: CampaignMember[];
   sheets: CharacterSheet[];
   scenes?: Scene[];
   activeScene?: Scene | null;
-  onAddItemToSheet?: (sheetId: string, itemBlock: SheetBlock) => Promise<void>;
+  onAddItemToSheet?: (sheetId: string, attachment: ChatAttachment) => Promise<void>;
+  onRollFormula?: (params: {
+    label: string;
+    formula: string;
+    rollerName?: string;
+    blocks?: SheetBlock[];
+  }) => Promise<void>;
   onSelectSceneById?: (sceneId: string) => void;
   onNotify?: (msg: string) => void;
 }
 
 type AttachMenuTab = 'none' | 'item' | 'character' | 'scene';
-
-const DICE_CHOICES = ['1d20', '2d6', '1d100', '1d12', '1d10', '1d8', '1d6', '1d4'];
 
 export function CampaignChatPanel({
   campaignId,
@@ -74,12 +84,14 @@ export function CampaignChatPanel({
   currentUid,
   currentName,
   isGM,
+  campaignSystem,
   uploadContext,
   members = [],
   sheets,
   scenes = [],
   activeScene,
   onAddItemToSheet,
+  onRollFormula,
   onSelectSceneById,
   onNotify,
 }: CampaignChatPanelProps) {
@@ -92,16 +104,9 @@ export function CampaignChatPanel({
   const [replyTo, setReplyTo] = useState<ChatReplyRef | null>(null);
   const [pendingAttachment, setPendingAttachment] = useState<ChatAttachment | null>(null);
   const [attachMenu, setAttachMenu] = useState<AttachMenuTab>('none');
+  const [showSystemCreator, setShowSystemCreator] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [sending, setSending] = useState(false);
-
-  // Quick custom item creator inside attachment menu
-  const [itemName, setItemName] = useState('');
-  const [itemDice, setItemDice] = useState('1d20');
-  const [itemAttr, setItemAttr] = useState('');
-  const [itemBonus, setItemBonus] = useState(0);
-  const [itemDamage, setItemDamage] = useState('');
-  const [itemNotes, setItemNotes] = useState('');
 
   // Target sheet picker when adding received item to inventory
   const [targetSheetId, setTargetSheetId] = useState<string>('');
@@ -112,6 +117,23 @@ export function CampaignChatPanel({
   const [deletingMsgId, setDeletingMsgId] = useState<string | null>(null);
 
   const listEndRef = useRef<HTMLDivElement | null>(null);
+
+  // Auto-detect default RPG system from sheets or campaignSystem for the system-aware item creator
+  const defaultCreatorSystem: SystemMode = useMemo(() => {
+    for (const s of sheets) {
+      const detected = detectOfficialSystemId(s.templateId, s.blocks);
+      if (detected !== 'custom') return detected;
+    }
+    if (campaignSystem) {
+      return detectOfficialSystemId(campaignSystem, []);
+    }
+    return 'custom';
+  }, [sheets, campaignSystem]);
+
+  const shareableSheetEntries = useMemo(
+    () => sheets.flatMap((s) => extractShareableEntriesFromSheet(s)),
+    [sheets]
+  );
 
   useEffect(() => {
     if (!campaignId) return;
@@ -265,40 +287,6 @@ export function CampaignChatPanel({
     }
   }
 
-  function handleAttachCustomItem(e: React.FormEvent) {
-    e.preventDefault();
-    const cleanName = itemName.trim();
-    if (!cleanName) return;
-    const bonusPart = itemBonus > 0 ? ` + ${itemBonus}` : itemBonus < 0 ? ` - ${Math.abs(itemBonus)}` : '';
-    const attrPart = itemAttr.trim() ? ` + {${itemAttr.trim()}}` : '';
-    const formula = `${itemDice}${attrPart}${bonusPart}`;
-    const block: SheetBlock = {
-      id: `itm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
-      type: 'item',
-      section: 'Itens & Habilidades',
-      label: cleanName,
-      diceType: itemDice,
-      linkedAttribute: itemAttr.trim() || undefined,
-      bonus: itemBonus || 0,
-      formula,
-      damageFormula: itemDamage.trim() || undefined,
-      damageLabel: itemDamage.trim() ? 'Dano' : undefined,
-      text: itemNotes.trim() || undefined,
-    };
-    setPendingAttachment({
-      kind: 'item',
-      title: cleanName,
-      subtitle: `${formula}${itemDamage.trim() ? ` · Dano: ${itemDamage.trim()}` : ''}`,
-      itemBlock: block,
-    });
-    setItemName('');
-    setItemAttr('');
-    setItemBonus(0);
-    setItemDamage('');
-    setItemNotes('');
-    setAttachMenu('none');
-  }
-
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
     const trimmed = text.trim();
@@ -372,22 +360,16 @@ export function CampaignChatPanel({
     }
   }
 
-  async function handleClaimItem(msgId: string, itemBlock: SheetBlock) {
+  async function handleClaimItem(msgId: string, attachment: ChatAttachment) {
     if (!onAddItemToSheet) return;
     const sheetId = targetSheetId || sheets[0]?.id;
     if (!sheetId) {
-      onNotify?.('Crie uma ficha primeiro para adicionar este item ao inventário.');
+      onNotify?.('Crie uma ficha primeiro para adicionar este item.');
       return;
     }
     try {
-      const cloned: SheetBlock = {
-        ...itemBlock,
-        id: `itm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
-      };
-      await onAddItemToSheet(sheetId, cloned);
+      await onAddItemToSheet(sheetId, attachment);
       setClaimedMsgIds((prev) => ({ ...prev, [msgId]: true }));
-      const targetName = sheets.find((s) => s.id === sheetId)?.name || 'Ficha';
-      onNotify?.(`"${itemBlock.label}" adicionado automaticamente à ficha "${targetName}"!`);
     } catch {
       onNotify?.('Não foi possível adicionar o item à ficha.');
     }
@@ -617,37 +599,79 @@ export function CampaignChatPanel({
                         </div>
                       )}
 
-                      {msg.attachment.kind === 'item' && msg.attachment.itemBlock && (
-                        <div className="space-y-1.5">
+                      {msg.attachment.kind === 'item' && (msg.attachment.itemBlock || msg.attachment.tableInsert) && (
+                        <div className="space-y-2">
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
-                              <p className="text-[10px] uppercase tracking-wider vtt-muted flex items-center gap-1">
-                                <Sword className="w-3 h-3 vtt-accent-text" />
-                                Item / Equipamento
+                              <p className="text-[10px] uppercase tracking-wider vtt-muted flex items-center gap-1 flex-wrap">
+                                <Sword className="w-3 h-3 vtt-accent-text shrink-0" />
+                                <span>{msg.attachment.categoryLabel || 'Item / Equipamento'}</span>
+                                {msg.attachment.systemLabel && (
+                                  <span className="opacity-75">· {msg.attachment.systemLabel}</span>
+                                )}
+                                {msg.attachment.sourceSheetName && (
+                                  <span className="opacity-75">
+                                    · de {msg.attachment.sourceSheetName}
+                                  </span>
+                                )}
                               </p>
-                              <p className="text-xs font-bold font-typewriter truncate">
-                                {msg.attachment.itemBlock.label}
+                              <p className="text-xs font-bold font-typewriter truncate mt-0.5">
+                                {msg.attachment.title || msg.attachment.itemBlock?.label}
                               </p>
-                              {msg.attachment.subtitle && (
-                                <p className="text-[10px] vtt-accent-text font-mono">
-                                  {msg.attachment.subtitle}
+                              {(msg.attachment.statsSummary || msg.attachment.subtitle) && (
+                                <p className="text-[10px] vtt-accent-text font-mono break-words mt-0.5">
+                                  {msg.attachment.statsSummary || msg.attachment.subtitle}
                                 </p>
                               )}
                             </div>
+
+                            {onRollFormula && msg.attachment.itemBlock?.formula && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const activeSheet =
+                                    sheets.find((s) => s.id === targetSheetId) || sheets[0];
+                                  void onRollFormula({
+                                    label:
+                                      msg.attachment?.title ||
+                                      msg.attachment?.itemBlock?.label ||
+                                      'Ataque',
+                                    formula: msg.attachment!.itemBlock!.formula!,
+                                    rollerName: activeSheet?.name || currentName,
+                                    blocks: activeSheet?.blocks,
+                                  });
+                                }}
+                                className="px-2 py-1 text-[10px] font-semibold border vtt-border vtt-surface hover:vtt-accent-text inline-flex items-center gap-1 shrink-0"
+                                title="Rolar este item/arma agora"
+                              >
+                                <Dices className="w-3 h-3" />
+                                Rolar
+                              </button>
+                            )}
                           </div>
-                          {msg.attachment.itemBlock.text && (
-                            <p className="text-[11px] vtt-muted leading-snug">
-                              {msg.attachment.itemBlock.text}
-                            </p>
-                          )}
+
+                          {msg.attachment.subtitle &&
+                            msg.attachment.statsSummary &&
+                            msg.attachment.subtitle !== msg.attachment.statsSummary && (
+                              <p className="text-[11px] vtt-muted leading-snug">
+                                {msg.attachment.subtitle}
+                              </p>
+                            )}
+                          {!msg.attachment.subtitle &&
+                            !msg.attachment.statsSummary &&
+                            msg.attachment.itemBlock?.text && (
+                              <p className="text-[11px] vtt-muted leading-snug">
+                                {msg.attachment.itemBlock.text}
+                              </p>
+                            )}
 
                           {onAddItemToSheet && sheets.length > 0 && (
-                            <div className="pt-1 border-t vtt-border flex items-center gap-1.5 flex-wrap">
+                            <div className="pt-1.5 border-t vtt-border flex items-center gap-1.5 flex-wrap">
                               {sheets.length > 1 && (
                                 <select
                                   value={targetSheetId}
                                   onChange={(e) => setTargetSheetId(e.target.value)}
-                                  className="px-1.5 py-1 text-[10px] border vtt-border vtt-surface max-w-[120px]"
+                                  className="px-1.5 py-1 text-[10px] border vtt-border vtt-surface max-w-[125px]"
                                   aria-label="Escolher ficha de destino"
                                 >
                                   {sheets.map((s) => (
@@ -660,9 +684,7 @@ export function CampaignChatPanel({
                               <button
                                 type="button"
                                 disabled={claimedMsgIds[msg.id]}
-                                onClick={() =>
-                                  void handleClaimItem(msg.id, msg.attachment!.itemBlock!)
-                                }
+                                onClick={() => void handleClaimItem(msg.id, msg.attachment!)}
                                 className={`flex-1 py-1.5 px-2 text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap ${
                                   claimedMsgIds[msg.id]
                                     ? 'bg-emerald-700 text-white'
@@ -677,7 +699,7 @@ export function CampaignChatPanel({
                                 ) : (
                                   <>
                                     <PackagePlus className="w-3.5 h-3.5" />
-                                    Adicionar ao Inventário
+                                    Adicionar à Ficha
                                   </>
                                 )}
                               </button>
@@ -790,63 +812,53 @@ export function CampaignChatPanel({
           </div>
 
           {attachMenu === 'item' && (
-            <form onSubmit={handleAttachCustomItem} className="space-y-2">
-              <input
-                type="text"
-                required
-                value={itemName}
-                onChange={(e) => setItemName(e.target.value)}
-                placeholder="Nome do item / arma (ex: Espada Runica, Pistola .38)"
-                className="w-full px-2 py-1.5 text-xs border vtt-border vtt-canvas"
-              />
-              <div className="grid grid-cols-3 gap-1.5">
-                <select
-                  value={itemDice}
-                  onChange={(e) => setItemDice(e.target.value)}
-                  className="px-1.5 py-1.5 text-[11px] border vtt-border vtt-canvas"
-                >
-                  {DICE_CHOICES.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={itemAttr}
-                  onChange={(e) => setItemAttr(e.target.value)}
-                  placeholder="Atributo (ex: Força)"
-                  className="px-2 py-1.5 text-[11px] border vtt-border vtt-canvas"
-                />
-                <input
-                  type="number"
-                  value={itemBonus}
-                  onChange={(e) => setItemBonus(Number(e.target.value))}
-                  placeholder="Bônus"
-                  className="px-2 py-1.5 text-[11px] border vtt-border vtt-canvas tabular-nums"
-                />
-              </div>
-              <input
-                type="text"
-                value={itemDamage}
-                onChange={(e) => setItemDamage(e.target.value)}
-                placeholder="Dano opcional (ex: 1d8 + 2)"
-                className="w-full px-2 py-1.5 text-[11px] border vtt-border vtt-canvas"
-              />
-              <input
-                type="text"
-                value={itemNotes}
-                onChange={(e) => setItemNotes(e.target.value)}
-                placeholder="Descrição ou efeito especial..."
-                className="w-full px-2 py-1.5 text-[11px] border vtt-border vtt-canvas"
-              />
+            <div className="space-y-3">
+              {/* Primary CTA: System-Aware Creator (D&D 5e, Tormenta 20, CoC 6e, Cyberpunk RED, Livre) */}
               <button
-                type="submit"
-                className="w-full py-1.5 text-xs font-semibold vtt-accent-btn"
+                type="button"
+                onClick={() => {
+                  setAttachMenu('none');
+                  setShowSystemCreator(true);
+                }}
+                className="w-full py-2.5 px-3 text-xs font-semibold vtt-accent-btn flex items-center justify-center gap-1.5"
               >
-                Anexar Item à Mensagem
+                <Sparkles className="w-3.5 h-3.5" />
+                Criar Arma / Item para Sistema
               </button>
-            </form>
+
+              {/* Quick 1-click share from user's own character sheets */}
+              {shareableSheetEntries.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[10px] uppercase tracking-wider vtt-muted">
+                    Compartilhar da ficha
+                  </p>
+                  <div className="space-y-1 max-h-40 overflow-y-auto pr-0.5">
+                    {shareableSheetEntries.map((entry) => (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        onClick={() => {
+                          setPendingAttachment(entry.attachment);
+                          setAttachMenu('none');
+                        }}
+                        className="w-full p-2 border vtt-border vtt-canvas hover:vtt-subtle text-left flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold truncate">{entry.title}</p>
+                          <p className="text-[10px] vtt-muted truncate">
+                            {entry.sheetName} · {entry.category}
+                            {entry.summary ? ` · ${entry.summary}` : ''}
+                          </p>
+                        </div>
+                        <span className="text-[10px] font-semibold vtt-accent-text shrink-0">
+                          Anexar
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
 
           {attachMenu === 'character' && (
@@ -1100,6 +1112,20 @@ export function CampaignChatPanel({
           />
         </div>
       )}
+
+      {/* System-Aware Weapon / Spell / Armor / Cyberware Creator for Chat */}
+      <SystemQuickAddModal
+        open={showSystemCreator}
+        onClose={() => setShowSystemCreator(false)}
+        mode="chat"
+        allowSystemOverride
+        defaultSystemId={defaultCreatorSystem}
+        blocks={sheets[0]?.blocks || []}
+        onShareToChat={(attachment) => {
+          setPendingAttachment(attachment);
+          onNotify?.(`"${attachment.title}" pronto para enviar no chat.`);
+        }}
+      />
     </div>
   );
 }

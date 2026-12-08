@@ -816,6 +816,20 @@ export interface LivePublicWiki {
 
 export type ChatAttachmentKind = 'image' | 'file' | 'item' | 'npc' | 'character' | 'scene';
 
+export interface ChatAttachmentTableInsert {
+  tableLabel: string;
+  fallbackSection: string;
+  headers: string[];
+  row: string[];
+  placeholderFirstCol?: string;
+}
+
+export interface ChatAttachmentTextAppend {
+  blockLabel: string;
+  fallbackSection: string;
+  line: string;
+}
+
 export interface ChatAttachment {
   kind: ChatAttachmentKind;
   title: string;
@@ -827,6 +841,12 @@ export interface ChatAttachment {
   entityId?: string;
   itemBlock?: SheetBlock;
   statsSummary?: string;
+  systemId?: string;
+  systemLabel?: string;
+  categoryLabel?: string;
+  sourceSheetName?: string;
+  tableInsert?: ChatAttachmentTableInsert;
+  textAppend?: ChatAttachmentTextAppend;
 }
 
 export interface ChatReplyRef {

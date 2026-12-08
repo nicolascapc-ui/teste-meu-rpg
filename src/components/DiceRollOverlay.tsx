@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { RotateCcw, X } from 'lucide-react';
 import type { RollOutcome } from '../types/vtt';
 
 export interface ActiveDiceAnimation {
@@ -16,6 +17,7 @@ export interface ActiveDiceAnimation {
 interface DiceRollOverlayProps {
   roll: ActiveDiceAnimation | null;
   onComplete: () => void;
+  onReroll?: () => void;
   position?: 'center' | 'bottom-right';
 }
 
@@ -26,9 +28,26 @@ function detectDieSides(formula: string): number {
   return s >= 2 && s <= 1000 ? s : 20;
 }
 
+function getOutcomeBadge(outcome: RollOutcome): { text: string; tone: string } | null {
+  if (outcome === 'crit') {
+    return { text: 'Crítico', tone: 'text-emerald-600 dark:text-emerald-400' };
+  }
+  if (outcome === 'fumble') {
+    return { text: 'Falha Crítica', tone: 'text-red-600 dark:text-red-400' };
+  }
+  if (outcome === 'success') {
+    return { text: 'Sucesso', tone: 'text-emerald-700 dark:text-emerald-400' };
+  }
+  if (outcome === 'failure') {
+    return { text: 'Falha', tone: 'text-amber-600 dark:text-amber-400' };
+  }
+  return null;
+}
+
 export function DiceRollOverlay({
   roll,
   onComplete,
+  onReroll,
   position = 'bottom-right',
 }: DiceRollOverlayProps) {
   const [phase, setPhase] = useState<'rolling' | 'settled'>('rolling');
@@ -41,17 +60,17 @@ export function DiceRollOverlay({
     const sides = detectDieSides(roll.formula);
     const interval = window.setInterval(() => {
       setDisplayNum(Math.floor(Math.random() * sides) + 1);
-    }, 52);
+    }, 48);
 
     const settleTimer = window.setTimeout(() => {
       window.clearInterval(interval);
       setDisplayNum(roll.total);
       setPhase('settled');
-    }, 560);
+    }, 520);
 
     const dismissTimer = window.setTimeout(() => {
       onComplete();
-    }, 3400);
+    }, 4200);
 
     return () => {
       window.clearInterval(interval);
@@ -62,30 +81,35 @@ export function DiceRollOverlay({
 
   const outcomeTone =
     roll?.outcome === 'crit'
-      ? 'text-emerald-600 dark:text-emerald-400 border-emerald-500/60'
+      ? 'text-emerald-600 dark:text-emerald-400 border-emerald-500/70'
       : roll?.outcome === 'fumble'
-      ? 'text-red-600 dark:text-red-400 border-red-500/60'
+      ? 'text-red-600 dark:text-red-400 border-red-500/70'
       : roll?.outcome === 'success'
-      ? 'text-emerald-700 dark:text-emerald-400 border-emerald-500/40'
+      ? 'text-emerald-700 dark:text-emerald-400 border-emerald-500/45'
       : 'vtt-accent-text vtt-border';
 
+  const badge = roll ? getOutcomeBadge(roll.outcome) : null;
+
+  // z-[120] ensures the overlay always renders above the Fullscreen Sheet Modal (z-[70]) and drawers
   const containerPos =
     position === 'center'
-      ? 'fixed inset-0 z-50 flex items-center justify-center pointer-events-none p-4'
-      : 'fixed bottom-6 right-6 z-50 pointer-events-none';
+      ? 'fixed inset-0 z-[120] flex items-center justify-center pointer-events-none p-4'
+      : 'fixed bottom-6 right-6 z-[120] pointer-events-none';
 
   return (
     <AnimatePresence>
       {roll && (
         <div className={containerPos}>
-          <motion.button
-            type="button"
-            onClick={onComplete}
-            initial={{ opacity: 0, scale: 0.72, y: 18 }}
+          <motion.div
+            key={roll.id}
+            initial={{ opacity: 0, scale: 0.76, y: 18 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.85, y: 10 }}
-            transition={{ type: 'spring', stiffness: 360, damping: 26 }}
-            className={`pointer-events-auto vtt-surface border shadow-2xl rounded-xl px-5 py-4 flex items-center gap-4 text-left max-w-sm ${
+            exit={{ opacity: 0, scale: 0.88, y: 10 }}
+            transition={{ type: 'spring', stiffness: 380, damping: 26 }}
+            onClick={onComplete}
+            role="status"
+            aria-live="polite"
+            className={`pointer-events-auto relative overflow-hidden vtt-surface border shadow-2xl rounded-xl px-5 py-4 flex items-center gap-4 text-left max-w-md cursor-pointer ${
               phase === 'settled' ? outcomeTone : 'vtt-border'
             }`}
             title="Clique para fechar"
@@ -108,7 +132,7 @@ export function DiceRollOverlay({
               }
               transition={
                 phase === 'rolling'
-                  ? { duration: 0.56, ease: 'easeInOut' }
+                  ? { duration: 0.52, ease: 'easeInOut' }
                   : { type: 'spring', stiffness: 420, damping: 20 }
               }
               className="relative w-16 h-16 shrink-0 flex items-center justify-center"
@@ -160,9 +184,16 @@ export function DiceRollOverlay({
             </motion.div>
 
             {/* Result Details */}
-            <div className="min-w-0">
-              <div className="text-[11px] vtt-muted truncate">
-                {roll.rollerName} · <span className="font-mono">{roll.formula}</span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2 text-[11px] vtt-muted">
+                <span className="truncate">
+                  {roll.rollerName} · <span className="font-mono">{roll.formula}</span>
+                </span>
+                {phase === 'settled' && badge && (
+                  <span className={`font-semibold uppercase tracking-wider text-[10px] shrink-0 ${badge.tone}`}>
+                    {badge.text}
+                  </span>
+                )}
               </div>
               <div className="font-typewriter font-bold text-sm text-[var(--text-primary)] truncate mt-0.5">
                 {roll.label || 'Rolagem de Dados'}
@@ -192,9 +223,47 @@ export function DiceRollOverlay({
                 </div>
               )}
             </div>
-          </motion.button>
+
+            {/* Quiet Quick Actions (Re-roll + Close) */}
+            <div
+              className="flex flex-col items-center gap-1.5 shrink-0 pl-1"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={onComplete}
+                className="p-1 vtt-muted hover:text-[var(--text-primary)] transition-colors"
+                title="Fechar"
+                aria-label="Fechar rolagem"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+              {onReroll && phase === 'settled' && (
+                <button
+                  type="button"
+                  onClick={onReroll}
+                  className="p-1 vtt-muted hover:vtt-accent-text transition-colors"
+                  title="Rolar novamente"
+                  aria-label="Rolar novamente"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Subtle Auto-Dismiss Progress Line */}
+            <motion.div
+              key={`bar-${roll.id}`}
+              initial={{ scaleX: 1 }}
+              animate={{ scaleX: 0 }}
+              transition={{ duration: 4.2, ease: 'linear' }}
+              style={{ transformOrigin: 'left center', backgroundColor: 'var(--accent-primary)' }}
+              className="absolute bottom-0 left-0 right-0 h-[2px] opacity-40"
+            />
+          </motion.div>
         </div>
       )}
     </AnimatePresence>
   );
 }
+

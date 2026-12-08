@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   ArrowRight,
@@ -59,6 +59,7 @@ import {
   updatePersonalCharacter,
 } from '../lib/personalCharactersStore';
 import { evaluateDiceFormula } from '../lib/diceEngine';
+import { DiceRollOverlay, type ActiveDiceAnimation } from './DiceRollOverlay';
 
 interface CampaignLobbyProps {
   user: User;
@@ -105,6 +106,17 @@ export function CampaignLobby({
     summary: string;
     breakdown: string;
     total: number;
+  } | null>(null);
+  const [activeRollAnim, setActiveRollAnim] = useState<ActiveDiceAnimation | null>(null);
+  const clearRollAnim = useCallback(() => setActiveRollAnim(null), []);
+  const lastVaultRollRef = useRef<{
+    sheetName: string;
+    label: string;
+    formula: string;
+    blocks: CharacterSheet['blocks'];
+    critMin?: number;
+    critMultiplier?: number;
+    fumbleMax?: number;
   } | null>(null);
 
   const [title, setTitle] = useState('');
@@ -838,27 +850,30 @@ export function CampaignLobby({
                   setPersonalChars(next);
                   notifyLobby('Personagem removido.');
                 }}
-                onRollFromSheet={async ({
-                  sheetName,
-                  label,
-                  formula,
-                  blocks,
-                  critMin,
-                  critMultiplier,
-                  fumbleMax,
-                }) => {
-                  const ev = evaluateDiceFormula(formula, {
-                    blocks,
-                    critMin,
-                    critMultiplier,
-                    fumbleMax,
+                onRollFromSheet={async (rollParams) => {
+                  lastVaultRollRef.current = rollParams;
+                  const ev = evaluateDiceFormula(rollParams.formula, {
+                    blocks: rollParams.blocks,
+                    critMin: rollParams.critMin,
+                    critMultiplier: rollParams.critMultiplier,
+                    fumbleMax: rollParams.fumbleMax,
                   });
                   setTestRollResult({
-                    sheetName,
-                    label,
+                    sheetName: rollParams.sheetName,
+                    label: rollParams.label,
                     summary: ev.summary,
                     breakdown: ev.breakdown,
                     total: ev.total,
+                  });
+                  setActiveRollAnim({
+                    id: `vault_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                    rollerName: rollParams.sheetName,
+                    label: rollParams.label || 'Rolagem de Dados',
+                    formula: ev.formula,
+                    total: ev.total,
+                    summary: ev.summary,
+                    breakdown: ev.breakdown,
+                    outcome: ev.outcome,
                   });
                 }}
                 onNotify={notifyLobby}
@@ -1176,6 +1191,40 @@ export function CampaignLobby({
           </div>
         </div>
       )}
+
+      {/* Animated Dice Roll Overlay for Out-of-Session Character Vault */}
+      <DiceRollOverlay
+        roll={activeRollAnim}
+        onComplete={clearRollAnim}
+        onReroll={() => {
+          const p = lastVaultRollRef.current;
+          if (!p) return;
+          const ev = evaluateDiceFormula(p.formula, {
+            blocks: p.blocks,
+            critMin: p.critMin,
+            critMultiplier: p.critMultiplier,
+            fumbleMax: p.fumbleMax,
+          });
+          setTestRollResult({
+            sheetName: p.sheetName,
+            label: p.label,
+            summary: ev.summary,
+            breakdown: ev.breakdown,
+            total: ev.total,
+          });
+          setActiveRollAnim({
+            id: `vault_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            rollerName: p.sheetName,
+            label: p.label || 'Rolagem de Dados',
+            formula: ev.formula,
+            total: ev.total,
+            summary: ev.summary,
+            breakdown: ev.breakdown,
+            outcome: ev.outcome,
+          });
+        }}
+        position="bottom-right"
+      />
     </div>
   );
 }

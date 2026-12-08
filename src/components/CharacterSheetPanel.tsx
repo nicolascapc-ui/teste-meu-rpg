@@ -43,6 +43,7 @@ import {
 import type {
   CampaignMember,
   CharacterSheet,
+  ChatAttachment,
   CustomSheetTemplate,
   SheetBlock,
   SheetBlockType,
@@ -65,6 +66,10 @@ import {
   recalculateDerivedBars,
   tokenizeTextWithInlineDice,
 } from '../lib/sheetIntelligence';
+import {
+  buildChatAttachmentFromItemBlock,
+  buildChatAttachmentFromTableRow,
+} from '../lib/sheetChatShare';
 import {
   buildSheetBlocksFromTemplate,
   decodeTemplateImport,
@@ -138,6 +143,7 @@ interface CharacterSheetPanelProps {
     critMultiplier?: number;
     fumbleMax?: number;
   }) => Promise<void>;
+  onShareToChat?: (attachment: ChatAttachment, introText?: string) => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
@@ -320,6 +326,7 @@ export function CharacterSheetPanel({
   onUpdateSheet,
   onDeleteSheet,
   onRollFromSheet,
+  onShareToChat,
   onNotify,
 }: CharacterSheetPanelProps) {
   const [selectedId, setSelectedId] = useState<string>(sheets[0]?.id || '');
@@ -4095,6 +4102,22 @@ export function CharacterSheetPanel({
                                   </button>
                                 )}
 
+                                {onShareToChat && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void onShareToChat(
+                                        buildChatAttachmentFromItemBlock(block, activeSheet)
+                                      )
+                                    }
+                                    className="p-1.5 vtt-muted hover:vtt-accent-text transition-colors"
+                                    title="Compartilhar no chat da campanha"
+                                    aria-label={`Compartilhar ${block.label} no chat`}
+                                  >
+                                    <Share2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -4922,20 +4945,42 @@ export function CharacterSheetPanel({
                                             </td>
                                           );
                                         })}
-                                        <td className="border vtt-border p-1 text-center">
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              const nextRows = (block.tableRows || []).filter(
-                                                (_, rIdx) => rIdx !== rowIdx
-                                              );
-                                              updateBlock(block.id, { tableRows: nextRows });
-                                            }}
-                                            className="p-0.5 vtt-muted hover:text-red-500"
-                                            aria-label="Remover linha"
-                                          >
-                                            <X className="w-3.5 h-3.5" />
-                                          </button>
+                                        <td className="border vtt-border p-1 text-center whitespace-nowrap">
+                                          <div className="inline-flex items-center gap-0.5">
+                                            {onShareToChat &&
+                                              row.some((c) => c && c.trim() && c.trim() !== '—') && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    void onShareToChat(
+                                                      buildChatAttachmentFromTableRow(
+                                                        block,
+                                                        row,
+                                                        activeSheet
+                                                      )
+                                                    )
+                                                  }
+                                                  className="p-0.5 vtt-muted hover:vtt-accent-text"
+                                                  title="Enviar para o chat"
+                                                  aria-label="Enviar linha para o chat"
+                                                >
+                                                  <Share2 className="w-3.5 h-3.5" />
+                                                </button>
+                                              )}
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                const nextRows = (block.tableRows || []).filter(
+                                                  (_, rIdx) => rIdx !== rowIdx
+                                                );
+                                                updateBlock(block.id, { tableRows: nextRows });
+                                              }}
+                                              className="p-0.5 vtt-muted hover:text-red-500"
+                                              aria-label="Remover linha"
+                                            >
+                                              <X className="w-3.5 h-3.5" />
+                                            </button>
+                                          </div>
                                         </td>
                                       </tr>
                                     );
@@ -6575,6 +6620,14 @@ export function CharacterSheetPanel({
           onClose={() => setShowSystemQuickAdd(false)}
           templateId={activeSheet.templateId}
           blocks={activeSheet.blocks}
+          sourceSheetName={activeSheet.name}
+          onShareToChat={
+            onShareToChat
+              ? async (attachment) => {
+                  await onShareToChat(attachment);
+                }
+              : undefined
+          }
           onApplyBlocks={(nextBlocks, feedbackMsg) => {
             patchSheet({ ...activeSheet, blocks: nextBlocks }, { forceHistory: true });
             onNotify(feedbackMsg);

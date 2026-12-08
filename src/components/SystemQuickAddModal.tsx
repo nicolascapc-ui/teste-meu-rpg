@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Crosshair,
   Cpu,
@@ -10,115 +10,42 @@ import {
   Plus,
   BookOpen,
   SlidersHorizontal,
+  Send,
 } from 'lucide-react';
-import type { SheetBlock } from '../types/vtt';
+import type { ChatAttachment, SheetBlock } from '../types/vtt';
 import {
   detectOfficialSystemId,
   OFFICIAL_SYSTEM_TEMPLATES,
   type OfficialSystemId,
 } from '../lib/officialSystemTemplates';
 import { recalculateDerivedBars } from '../lib/sheetIntelligence';
+import {
+  appendToSheetTextBlock,
+  getShareSystemLabel,
+  makeShareBlockId,
+  normalizeShareKey,
+  upsertSheetTableRow,
+} from '../lib/sheetChatShare';
 
 interface SystemQuickAddModalProps {
   open: boolean;
   onClose: () => void;
   templateId?: string;
   blocks: SheetBlock[];
-  onApplyBlocks: (nextBlocks: SheetBlock[], feedbackMessage: string) => void;
+  onApplyBlocks?: (nextBlocks: SheetBlock[], feedbackMessage: string) => void;
+  mode?: 'sheet' | 'chat';
+  allowSystemOverride?: boolean;
+  defaultSystemId?: SystemMode;
+  sourceSheetName?: string;
+  onShareToChat?: (attachment: ChatAttachment) => void | Promise<void>;
 }
 
-type SystemMode = OfficialSystemId | 'custom';
+export type SystemMode = OfficialSystemId | 'custom';
 
-function normalizeKey(value: string): string {
-  return value
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim();
-}
-
-function makeBlockId(prefix: string): string {
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-}
-
-/**
- * Appends a row into an existing table matching `tableLabel` (accent/case insensitive),
- * replacing an initial blank/placeholder row if present, or creates the table in `fallbackSection`.
- */
-function upsertTableRow(
-  blocks: SheetBlock[],
-  tableLabel: string,
-  fallbackSection: string,
-  headers: string[],
-  newRow: string[],
-  placeholderRowMatcher?: (row: string[]) => boolean
-): SheetBlock[] {
-  const targetKey = normalizeKey(tableLabel);
-  const idx = blocks.findIndex(
-    (b) => b.type === 'table' && normalizeKey(b.label) === targetKey
-  );
-
-  if (idx >= 0) {
-    const existing = blocks[idx];
-    const currentRows = (existing.tableRows || []).map((r) => [...r]);
-    const cleanedRows =
-      currentRows.length === 1 &&
-      (currentRows[0].every((c) => !c.trim()) ||
-        (placeholderRowMatcher && placeholderRowMatcher(currentRows[0])))
-        ? []
-        : currentRows;
-
-    const colCount = Math.max(existing.tableHeaders?.length || 0, newRow.length);
-    const paddedRow = Array.from({ length: colCount }, (_, i) => newRow[i] ?? '');
-    const nextTable: SheetBlock = {
-      ...existing,
-      tableRows: [...cleanedRows, paddedRow],
-    };
-    const next = [...blocks];
-    next[idx] = nextTable;
-    return recalculateDerivedBars(next);
-  }
-
-  const createdTable: SheetBlock = {
-    id: makeBlockId('tbl'),
-    type: 'table',
-    section: fallbackSection,
-    label: tableLabel,
-    tableHeaders: headers,
-    tableRows: [newRow],
-  };
-  return recalculateDerivedBars([...blocks, createdTable]);
-}
-
-function appendToTextBlock(
-  blocks: SheetBlock[],
-  targetLabel: string,
-  fallbackSection: string,
-  line: string
-): SheetBlock[] {
-  const targetKey = normalizeKey(targetLabel);
-  const idx = blocks.findIndex(
-    (b) => b.type === 'text' && normalizeKey(b.label) === targetKey
-  );
-  if (idx >= 0) {
-    const existing = blocks[idx];
-    const prevText = (existing.text || '').trimEnd();
-    const nextText = prevText ? `${prevText}\n• ${line}` : `• ${line}`;
-    const next = [...blocks];
-    next[idx] = { ...existing, text: nextText };
-    return next;
-  }
-  return [
-    ...blocks,
-    {
-      id: makeBlockId('txt'),
-      type: 'text',
-      section: fallbackSection,
-      label: targetLabel,
-      text: `• ${line}`,
-    },
-  ];
-}
+const normalizeKey = normalizeShareKey;
+const makeBlockId = makeShareBlockId;
+const upsertTableRow = upsertSheetTableRow;
+const appendToTextBlock = appendToSheetTextBlock;
 
 export function getQuickAddButtonLabel(systemId: SystemMode): string {
   switch (systemId) {
@@ -141,6 +68,11 @@ export const SystemQuickAddModal: React.FC<SystemQuickAddModalProps> = ({
   templateId,
   blocks,
   onApplyBlocks,
+  mode = 'sheet',
+  allowSystemOverride = false,
+  defaultSystemId,
+  sourceSheetName,
+  onShareToChat,
 }) => {
   const theme = {
     bgCanvas: 'var(--bg-canvas)',
@@ -151,10 +83,22 @@ export const SystemQuickAddModal: React.FC<SystemQuickAddModalProps> = ({
     borderColor: 'var(--border-hairline)',
     accentColor: 'var(--accent-primary)',
   };
-  const detectedSystem: SystemMode = useMemo(
-    () => detectOfficialSystemId(templateId, blocks),
-    [templateId, blocks]
+  const autoDetectedSystem: SystemMode = useMemo(
+    () => defaultSystemId ?? detectOfficialSystemId(templateId, blocks),
+    [defaultSystemId, templateId, blocks]
   );
+
+  const [manualSystem, setManualSystem] = useState<SystemMode | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setManualSystem(null);
+    }
+  }, [open]);
+
+  const detectedSystem: SystemMode = allowSystemOverride
+    ? manualSystem ?? autoDetectedSystem
+    : autoDetectedSystem;
 
   const systemMeta = useMemo(
     () => OFFICIAL_SYSTEM_TEMPLATES.find((t) => t.id === detectedSystem),
@@ -190,13 +134,18 @@ export const SystemQuickAddModal: React.FC<SystemQuickAddModalProps> = ({
           { id: 'gear', label: 'Equipamento', icon: Package },
         ];
       default:
-        return [
-          { id: 'weapon', label: 'Arma / Ação', icon: Swords },
-          { id: 'variable', label: 'Variável', icon: SlidersHorizontal },
-          { id: 'gear', label: 'Item', icon: Package },
-        ];
+        return mode === 'chat'
+          ? [
+              { id: 'weapon', label: 'Arma / Ação', icon: Swords },
+              { id: 'gear', label: 'Item', icon: Package },
+            ]
+          : [
+              { id: 'weapon', label: 'Arma / Ação', icon: Swords },
+              { id: 'variable', label: 'Variável', icon: SlidersHorizontal },
+              { id: 'gear', label: 'Item', icon: Package },
+            ];
     }
-  }, [detectedSystem]);
+  }, [detectedSystem, mode]);
 
   const [activeTab, setActiveTab] = useState<string>(availableTabs[0]?.id || 'weapon');
 
@@ -360,8 +309,501 @@ export const SystemQuickAddModal: React.FC<SystemQuickAddModalProps> = ({
     return parts.join(' + ').replace(/\+ -/g, '- ');
   })();
 
+  const buildCurrentChatAttachment = (): ChatAttachment | null => {
+    const sysLabel = getShareSystemLabel(detectedSystem);
+
+    if (detectedSystem === 'dnd5e_2024') {
+      if (resolvedTab === 'weapon') {
+        const name = dndWName.trim() || 'Nova Arma';
+        const card: SheetBlock = {
+          id: makeBlockId('dnd_wpn'),
+          type: 'item',
+          section: 'Combate',
+          label: name,
+          formula: dndAttackFormula,
+          damageFormula: dndDamageFormula,
+          damageLabel: 'Dano',
+          text: dndWNotes.trim(),
+        };
+        return {
+          kind: 'item',
+          title: name,
+          subtitle: dndWNotes.trim() || undefined,
+          statsSummary: `Ataque: ${dndAttackFormula} · Dano: ${dndDamageFormula}`,
+          systemId: 'dnd5e_2024',
+          systemLabel: sysLabel,
+          categoryLabel: 'Arma',
+          sourceSheetName,
+          itemBlock: card,
+          tableInsert: dndWAsCard
+            ? undefined
+            : {
+                tableLabel: 'Ataques & Armas',
+                fallbackSection: 'Combate',
+                headers: ['Arma', 'Ataque', 'Dano', 'Notas'],
+                row: [name, dndAttackFormula, dndDamageFormula, dndWNotes.trim()],
+              },
+        };
+      }
+      if (resolvedTab === 'spell') {
+        const name = dndSName.trim() || 'Nova Magia';
+        const notesParts = [dndSNotes.trim()];
+        if (dndSMode === 'attack' && dndSDice.trim()) {
+          notesParts.unshift(`Dano ${dndSDice.trim()}`);
+        }
+        const notes = notesParts.filter(Boolean).join(' · ');
+        return {
+          kind: 'item',
+          title: name,
+          subtitle: notes || undefined,
+          statsSummary: `${dndSCircle} · ${dndSpellRoll}`,
+          systemId: 'dnd5e_2024',
+          systemLabel: sysLabel,
+          categoryLabel: 'Magia',
+          sourceSheetName,
+          itemBlock: {
+            id: makeBlockId('dnd_spl'),
+            type: 'item',
+            section: 'Magias',
+            label: name,
+            formula: dndSMode === 'attack' ? '1d20 + {Ataque Mágico}' : dndSDice.trim() || undefined,
+            damageFormula: dndSMode === 'attack' ? dndSDice.trim() || undefined : undefined,
+            damageLabel: 'Dano',
+            text: `${dndSCircle}${notes ? ` · ${notes}` : ''}`,
+          },
+          tableInsert: {
+            tableLabel: 'Magias Preparadas',
+            fallbackSection: 'Magias',
+            headers: ['Círculo', 'Magia', 'Rolagem / Dano', 'Notas'],
+            row: [dndSCircle, name, dndSpellRoll, notes],
+          },
+        };
+      }
+      const name = dndGName.trim() || 'Novo Item';
+      return {
+        kind: 'item',
+        title: name,
+        subtitle: dndGNotes.trim() || undefined,
+        statsSummary: `Qtd: ${dndGQty.trim() || '1'}${dndGWeight.trim() ? ` · Peso: ${dndGWeight.trim()}` : ''}`,
+        systemId: 'dnd5e_2024',
+        systemLabel: sysLabel,
+        categoryLabel: 'Equipamento',
+        sourceSheetName,
+        itemBlock: {
+          id: makeBlockId('dnd_gear'),
+          type: 'item',
+          section: 'Inventário & História',
+          label: name,
+          text: [dndGQty.trim() ? `Qtd ${dndGQty.trim()}` : '', dndGWeight.trim(), dndGNotes.trim()]
+            .filter(Boolean)
+            .join(' · '),
+        },
+        tableInsert: {
+          tableLabel: 'Equipamento',
+          fallbackSection: 'Inventário & História',
+          headers: ['Item', 'Qtd', 'Peso', 'Notas'],
+          row: [name, dndGQty.trim() || '1', dndGWeight.trim(), dndGNotes.trim()],
+        },
+      };
+    }
+
+    if (detectedSystem === 'tormenta20_jda') {
+      if (resolvedTab === 'weapon') {
+        const name = t20WName.trim() || 'Novo Ataque';
+        const crit = t20WCrit.trim() || '20 / x2';
+        return {
+          kind: 'item',
+          title: name,
+          subtitle: crit,
+          statsSummary: `Teste: ${t20AttackFormula} · Dano: ${t20DamageFormula}`,
+          systemId: 'tormenta20_jda',
+          systemLabel: sysLabel,
+          categoryLabel: 'Ataque',
+          sourceSheetName,
+          itemBlock: {
+            id: makeBlockId('t20_wpn'),
+            type: 'item',
+            section: 'Combate',
+            label: name,
+            formula: t20AttackFormula,
+            damageFormula: t20DamageFormula,
+            damageLabel: 'Dano',
+            text: crit,
+          },
+          tableInsert: {
+            tableLabel: 'Ataques',
+            fallbackSection: 'Combate',
+            headers: ['Ataque', 'Teste', 'Dano', 'Crítico / Tipo'],
+            row: [name, t20AttackFormula, t20DamageFormula, crit],
+          },
+        };
+      }
+      if (resolvedTab === 'armor') {
+        const name = t20AName.trim() || 'Proteção';
+        return {
+          kind: 'item',
+          title: name,
+          subtitle: t20ANotes.trim() || undefined,
+          statsSummary: `Defesa +${t20ADef} · Penalidade ${t20APen}`,
+          systemId: 'tormenta20_jda',
+          systemLabel: sysLabel,
+          categoryLabel: 'Proteção',
+          sourceSheetName,
+          itemBlock: {
+            id: makeBlockId('t20_arm'),
+            type: 'item',
+            section: 'Combate',
+            label: name,
+            text: `Defesa +${t20ADef} · Penalidade ${t20APen}${t20ANotes.trim() ? ` · ${t20ANotes.trim()}` : ''}`,
+          },
+          tableInsert: {
+            tableLabel: 'Proteções',
+            fallbackSection: 'Combate',
+            headers: ['Armadura / Escudo', 'Defesa', 'Penalidade', 'Notas'],
+            row: [name, String(t20ADef), String(t20APen), t20ANotes.trim()],
+            placeholderFirstCol: 'Sem armadura',
+          },
+        };
+      }
+      if (resolvedTab === 'spell') {
+        const name = t20SName.trim() || 'Nova Magia';
+        const cost = t20SCost.trim() || '1 PM';
+        return {
+          kind: 'item',
+          title: name,
+          subtitle: t20SEffect.trim() || undefined,
+          statsSummary: `${t20SCircle} Círculo · ${cost}`,
+          systemId: 'tormenta20_jda',
+          systemLabel: sysLabel,
+          categoryLabel: 'Magia',
+          sourceSheetName,
+          itemBlock: {
+            id: makeBlockId('t20_spl'),
+            type: 'item',
+            section: 'Magias',
+            label: name,
+            text: `${t20SCircle} Círculo · ${cost}${t20SEffect.trim() ? ` · ${t20SEffect.trim()}` : ''}`,
+          },
+          tableInsert: {
+            tableLabel: 'Magias',
+            fallbackSection: 'Magias',
+            headers: ['Círculo', 'Magia', 'Custo PM', 'Efeito / Execução'],
+            row: [t20SCircle, name, cost, t20SEffect.trim()],
+          },
+        };
+      }
+      const name = t20GName.trim() || 'Novo Item';
+      return {
+        kind: 'item',
+        title: name,
+        subtitle: t20GNotes.trim() || undefined,
+        statsSummary: `Espaços: ${t20GSpaces.trim() || '1'} · T$ ${t20GPrice.trim() || '0'}`,
+        systemId: 'tormenta20_jda',
+        systemLabel: sysLabel,
+        categoryLabel: 'Item',
+        sourceSheetName,
+        itemBlock: {
+          id: makeBlockId('t20_gear'),
+          type: 'item',
+          section: 'Inventário & História',
+          label: name,
+          text: `Espaços ${t20GSpaces.trim() || '1'} · T$ ${t20GPrice.trim() || '0'}${t20GNotes.trim() ? ` · ${t20GNotes.trim()}` : ''}`,
+        },
+        tableInsert: {
+          tableLabel: 'Itens & Equipamento',
+          fallbackSection: 'Inventário & História',
+          headers: ['Item', 'Espaços', 'Preço (T$)', 'Notas'],
+          row: [name, t20GSpaces.trim() || '1', t20GPrice.trim() || '0', t20GNotes.trim()],
+        },
+      };
+    }
+
+    if (detectedSystem === 'coc_1920s_6e') {
+      if (resolvedTab === 'firearm') {
+        const name = cocFName.trim() || 'Arma de Fogo';
+        const ammoClean = cocFAmmo.trim();
+        const ammoCol = ammoClean
+          ? cocFRange.trim()
+            ? `${ammoClean} · ${cocFRange.trim()}`
+            : ammoClean
+          : cocFRange.trim();
+        const skillPct = cocFSkill.trim() || '20';
+        const dmg = cocFDmg.trim() || '1d10';
+        return {
+          kind: 'item',
+          title: name,
+          subtitle: ammoCol || undefined,
+          statsSummary: `1d100 <= ${skillPct}% · Dano: ${dmg}`,
+          systemId: 'coc_1920s_6e',
+          systemLabel: sysLabel,
+          categoryLabel: 'Arma de Fogo',
+          sourceSheetName,
+          itemBlock: {
+            id: makeBlockId('coc_gun'),
+            type: 'item',
+            section: 'Combate',
+            label: name,
+            formula: `1d100 <= ${skillPct}`,
+            damageFormula: dmg,
+            damageLabel: 'Dano',
+            text: ammoCol,
+          },
+          tableInsert: {
+            tableLabel: 'Armas de Fogo',
+            fallbackSection: 'Combate',
+            headers: ['Arma', 'Perícia %', 'Ataque', 'Dano', 'Munição / Alcance'],
+            row: [name, skillPct, '1d100 <= {Perícia %}', dmg, ammoCol],
+          },
+        };
+      }
+      if (resolvedTab === 'melee') {
+        const name = cocMName.trim() || 'Arma Corpo a Corpo';
+        const skillPct = cocMSkill.trim() || '25';
+        const notes = cocMNotes.trim() || 'Toque · 1/rod.';
+        return {
+          kind: 'item',
+          title: name,
+          subtitle: notes,
+          statsSummary: `1d100 <= ${skillPct}% · Dano: ${cocMeleeDamage}`,
+          systemId: 'coc_1920s_6e',
+          systemLabel: sysLabel,
+          categoryLabel: 'Corpo a Corpo',
+          sourceSheetName,
+          itemBlock: {
+            id: makeBlockId('coc_mel'),
+            type: 'item',
+            section: 'Combate',
+            label: name,
+            formula: `1d100 <= ${skillPct}`,
+            damageFormula: cocMeleeDamage,
+            damageLabel: 'Dano',
+            text: notes,
+          },
+          tableInsert: {
+            tableLabel: 'Armas Corpo a Corpo',
+            fallbackSection: 'Combate',
+            headers: ['Arma', 'Perícia %', 'Ataque', 'Dano', 'Alcance / Atq'],
+            row: [name, skillPct, '1d100 <= {Perícia %}', cocMeleeDamage, notes],
+          },
+        };
+      }
+      const name = cocGName.trim() || 'Item';
+      const line = cocGDesc.trim() ? `${name} — ${cocGDesc.trim()}` : name;
+      const targetLabel =
+        cocGTarget === 'tomes' ? 'Tomos do Mythos, Artefatos & Magias' : 'Equipamento & Posses';
+      return {
+        kind: 'item',
+        title: name,
+        subtitle: cocGDesc.trim() || undefined,
+        statsSummary: targetLabel,
+        systemId: 'coc_1920s_6e',
+        systemLabel: sysLabel,
+        categoryLabel: cocGTarget === 'tomes' ? 'Tomo / Artefato' : 'Equipamento',
+        sourceSheetName,
+        itemBlock: {
+          id: makeBlockId('coc_gear'),
+          type: 'item',
+          section: 'Finanças & Mythos',
+          label: name,
+          text: cocGDesc.trim(),
+        },
+        textAppend: {
+          blockLabel: targetLabel,
+          fallbackSection: 'Finanças & Mythos',
+          line,
+        },
+      };
+    }
+
+    if (detectedSystem === 'cyberpunk_red') {
+      if (resolvedTab === 'weapon') {
+        const name = cpWName.trim() || 'Nova Arma';
+        const dmg = cpWDmg.trim() || '3d6';
+        const mag = cpWMag.trim() || '—';
+        return {
+          kind: 'item',
+          title: name,
+          subtitle: cpWRof.trim() || undefined,
+          statsSummary: `Ataque: ${cpAttackFormula} · Dano: ${dmg} · Mun: ${mag}`,
+          systemId: 'cyberpunk_red',
+          systemLabel: sysLabel,
+          categoryLabel: 'Arma',
+          sourceSheetName,
+          itemBlock: {
+            id: makeBlockId('cp_wpn'),
+            type: 'item',
+            section: 'Combate & Cyberware',
+            label: name,
+            formula: cpAttackFormula,
+            damageFormula: dmg,
+            damageLabel: 'Dano',
+            text: [`Munição: ${mag}`, cpWRof.trim()].filter(Boolean).join(' · '),
+          },
+          tableInsert: {
+            tableLabel: 'Armas',
+            fallbackSection: 'Combate & Cyberware',
+            headers: ['Arma', 'Ataque', 'Dano', 'Munição / ROF', 'Notas'],
+            row: [name, cpAttackFormula, dmg, mag, cpWRof.trim()],
+          },
+        };
+      }
+      if (resolvedTab === 'cyberware') {
+        const name = cpCName.trim() || 'Implante';
+        const cost = cpCCost.trim() || '100';
+        return {
+          kind: 'item',
+          title: name,
+          subtitle: cpCEffect.trim() || undefined,
+          statsSummary: `Perda HL: -${cpCHl} · ${cost} eb`,
+          systemId: 'cyberpunk_red',
+          systemLabel: sysLabel,
+          categoryLabel: 'Cyberware',
+          sourceSheetName,
+          itemBlock: {
+            id: makeBlockId('cp_cyb'),
+            type: 'item',
+            section: 'Combate & Cyberware',
+            label: name,
+            text: `Perda HL: ${cpCHl} · Custo: ${cost} eb${cpCEffect.trim() ? ` · ${cpCEffect.trim()}` : ''}`,
+          },
+          tableInsert: {
+            tableLabel: 'Cyberware',
+            fallbackSection: 'Combate & Cyberware',
+            headers: ['Implante', 'Perda HL', 'Custo (eb)', 'Efeito'],
+            row: [name, String(cpCHl), cost, cpCEffect.trim()],
+          },
+        };
+      }
+      if (resolvedTab === 'armor') {
+        const name = cpAName.trim() || 'Armadura';
+        const spStr = `${cpASp}/${cpASp}`;
+        const pen = cpAPen.trim() || '0';
+        return {
+          kind: 'item',
+          title: name,
+          subtitle: `${cpALoc} · Penalidade ${pen}`,
+          statsSummary: `SP ${spStr} (${cpALoc})`,
+          systemId: 'cyberpunk_red',
+          systemLabel: sysLabel,
+          categoryLabel: 'Armadura (SP)',
+          sourceSheetName,
+          itemBlock: {
+            id: makeBlockId('cp_arm'),
+            type: 'item',
+            section: 'Combate & Cyberware',
+            label: `${name} (${cpALoc})`,
+            text: `SP ${spStr} · Penalidade ${pen}`,
+          },
+          tableInsert: {
+            tableLabel: 'Armaduras (SP)',
+            fallbackSection: 'Combate & Cyberware',
+            headers: ['Local', 'Armadura', 'SP Atual/Máx', 'Penalidade'],
+            row: [cpALoc, name, spStr, pen],
+          },
+        };
+      }
+      const name = cpGName.trim() || 'Equipamento';
+      const qty = cpGQty.trim() || '1';
+      const cost = cpGCost.trim() || '0';
+      return {
+        kind: 'item',
+        title: name,
+        subtitle: cpGNotes.trim() || undefined,
+        statsSummary: `Qtd: ${qty} · ${cost} eb`,
+        systemId: 'cyberpunk_red',
+        systemLabel: sysLabel,
+        categoryLabel: 'Equipamento',
+        sourceSheetName,
+        itemBlock: {
+          id: makeBlockId('cp_gear'),
+          type: 'item',
+          section: 'Equipamento & Lifepath',
+          label: name,
+          text: `Qtd ${qty} · ${cost} eb${cpGNotes.trim() ? ` · ${cpGNotes.trim()}` : ''}`,
+        },
+        tableInsert: {
+          tableLabel: 'Equipamento & Moda',
+          fallbackSection: 'Equipamento & Lifepath',
+          headers: ['Item', 'Qtd', 'Custo (eb)', 'Notas'],
+          row: [name, qty, cost, cpGNotes.trim()],
+        },
+      };
+    }
+
+    // Custom System
+    if (resolvedTab === 'weapon') {
+      const name = custName.trim() || 'Nova Arma / Ação';
+      const block: SheetBlock = {
+        id: makeBlockId('item'),
+        type: 'item',
+        section: 'Combate',
+        label: name,
+        formula: custAttackFormula,
+        damageFormula: custDmg.trim() || undefined,
+        damageLabel: custDmgLabel.trim() || 'Dano',
+        text: custNotes.trim(),
+      };
+      return {
+        kind: 'item',
+        title: name,
+        subtitle: custNotes.trim() || undefined,
+        statsSummary: [
+          `Rolagem: ${custAttackFormula}`,
+          custDmg.trim() ? `${custDmgLabel.trim() || 'Dano'}: ${custDmg.trim()}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        systemId: 'custom',
+        systemLabel: 'Sistema Livre',
+        categoryLabel: 'Arma / Ação',
+        sourceSheetName,
+        itemBlock: block,
+      };
+    }
+
+    if (resolvedTab === 'variable') {
+      return null;
+    }
+
+    const name = custItemName.trim() || 'Novo Item';
+    return {
+      kind: 'item',
+      title: name,
+      subtitle: custItemNotes.trim() || undefined,
+      systemId: 'custom',
+      systemLabel: 'Sistema Livre',
+      categoryLabel: 'Item',
+      sourceSheetName,
+      itemBlock: {
+        id: makeBlockId('gear'),
+        type: 'item',
+        section: 'Inventário',
+        label: name,
+        text: custItemNotes.trim(),
+      },
+    };
+  };
+
+  const handleSendToChat = () => {
+    if (!onShareToChat) return;
+    const attachment = buildCurrentChatAttachment();
+    if (!attachment) return;
+    void onShareToChat(attachment);
+    onClose();
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (mode === 'chat') {
+      handleSendToChat();
+      return;
+    }
+
+    if (!onApplyBlocks) {
+      onClose();
+      return;
+    }
 
     if (detectedSystem === 'dnd5e_2024') {
       if (resolvedTab === 'weapon') {
@@ -711,21 +1153,46 @@ export const SystemQuickAddModal: React.FC<SystemQuickAddModalProps> = ({
       >
         {/* Minimalist Header */}
         <div className="px-6 pt-6 pb-4 flex items-start justify-between gap-4">
-          <div>
-            <div
-              className="text-[10px] uppercase tracking-[0.16em] font-semibold"
-              style={{ color: systemMeta?.accentColor || theme.accentColor }}
-            >
-              {systemMeta ? systemMeta.shortName : 'Sistema Personalizado'}
-            </div>
-            <h3 className="text-lg font-bold tracking-tight mt-0.5">
-              Adicionar à Ficha
+          <div className="min-w-0 flex-1">
+            {allowSystemOverride ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className="text-[10px] uppercase tracking-[0.16em] font-semibold"
+                  style={{ color: systemMeta?.accentColor || theme.accentColor }}
+                >
+                  Sistema
+                </span>
+                <select
+                  value={detectedSystem}
+                  onChange={(e) => setManualSystem(e.target.value as SystemMode)}
+                  className="px-2.5 py-1 rounded-md text-xs font-semibold border outline-none"
+                  style={inputStyle}
+                  aria-label="Selecionar sistema de RPG"
+                >
+                  {OFFICIAL_SYSTEM_TEMPLATES.map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.shortName}
+                    </option>
+                  ))}
+                  <option value="custom">Sistema Livre</option>
+                </select>
+              </div>
+            ) : (
+              <div
+                className="text-[10px] uppercase tracking-[0.16em] font-semibold"
+                style={{ color: systemMeta?.accentColor || theme.accentColor }}
+              >
+                {systemMeta ? systemMeta.shortName : 'Sistema Personalizado'}
+              </div>
+            )}
+            <h3 className="text-lg font-bold tracking-tight mt-1">
+              {mode === 'chat' ? 'Criar para Enviar no Chat' : 'Adicionar à Ficha'}
             </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg opacity-65 hover:opacity-100 cursor-pointer"
+            className="p-1.5 rounded-lg opacity-65 hover:opacity-100 cursor-pointer shrink-0"
             style={{ color: theme.textPrimary }}
             title="Fechar"
           >
@@ -2429,7 +2896,7 @@ export const SystemQuickAddModal: React.FC<SystemQuickAddModalProps> = ({
           )}
 
           {/* Single Primary CTA Footer */}
-          <div className="mt-7 flex items-center justify-end gap-4">
+          <div className="mt-7 flex flex-wrap items-center justify-end gap-4">
             <button
               type="button"
               onClick={onClose}
@@ -2438,13 +2905,34 @@ export const SystemQuickAddModal: React.FC<SystemQuickAddModalProps> = ({
             >
               Cancelar
             </button>
+            {mode === 'sheet' && onShareToChat && resolvedTab !== 'variable' && (
+              <button
+                type="button"
+                onClick={handleSendToChat}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold hover:underline cursor-pointer px-2 py-2"
+                style={{ color: theme.accentColor }}
+                title="Envia direto no chat para os jogadores adicionarem à ficha"
+              >
+                <Send className="w-3.5 h-3.5" />
+                Enviar no Chat
+              </button>
+            )}
             <button
               type="submit"
               className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg text-xs font-semibold text-white shadow-md hover:brightness-110 transition cursor-pointer"
               style={{ backgroundColor: theme.accentColor }}
             >
-              <Plus className="w-4 h-4" />
-              Adicionar à Ficha
+              {mode === 'chat' ? (
+                <>
+                  <Send className="w-4 h-4" />
+                  Anexar no Chat
+                </>
+              ) : (
+                <>
+                  <Plus className="w-4 h-4" />
+                  Adicionar à Ficha
+                </>
+              )}
             </button>
           </div>
         </form>

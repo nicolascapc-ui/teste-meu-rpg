@@ -2271,8 +2271,8 @@ export async function sendGeneralChatMessage(params: {
   text: string;
   replyTo?: ChatReplyRef | null;
   attachment?: ChatAttachment | null;
-  currentMessages: ChatMessage[];
-  currentRoster: ChatRosterEntry[];
+  currentMessages?: ChatMessage[];
+  currentRoster?: ChatRosterEntry[];
 }) {
   const msg: ChatMessage = stripUndefinedDeep({
     id: makeId('cmsg'),
@@ -2288,18 +2288,35 @@ export async function sendGeneralChatMessage(params: {
     timestampMs: Date.now(),
   });
 
-  const nextMessages = [...params.currentMessages, msg].slice(-80);
-  const hasSenderInRoster = params.currentRoster.some((r) => r.uid === params.senderUid);
-  const nextRoster = hasSenderInRoster
-    ? params.currentRoster
-    : [
-        ...params.currentRoster,
-        { uid: params.senderUid, displayName: msg.senderName, role: params.senderRole },
-      ].slice(0, 30);
-
   const ref = doc(db, 'campaigns', params.campaignId, 'live', 'chat');
   try {
     const existing = await getDoc(ref);
+    const existingData = existing.exists()
+      ? (existing.data() as Partial<LiveCampaignChat>)
+      : null;
+
+    const baseMessages =
+      params.currentMessages && params.currentMessages.length > 0
+        ? params.currentMessages
+        : Array.isArray(existingData?.messages)
+        ? existingData.messages
+        : [];
+    const baseRoster =
+      params.currentRoster && params.currentRoster.length > 0
+        ? params.currentRoster
+        : Array.isArray(existingData?.roster)
+        ? existingData.roster
+        : [];
+
+    const nextMessages = [...baseMessages, msg].slice(-80);
+    const hasSenderInRoster = baseRoster.some((r) => r.uid === params.senderUid);
+    const nextRoster = hasSenderInRoster
+      ? baseRoster
+      : [
+          ...baseRoster,
+          { uid: params.senderUid, displayName: msg.senderName, role: params.senderRole },
+        ].slice(0, 30);
+
     if (!existing.exists()) {
       await setDoc(ref, {
         campaignId: params.campaignId,

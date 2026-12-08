@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
@@ -43,6 +43,7 @@ import {
   removePlayerMapMarker,
   saveCampaignSheetTemplate,
   saveInvestigationJournalEntry,
+  sendGeneralChatMessage,
   subscribeCampaignSheetTemplates,
   subscribeLiveState,
   subscribeLiveWiki,
@@ -51,6 +52,7 @@ import {
   subscribeSheets,
   updateCharacterSheet,
 } from '../lib/vttService';
+import { applyChatAttachmentToSheet } from '../lib/sheetChatShare';
 import { DIFFICULTY_META } from '../lib/investigationEngine';
 import { useSyncedLiveAudio } from '../hooks/useSyncedLiveAudio';
 import { CharacterSheetPanel } from '../components/CharacterSheetPanel';
@@ -123,6 +125,7 @@ export function PlayerMobileView({
   const [openedPrivateHandout, setOpenedPrivateHandout] = useState<ActiveHandoutProjection | null>(null);
   const [toast, setToast] = useState('');
   const [activeRollAnim, setActiveRollAnim] = useState<ActiveDiceAnimation | null>(null);
+  const lastRollParamsRef = useRef<Parameters<typeof handleRoll>[0] | null>(null);
   const [interludeBgUrl, setInterludeBgUrl] = useState('');
 
   const syncedAudio = useSyncedLiveAudio(campaignId, liveState?.liveAudio);
@@ -334,8 +337,9 @@ export function PlayerMobileView({
     const rollerDisplay = params.rollerName || sheets[0]?.name || user.displayName || 'Jogador';
 
     if (evalResult.outcome !== 'chat') {
+      lastRollParamsRef.current = params;
       setActiveRollAnim({
-        id: `anim_${Date.now()}`,
+        id: `anim_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         rollerName: rollerDisplay,
         label: params.label || 'Rolagem de Dados',
         formula: evalResult.formula,
@@ -586,6 +590,22 @@ export function PlayerMobileView({
                 fumbleMax,
               });
             }}
+            onShareToChat={
+              liveState && campaignId
+                ? async (attachment, introText) => {
+                    await sendGeneralChatMessage({
+                      campaignId,
+                      gmUid: liveState.gmUid,
+                      senderUid: user.uid,
+                      senderName: sheets[0]?.name || user.displayName || 'Jogador',
+                      senderRole: 'player',
+                      text: introText || '',
+                      attachment,
+                    });
+                    setToast(`"${attachment.title}" compartilhado no chat da mesa.`);
+                  }
+                : undefined
+            }
             onNotify={setToast}
           />
         )}
@@ -609,9 +629,13 @@ export function PlayerMobileView({
             isGM={false}
             uploadContext={uploadContext}
             sheets={sheets}
-            onAddItemToSheet={async (sheetId, itemBlock) => {
+            onAddItemToSheet={async (sheetId, attachment) => {
               const target = sheets.find((s) => s.id === sheetId);
               if (!target) return;
+              const { blocks: nextBlocks, feedback } = applyChatAttachmentToSheet(
+                target,
+                attachment
+              );
               await updateCharacterSheet(campaignId, target.id, {
                 name: target.name,
                 subtitle: target.subtitle,
@@ -623,7 +647,19 @@ export function PlayerMobileView({
                 pdfUrl: target.pdfUrl,
                 pdfMediaId: target.pdfMediaId,
                 pdfFileName: target.pdfFileName,
-                blocks: [...target.blocks, itemBlock],
+                blocks: nextBlocks,
+              });
+              setToast(feedback);
+            }}
+            onRollFormula={async ({ label, formula, rollerName, blocks }) => {
+              await handleRoll({
+                input: formula,
+                label,
+                mode: 'normal',
+                explode: false,
+                visibility: 'public',
+                blocks,
+                rollerName,
               });
             }}
             onNotify={setToast}
@@ -968,8 +1004,17 @@ export function PlayerMobileView({
         />
       )}
 
-      {/* Dynamic Rolling Dice Animation on Mobile */}
-      <DiceRollOverlay roll={activeRollAnim} onComplete={clearRollAnim} position="center" />
+      {/* Dynamic Rolling Dice Animation (renders above Fullscreen Sheets at z-[120]) */}
+      <DiceRollOverlay
+        roll={activeRollAnim}
+        onComplete={clearRollAnim}
+        onReroll={() => {
+          if (lastRollParamsRef.current) {
+            void handleRoll(lastRollParamsRef.current);
+          }
+        }}
+        position="center"
+      />
     </div>
   );
 }
