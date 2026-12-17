@@ -30,6 +30,7 @@ import {
   Search,
   Share2,
   Shield,
+  ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   Swords,
@@ -98,6 +99,14 @@ import { DnD5eBuilderModal } from './DnD5eBuilderModal';
 import { Tormenta20BuilderModal } from './Tormenta20BuilderModal';
 import { CoC7eBuilderModal } from './CoC7eBuilderModal';
 import { CyberpunkRedBuilderModal } from './CyberpunkRedBuilderModal';
+import { SheetConditionsTab } from './SheetConditionsTab';
+import {
+  applyConditionsStateToBlocks,
+  applyConditionsToRoll,
+  computeConditionSummary,
+  readSheetConditionsState,
+  type ConditionRollKind,
+} from '../lib/sheetConditions';
 import {
   deleteLocalDnD5eHomebrew,
   loadLocalDnD5eHomebrews,
@@ -1121,6 +1130,76 @@ export function CharacterSheetPanel({
     [activeSheet?.templateId, activeSheet?.blocks]
   );
 
+  const activeConditionsState = useMemo(
+    () => readSheetConditionsState(activeSheet?.blocks || []),
+    [activeSheet?.blocks]
+  );
+
+  const activeConditionSummary = useMemo(
+    () => computeConditionSummary(detectedSystemId, activeConditionsState),
+    [detectedSystemId, activeConditionsState]
+  );
+
+  const activeConditionCount =
+    activeConditionSummary.activeConditions.length +
+    (detectedSystemId === 'dnd5e_2024' && activeConditionSummary.exhaustionLevel > 0 ? 1 : 0);
+
+  function triggerSheetRoll(
+    params: {
+      sheetName: string;
+      label: string;
+      formula: string;
+      blocks: SheetBlock[];
+      critMin?: number;
+      critMultiplier?: number;
+      fumbleMax?: number;
+    },
+    rollKind: ConditionRollKind = 'other',
+    blockSection?: string
+  ) {
+    const adjusted = applyConditionsToRoll({
+      systemId: detectedSystemId,
+      blocks: params.blocks,
+      label: params.label,
+      formula: params.formula,
+      rollKind,
+      blockSection,
+    });
+    return onRollFromSheet({
+      ...params,
+      label: adjusted.label,
+      formula: adjusted.formula,
+    });
+  }
+
+  function handleQuickRemoveCondition(conditionId: string) {
+    if (!activeSheet) return;
+    const nextState = {
+      ...activeConditionsState,
+      activeIds: activeConditionsState.activeIds.filter((id) => id !== conditionId),
+    };
+    const nextBlocks = applyConditionsStateToBlocks(
+      activeSheet.blocks,
+      nextState,
+      detectedSystemId
+    );
+    patchSheet({ ...activeSheet, blocks: nextBlocks });
+  }
+
+  function handleQuickClearExhaustion() {
+    if (!activeSheet) return;
+    const nextState = {
+      ...activeConditionsState,
+      exhaustionLevel: 0,
+    };
+    const nextBlocks = applyConditionsStateToBlocks(
+      activeSheet.blocks,
+      nextState,
+      detectedSystemId
+    );
+    patchSheet({ ...activeSheet, blocks: nextBlocks });
+  }
+
   const hasFilterableSkills = useMemo(() => {
     if (!activeSheet) return false;
     return activeSheet.blocks.some((b) => {
@@ -1149,6 +1228,7 @@ export function CharacterSheetPanel({
     }
     setSheetSearchQuery('');
     setOnlyTrainedSkills(false);
+    setActiveSectionTab('all');
   }, [activeSheet?.id]);
 
   const groupedBlocks = useMemo(() => {
@@ -2651,15 +2731,18 @@ export function CharacterSheetPanel({
               key={`${seg.formula}_${i}`}
               type="button"
               onClick={() =>
-                void onRollFromSheet({
-                  sheetName: activeSheet.name,
-                  label: seg.label || defaultLabel,
-                  formula: seg.formula,
-                  blocks: activeSheet.blocks,
-                  critMin: sheetDefaultCrit.critMin,
-                  critMultiplier: sheetDefaultCrit.critMultiplier,
-                  fumbleMax: sheetDefaultCrit.fumbleMax,
-                })
+                void triggerSheetRoll(
+                  {
+                    sheetName: activeSheet.name,
+                    label: seg.label || defaultLabel,
+                    formula: seg.formula,
+                    blocks: activeSheet.blocks,
+                    critMin: sheetDefaultCrit.critMin,
+                    critMultiplier: sheetDefaultCrit.critMultiplier,
+                    fumbleMax: sheetDefaultCrit.fumbleMax,
+                  },
+                  'other'
+                )
               }
               className="px-2 py-0.5 text-[11px] font-mono font-semibold border border-amber-500/60 vtt-surface hover:vtt-accent-btn transition-colors inline-flex items-center gap-1"
               title={`Rolar ${seg.formula} no chat da campanha`}
@@ -2807,6 +2890,26 @@ export function CharacterSheetPanel({
                   {g.section}
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => setActiveSectionTab('__conditions__')}
+                className={`pb-1 text-xs font-semibold whitespace-nowrap transition-colors border-b-2 inline-flex items-center gap-1.5 ${
+                  activeSectionTab === '__conditions__'
+                    ? 'text-red-500 border-red-500'
+                    : activeConditionCount > 0
+                      ? 'text-red-500/90 border-transparent hover:text-red-500'
+                      : 'vtt-muted border-transparent hover:opacity-100'
+                }`}
+                title="Marcar condições ativas e aplicar efeitos automaticamente na ficha"
+              >
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                <span>Condições</span>
+                {activeConditionCount > 0 && (
+                  <span className="px-1.5 py-0.5 text-[10px] leading-none font-bold bg-red-600 text-white">
+                    {activeConditionCount}
+                  </span>
+                )}
+              </button>
             </div>
 
             <button
@@ -2819,7 +2922,67 @@ export function CharacterSheetPanel({
             </button>
           </div>
 
+          {/* Active Conditions Compact Banner when browsing other tabs */}
+          {activeSectionTab !== '__conditions__' && activeConditionCount > 0 && (
+            <div className="px-3.5 py-2.5 border border-red-500/40 bg-red-500/5 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold text-red-500 inline-flex items-center gap-1 mr-1">
+                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                  <span>Condições Ativas:</span>
+                </span>
+                {detectedSystemId === 'dnd5e_2024' &&
+                  activeConditionSummary.exhaustionLevel > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold border border-amber-500/50 bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                      <span>
+                        Exaustão {activeConditionSummary.exhaustionLevel} (-
+                        {activeConditionSummary.exhaustionLevel * 2})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleQuickClearExhaustion}
+                        className="opacity-70 hover:opacity-100"
+                        title="Zerar Exaustão"
+                        aria-label="Zerar Exaustão"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  )}
+                {activeConditionSummary.activeConditions.map((cond) => (
+                  <span
+                    key={cond.id}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold border ${
+                      cond.tone === 'buff'
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                        : 'border-red-500/40 bg-red-500/10 text-red-600 dark:text-red-400'
+                    }`}
+                    title={cond.summary}
+                  >
+                    <span>{cond.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleQuickRemoveCondition(cond.id)}
+                      className="opacity-70 hover:opacity-100"
+                      title={`Remover ${cond.name}`}
+                      aria-label={`Remover ${cond.name}`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveSectionTab('__conditions__')}
+                className="text-[11px] font-semibold text-red-500 hover:underline whitespace-nowrap"
+              >
+                Gerenciar condições →
+              </button>
+            </div>
+          )}
+
           {/* Instant Sheet Search + Trained-Only Filter */}
+          {activeSectionTab !== '__conditions__' && (
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="relative flex-1 min-w-[180px] max-w-md">
               <Search className="w-3.5 h-3.5 vtt-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -2865,6 +3028,7 @@ export function CharacterSheetPanel({
               )}
             </div>
           </div>
+          )}
 
           {showNewSectionInput && (
             <form
@@ -3057,7 +3221,9 @@ export function CharacterSheetPanel({
                     type="text"
                     value={
                       addBlockTargetSection ||
-                      (activeSectionTab !== 'all' ? activeSectionTab : '')
+                      (activeSectionTab !== 'all' && activeSectionTab !== '__conditions__'
+                        ? activeSectionTab
+                        : '')
                     }
                     onChange={(e) => setAddBlockTargetSection(e.target.value)}
                     placeholder="Aba destino (automático)"
@@ -3395,8 +3561,18 @@ export function CharacterSheetPanel({
           )}
         </div>
 
-        {/* CRPG Bento-Box Sheet Sections (Draggable Modules + Responsive 12-Col RPG Grid in Fullscreen) */}
-        {visibleGroups.length === 0 && (normSearch || onlyTrainedSkills) ? (
+        {/* Dedicated Final Tab: Condições (Automatic Live Rules Engine) */}
+        {activeSectionTab === '__conditions__' ? (
+          <SheetConditionsTab
+            systemId={detectedSystemId}
+            blocks={activeSheet.blocks}
+            isA4View={isA4View}
+            onApplyBlocks={(nextBlocks, msg) => {
+              patchSheet({ ...activeSheet, blocks: nextBlocks });
+              if (msg) onNotify(msg);
+            }}
+          />
+        ) : visibleGroups.length === 0 && (normSearch || onlyTrainedSkills) ? (
           <div className="p-8 vtt-surface text-center space-y-2">
             <p className="text-xs font-semibold">Nenhum item encontrado com esse filtro.</p>
             <button
@@ -3800,17 +3976,25 @@ export function CharacterSheetPanel({
                                               block.diceType || systemProfile.baseDie || '1d20',
                                             linkedAttribute: block.label,
                                           });
-                                        void onRollFromSheet({
-                                          sheetName: activeSheet.name,
-                                          label: block.label,
-                                          formula: checkFormula,
-                                          blocks: activeSheet.blocks,
-                                          critMin: block.critMin ?? sheetDefaultCrit.critMin,
-                                          critMultiplier:
-                                            block.critMultiplier ??
-                                            sheetDefaultCrit.critMultiplier,
-                                          fumbleMax: block.fumbleMax ?? sheetDefaultCrit.fumbleMax,
-                                        });
+                                        void triggerSheetRoll(
+                                          {
+                                            sheetName: activeSheet.name,
+                                            label: block.label,
+                                            formula: checkFormula,
+                                            blocks: activeSheet.blocks,
+                                            critMin: block.critMin ?? sheetDefaultCrit.critMin,
+                                            critMultiplier:
+                                              block.critMultiplier ??
+                                              sheetDefaultCrit.critMultiplier,
+                                            fumbleMax:
+                                              block.fumbleMax ?? sheetDefaultCrit.fumbleMax,
+                                          },
+                                          block.vttRole === 'initiative' ||
+                                            block.label.toLowerCase().includes('iniciativa')
+                                            ? 'initiative'
+                                            : 'attribute',
+                                          block.section
+                                        );
                                       }}
                                       className="flex-1 text-[11px] font-bold uppercase tracking-wider vtt-muted hover:vtt-accent-text text-center truncate cursor-pointer transition-colors inline-flex items-center justify-center gap-1 group/title"
                                       title={`Clique para rolar teste de ${block.label} · use {${block.label}} em fórmulas`}
@@ -4045,18 +4229,42 @@ export function CharacterSheetPanel({
                                   <div className="flex items-center gap-2.5 shrink-0">
                                     <button
                                       type="button"
-                                      onClick={() =>
-                                        void onRollFromSheet({
-                                          sheetName: activeSheet.name,
-                                          label: block.label,
-                                          formula: autoItemFormula,
-                                          blocks: activeSheet.blocks,
-                                          critMin: block.critMin ?? sheetDefaultCrit.critMin,
-                                          critMultiplier:
-                                            block.critMultiplier ?? sheetDefaultCrit.critMultiplier,
-                                          fumbleMax: block.fumbleMax ?? sheetDefaultCrit.fumbleMax,
-                                        })
-                                      }
+                                      onClick={() => {
+                                        const secNorm = (block.section || '')
+                                          .toLowerCase()
+                                          .normalize('NFD')
+                                          .replace(/[\u0300-\u036f]/g, '');
+                                        const lblNorm = block.label
+                                          .toLowerCase()
+                                          .normalize('NFD')
+                                          .replace(/[\u0300-\u036f]/g, '');
+                                        const inferredKind: ConditionRollKind =
+                                          block.vttRole === 'initiative' ||
+                                          lblNorm.includes('iniciativa')
+                                            ? 'initiative'
+                                            : secNorm.includes('salvaguarda') ||
+                                                secNorm.includes('resist')
+                                              ? 'save'
+                                              : secNorm.includes('peric')
+                                                ? 'skill'
+                                                : 'attribute';
+                                        void triggerSheetRoll(
+                                          {
+                                            sheetName: activeSheet.name,
+                                            label: block.label,
+                                            formula: autoItemFormula,
+                                            blocks: activeSheet.blocks,
+                                            critMin: block.critMin ?? sheetDefaultCrit.critMin,
+                                            critMultiplier:
+                                              block.critMultiplier ??
+                                              sheetDefaultCrit.critMultiplier,
+                                            fumbleMax:
+                                              block.fumbleMax ?? sheetDefaultCrit.fumbleMax,
+                                          },
+                                          inferredKind,
+                                          block.section
+                                        );
+                                      }}
                                       className="px-3.5 py-2 text-xs font-semibold vtt-accent-btn flex items-center gap-1.5 whitespace-nowrap"
                                     >
                                       <Dices className="w-3.5 h-3.5" />
@@ -4716,16 +4924,20 @@ export function CharacterSheetPanel({
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    void onRollFromSheet({
-                                      sheetName: activeSheet.name,
-                                      label: block.label,
-                                      formula: autoItemFormula,
-                                      blocks: activeSheet.blocks,
-                                      critMin: block.critMin ?? sheetDefaultCrit.critMin,
-                                      critMultiplier:
-                                        block.critMultiplier ?? sheetDefaultCrit.critMultiplier,
-                                      fumbleMax: block.fumbleMax ?? sheetDefaultCrit.fumbleMax,
-                                    })
+                                    void triggerSheetRoll(
+                                      {
+                                        sheetName: activeSheet.name,
+                                        label: block.label,
+                                        formula: autoItemFormula,
+                                        blocks: activeSheet.blocks,
+                                        critMin: block.critMin ?? sheetDefaultCrit.critMin,
+                                        critMultiplier:
+                                          block.critMultiplier ?? sheetDefaultCrit.critMultiplier,
+                                        fumbleMax: block.fumbleMax ?? sheetDefaultCrit.fumbleMax,
+                                      },
+                                      'attack',
+                                      block.section
+                                    )
                                   }
                                   className="px-4 py-2 text-xs font-semibold vtt-accent-btn flex items-center gap-1.5 whitespace-nowrap"
                                 >
@@ -4737,13 +4949,17 @@ export function CharacterSheetPanel({
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      void onRollFromSheet({
-                                        sheetName: activeSheet.name,
-                                        label: `${block.label} (${block.damageLabel || 'Dano'})`,
-                                        formula: block.damageFormula || '1d6',
-                                        blocks: activeSheet.blocks,
-                                        critMultiplier: block.critMultiplier,
-                                      })
+                                      void triggerSheetRoll(
+                                        {
+                                          sheetName: activeSheet.name,
+                                          label: `${block.label} (${block.damageLabel || 'Dano'})`,
+                                          formula: block.damageFormula || '1d6',
+                                          blocks: activeSheet.blocks,
+                                          critMultiplier: block.critMultiplier,
+                                        },
+                                        'damage',
+                                        block.section
+                                      )
                                     }
                                     className="text-xs font-semibold vtt-accent-text hover:underline whitespace-nowrap"
                                   >
@@ -5567,23 +5783,51 @@ export function CharacterSheetPanel({
                                                 {cellDice && (
                                                   <button
                                                     type="button"
-                                                    onClick={() =>
-                                                      void onRollFromSheet({
-                                                        sheetName: activeSheet.name,
-                                                        label:
-                                                          row[0]?.trim() ||
-                                                          cellDice.label ||
-                                                          block.label,
-                                                        formula: resolveRowLocalFormula(
-                                                          cellDice.formula
-                                                        ),
-                                                        blocks: activeSheet.blocks,
-                                                        critMin: sheetDefaultCrit.critMin,
-                                                        critMultiplier:
-                                                          sheetDefaultCrit.critMultiplier,
-                                                        fumbleMax: sheetDefaultCrit.fumbleMax,
-                                                      })
-                                                    }
+                                                    onClick={() => {
+                                                      const colHdr = (
+                                                        (block.tableHeaders || [])[colIdx] || ''
+                                                      )
+                                                        .toLowerCase()
+                                                        .normalize('NFD')
+                                                        .replace(/[\u0300-\u036f]/g, '');
+                                                      const tblLbl = block.label
+                                                        .toLowerCase()
+                                                        .normalize('NFD')
+                                                        .replace(/[\u0300-\u036f]/g, '');
+                                                      const cellKind: ConditionRollKind =
+                                                        colHdr.includes('dano')
+                                                          ? 'damage'
+                                                          : colHdr.includes('ataque') ||
+                                                              colHdr.includes('teste') &&
+                                                                (tblLbl.includes('ataque') ||
+                                                                  tblLbl.includes('arma'))
+                                                            ? 'attack'
+                                                            : tblLbl.includes('peric')
+                                                              ? 'skill'
+                                                              : tblLbl.includes('ataque') ||
+                                                                  tblLbl.includes('arma')
+                                                                ? 'attack'
+                                                                : 'other';
+                                                      void triggerSheetRoll(
+                                                        {
+                                                          sheetName: activeSheet.name,
+                                                          label:
+                                                            row[0]?.trim() ||
+                                                            cellDice.label ||
+                                                            block.label,
+                                                          formula: resolveRowLocalFormula(
+                                                            cellDice.formula
+                                                          ),
+                                                          blocks: activeSheet.blocks,
+                                                          critMin: sheetDefaultCrit.critMin,
+                                                          critMultiplier:
+                                                            sheetDefaultCrit.critMultiplier,
+                                                          fumbleMax: sheetDefaultCrit.fumbleMax,
+                                                        },
+                                                        cellKind,
+                                                        block.section
+                                                      );
+                                                    }}
                                                     className="px-2 py-0.5 text-[10px] font-mono font-semibold vtt-accent-btn inline-flex items-center gap-1 shrink-0"
                                                   >
                                                     <Dices className="w-3 h-3" />
@@ -6930,15 +7174,18 @@ export function CharacterSheetPanel({
                   <button
                     type="button"
                     onClick={() =>
-                      void onRollFromSheet({
-                        sheetName: activeSheet.name,
-                        label: 'Iniciativa',
-                        formula: vttStats.initiativeFormula,
-                        blocks: activeSheet.blocks,
-                        critMin: sheetDefaultCrit.critMin,
-                        critMultiplier: sheetDefaultCrit.critMultiplier,
-                        fumbleMax: sheetDefaultCrit.fumbleMax,
-                      })
+                      void triggerSheetRoll(
+                        {
+                          sheetName: activeSheet.name,
+                          label: 'Iniciativa',
+                          formula: vttStats.initiativeFormula,
+                          blocks: activeSheet.blocks,
+                          critMin: sheetDefaultCrit.critMin,
+                          critMultiplier: sheetDefaultCrit.critMultiplier,
+                          fumbleMax: sheetDefaultCrit.fumbleMax,
+                        },
+                        'initiative'
+                      )
                     }
                     className="px-4 py-2 text-xs font-semibold vtt-accent-btn inline-flex items-center gap-2 whitespace-nowrap"
                   >
@@ -7470,15 +7717,18 @@ export function CharacterSheetPanel({
                 <button
                   type="button"
                   onClick={() =>
-                    void onRollFromSheet({
-                      sheetName: activeSheet.name,
-                      label: 'Iniciativa',
-                      formula: vttStats.initiativeFormula,
-                      blocks: activeSheet.blocks,
-                      critMin: sheetDefaultCrit.critMin,
-                      critMultiplier: sheetDefaultCrit.critMultiplier,
-                      fumbleMax: sheetDefaultCrit.fumbleMax,
-                    })
+                    void triggerSheetRoll(
+                      {
+                        sheetName: activeSheet.name,
+                        label: 'Iniciativa',
+                        formula: vttStats.initiativeFormula,
+                        blocks: activeSheet.blocks,
+                        critMin: sheetDefaultCrit.critMin,
+                        critMultiplier: sheetDefaultCrit.critMultiplier,
+                        fumbleMax: sheetDefaultCrit.fumbleMax,
+                      },
+                      'initiative'
+                    )
                   }
                   className="px-4 py-2 text-xs font-semibold vtt-accent-btn inline-flex items-center gap-1.5 whitespace-nowrap"
                 >

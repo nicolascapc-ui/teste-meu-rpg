@@ -322,6 +322,8 @@ export interface SheetBlock {
   coc7eBuildJson?: string;
   /** Compact serialized Cyberpunk RED v2 build state for role, rank progression, Nomad Moto bonuses, and lifepath */
   cpRedBuildJson?: string;
+  /** Compact serialized active conditions state (official + custom buffs/debuffs + reversible deltas) */
+  conditionsJson?: string;
 }
 
 export type SheetVisibility = 'private' | 'public' | 'gm_hidden' | 'claimable';
